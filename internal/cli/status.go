@@ -229,12 +229,20 @@ func processColumn(part rundir.Part) string {
 	switch {
 	case part.QueueCounts == nil:
 	case part.QueueBacklog == nil:
-		return strconv.Itoa(part.Workers) + " workers, " + string(part.Scaling)
+		return workerCount(part.Workers) + ", " + string(part.Scaling)
 	default:
-		return strconv.Itoa(part.Workers) + " workers, " + strconv.FormatInt(part.Pending, 10) + " pending"
+		return workerCount(part.Workers) + ", " + strconv.FormatInt(part.Pending, 10) + " pending"
 	}
 
 	return orNone(part.PID)
+}
+
+func workerCount(n int) string {
+	if n == 1 {
+		return "1 worker"
+	}
+
+	return strconv.Itoa(n) + " workers"
 }
 
 func lastColumn(part rundir.Part) string {
