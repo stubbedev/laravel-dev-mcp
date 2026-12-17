@@ -57,10 +57,11 @@ func TestAppEnvPrefersTheProcessEnvironment(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	testfs.Write(t, filepath.Join(root, laravel.DotEnv), "OCTANE_PORT=8100\nSERVER_PORT=8400\n")
+	testfs.Write(t, filepath.Join(root, laravel.DotEnv),
+		"OCTANE_PORT=8100\nSERVER_PORT=8400\nREVERB_SERVER_PORT=8500\n")
 
 	project := laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil})
-	lookup := appEnv(func(key string) string { return map[string]string{octanePortKey: "9000"}[key] }, project)
+	lookup := appEnv(environLookup([]string{octanePortKey + "=9000", "REVERB_SERVER_PORT=", "A=b=c"}), project)
 
 	if got := lookup(octanePortKey); got != "9000" {
 		t.Errorf("%s = %q, want the process value", octanePortKey, got)
@@ -68,6 +69,14 @@ func TestAppEnvPrefersTheProcessEnvironment(t *testing.T) {
 
 	if got := lookup("SERVER_PORT"); got != "8400" {
 		t.Errorf("SERVER_PORT = %q, want the .env value", got)
+	}
+
+	if got := lookup("REVERB_SERVER_PORT"); got != "" {
+		t.Errorf("REVERB_SERVER_PORT = %q, want the empty process value over the .env value", got)
+	}
+
+	if got := lookup("A"); got != "b=c" {
+		t.Errorf("A = %q, want the value after the first =", got)
 	}
 }
 
@@ -78,7 +87,7 @@ func TestAppEnvReadsTheEnvAsLaravelCastsIt(t *testing.T) {
 	testfs.Write(t, filepath.Join(root, laravel.DotEnv), "SERVER_PORT=null\nOCTANE_PORT=\"'8100'\"\n")
 
 	project := laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil})
-	lookup := appEnv(func(string) string { return "" }, project)
+	lookup := appEnv(environLookup(nil), project)
 
 	if got := lookup(octanePortKey); got != "8100" {
 		t.Errorf("%s = %q, want the quotes env() strips stripped", octanePortKey, got)

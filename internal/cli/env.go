@@ -181,7 +181,7 @@ func (e *Env) loadApp() (loadedApp, error) {
 		php:     php,
 		project: project,
 		include: withEnvOverlay(cfg.Watch.Include, e.envName),
-		env:     appEnv(e.process.getenv, project),
+		env:     appEnv(environLookup(e.process.environ()), project),
 	}, nil
 }
 

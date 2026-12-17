@@ -131,7 +131,7 @@ func specOf(driver Driver) (driverSpec, bool) {
 // as queue.connection of laraveld.yaml, else the app's DefaultConnectionKey,
 // else its QUEUE_CONNECTION; empty when none names one.
 func ConnectionName(p *laravel.Project, configured string) string {
-	return cmp.Or(configured, p.ConfigStringOr(DefaultConnectionKey, p.Env(connectionEnv, "")))
+	return cmp.Or(configured, p.ConfigStringOr(DefaultConnectionKey, p.EnvOr(connectionEnv, "")))
 }
 
 // DriverOf is the driver of the app's queue connection called name; empty

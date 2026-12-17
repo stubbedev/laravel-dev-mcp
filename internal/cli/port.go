@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -66,8 +65,31 @@ func checkPort(source string, port int) (int, error) {
 	return port, nil
 }
 
-func appEnv(getenv func(string) string, project *laravel.Project) func(string) string {
-	return func(key string) string { return cmp.Or(getenv(key), project.EnvOr(key, "")) }
+func appEnv(lookup func(string) (string, bool), project *laravel.Project) func(string) string {
+	return func(key string) string {
+		if value, set := lookup(key); set {
+			return value
+		}
+
+		return project.EnvOr(key, "")
+	}
+}
+
+func environLookup(environ []string) func(string) (string, bool) {
+	vars := make(map[string]string, len(environ))
+
+	for _, entry := range environ {
+		key, value, _ := strings.Cut(entry, "=")
+		if _, seen := vars[key]; !seen {
+			vars[key] = value
+		}
+	}
+
+	return func(key string) (string, bool) {
+		value, set := vars[key]
+
+		return value, set
+	}
 }
 
 func checkPortFree(ctx context.Context, host string, port int) error {

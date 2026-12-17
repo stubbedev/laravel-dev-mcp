@@ -147,7 +147,7 @@ func doctorEnvChecks(proj *laravel.Project) []doctorCheck {
 	}
 
 	return append(checks, doctorCheck{
-		"environment", statusOK, "APP_ENV=" + proj.Env("APP_ENV", "?") + " APP_DEBUG=" + proj.Env("APP_DEBUG", "?"),
+		"environment", statusOK, "APP_ENV=" + proj.EnvOr("APP_ENV", "?") + " APP_DEBUG=" + proj.EnvOr("APP_DEBUG", "?"),
 	})
 }
 
