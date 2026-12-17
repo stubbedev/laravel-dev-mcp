@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -804,10 +805,11 @@ func (p *Project) Config(key string) (ConfigValue, error) {
 	return ConfigValue{Value: val, Found: true, Lossy: file.Lossy}, nil
 }
 
-// LookupConfigString returns a scalar config value as a string, rendered by
-// ScalarString, and whether it is set: false when the key is missing, an
-// array or unreadable. An empty string is set, and so is null, which renders
-// empty, since config($key, $default) returns null rather than its default.
+// LookupConfigString returns a scalar config value cast to a string as PHP
+// casts it (PHPString), and whether it is set: false when the key is
+// missing, an array or unreadable. An empty string is set, and so are null
+// and false, which cast empty, since config($key, $default) returns them
+// rather than its default.
 func (p *Project) LookupConfigString(key string) (string, bool) {
 	value, err := p.Config(key)
 	if err != nil || !value.Found {
@@ -818,7 +820,7 @@ func (p *Project) LookupConfigString(key string) (string, bool) {
 	case map[string]any, []any:
 		return "", false
 	default:
-		return ScalarString(value.Value), true
+		return PHPString(value.Value), true
 	}
 }
 
@@ -1119,8 +1121,13 @@ func (e *evaluator) evalTernary(expr *ast.ExprTernary) any {
 	return cond
 }
 
+// phpPrecision is PHP's default `precision` ini: the significant digits its
+// string conversion gives a float.
+const phpPrecision = 14
+
 // PHPString converts a value the way PHP's string conversion does: null and
-// false are "", true is "1", arrays are "Array".
+// false are "", true is "1", floats as phpFloatString renders them, arrays
+// are "Array".
 func PHPString(val any) string {
 	switch typed := val.(type) {
 	case nil:
@@ -1136,12 +1143,58 @@ func PHPString(val any) string {
 	case int64:
 		return strconv.FormatInt(typed, 10)
 	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64)
+		return phpFloatString(typed)
 	case []any, map[string]any:
 		return "Array"
 	default:
 		return fmt.Sprint(val)
 	}
+}
+
+// phpFloatString renders value as PHP's string conversion does: rounded to
+// phpPrecision significant digits without trailing zeros, in exponent form
+// ("1.0E+20", "1.5E-7") when the exponent is below -4 or at least
+// phpPrecision, and INF, -INF and NAN for the values without digits.
+func phpFloatString(value float64) string {
+	switch {
+	case math.IsNaN(value):
+		return "NAN"
+	case math.IsInf(value, 1):
+		return "INF"
+	case math.IsInf(value, -1):
+		return "-INF"
+	}
+
+	formatted := strconv.FormatFloat(value, 'g', phpPrecision, 64)
+
+	mantissa, exponent, scientific := strings.Cut(formatted, "e")
+	if !scientific {
+		return formatted
+	}
+
+	if phpTieRoundsDown(value) {
+		mantissa, _, _ = strings.Cut(strconv.FormatFloat(value, 'e', phpPrecision-1, 64), "e")
+	}
+
+	if !strings.Contains(mantissa, ".") {
+		mantissa += ".0"
+	}
+
+	return mantissa + "E" + exponent[:1] + strings.TrimLeft(exponent[1:], "0")
+}
+
+// phpTieRoundsDown reports whether value is an integer of phpPrecision+1
+// digits that ends in 5 and rounds down to even: PHP then keeps the trailing
+// zeros of its phpPrecision digits, as in 1.0000000000000E+14.
+func phpTieRoundsDown(value float64) bool {
+	abs := math.Abs(value)
+	if abs < math.Pow10(phpPrecision) || abs >= math.Pow10(phpPrecision+1) || abs != math.Trunc(abs) {
+		return false
+	}
+
+	whole := int64(abs)
+
+	return whole%10 == 5 && whole/10%2 == 0
 }
 
 // PHPTruthy reports PHP truthiness: null, false, 0, 0.0, "", "0" and empty

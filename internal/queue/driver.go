@@ -305,7 +305,7 @@ func connectionOf(project *laravel.Project, name string) (Driver, map[string]any
 
 	cfg := connectionConfig(project, name)
 
-	driver := Driver(laravel.ScalarString(cfg[laravel.DriverKey]))
+	driver := Driver(laravel.PHPString(cfg[laravel.DriverKey]))
 	if driver == "" {
 		return "", nil, fmt.Errorf("queue connection %q %w: %s%s.%s is not set",
 			name, errNotConfigured, connectionsKey, name, laravel.DriverKey)
@@ -372,7 +372,7 @@ func failoverConnections(value any) ([]string, error) {
 
 	names := make([]string, len(listed))
 	for i, entry := range listed {
-		names[i] = laravel.ScalarString(entry)
+		names[i] = laravel.PHPString(entry)
 		if names[i] == "" {
 			return nil, errFailoverList
 		}

@@ -147,7 +147,7 @@ func parseRedisConfig(value any) (map[string]any, error) {
 		return nil, fmt.Errorf("%w: %v is neither an array nor a url", ErrRedisConfig, value)
 	}
 
-	raw := laravel.ScalarString(settings[keyURL])
+	raw := laravel.PHPString(settings[keyURL])
 	delete(settings, keyURL)
 
 	if raw != "" {
@@ -159,7 +159,7 @@ func parseRedisConfig(value any) (map[string]any, error) {
 		maps.Copy(settings, parsed)
 	}
 
-	if driver := strings.ToLower(laravel.ScalarString(settings[laravel.DriverKey])); driver == schemeTCP ||
+	if driver := strings.ToLower(laravel.PHPString(settings[laravel.DriverKey])); driver == schemeTCP ||
 		driver == schemeTLS {
 		settings[keyScheme] = driver
 	}
@@ -222,14 +222,14 @@ func redisTarget(client string, settings map[string]any) (resp.Target, error) {
 		return resp.Target{}, err
 	}
 
-	rawDB := cmp.Or(laravel.ScalarString(settings[keyDatabase]), "0")
+	rawDB := cmp.Or(laravel.PHPString(settings[keyDatabase]), "0")
 
 	dbIndex, err := strconv.Atoi(rawDB)
 	if err != nil {
 		return resp.Target{}, fmt.Errorf("%w: database %q is not a number", ErrRedisConfig, rawDB)
 	}
 
-	auth := credentials(laravel.ScalarString(settings[keyUsername]), settings[keyPassword])
+	auth := credentials(laravel.PHPString(settings[keyUsername]), settings[keyPassword])
 
 	return resp.Target{Network: network, Addr: addr, Username: auth.username, Password: auth.password, DB: dbIndex}, nil
 }
@@ -259,7 +259,7 @@ func redisEndpoint(client string, settings map[string]any) (resp.Network, string
 	case strings.HasPrefix(host, "/"):
 		return resp.NetworkUnix, host, nil
 	default:
-		port := cmp.Or(laravel.ScalarString(settings[laravel.PortKey]), stockRedisPort)
+		port := cmp.Or(laravel.PHPString(settings[laravel.PortKey]), stockRedisPort)
 
 		return resp.NetworkTCP, net.JoinHostPort(cmp.Or(host, stockHost), port), nil
 	}
@@ -268,7 +268,7 @@ func redisEndpoint(client string, settings map[string]any) (resp.Network, string
 // socketPath is the unix socket a connection's path names, else its host
 // when that is a path.
 func socketPath(settings map[string]any, host string) (string, error) {
-	if path := laravel.ScalarString(settings[keyPath]); path != "" {
+	if path := laravel.PHPString(settings[keyPath]); path != "" {
 		return path, nil
 	}
 
@@ -287,8 +287,8 @@ type schemedHost struct {
 }
 
 func schemeAndHost(settings map[string]any) schemedHost {
-	scheme := strings.ToLower(laravel.ScalarString(settings[keyScheme]))
-	host := laravel.ScalarString(settings[laravel.HostKey])
+	scheme := strings.ToLower(laravel.PHPString(settings[keyScheme]))
+	host := laravel.PHPString(settings[laravel.HostKey])
 
 	hostScheme, rest, found := strings.Cut(host, schemeSeparator)
 	if !found {
@@ -303,10 +303,10 @@ func schemeAndHost(settings map[string]any) schemedHost {
 // takes it.
 func credentials(username string, password any) credential {
 	if pair, isPair := password.([]any); isPair && len(pair) == credentialPair {
-		return credential{username: laravel.ScalarString(pair[0]), password: laravel.ScalarString(pair[1])}
+		return credential{username: laravel.PHPString(pair[0]), password: laravel.PHPString(pair[1])}
 	}
 
-	return credential{username: username, password: laravel.ScalarString(password)}
+	return credential{username: username, password: laravel.PHPString(password)}
 }
 
 // credential is a username, empty for the default user, and its password.

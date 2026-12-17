@@ -1,6 +1,7 @@
 package laravel
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +9,50 @@ import (
 
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
+
+func TestPHPStringCastsAsPHPDoes(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		value any
+		want  string
+	}{
+		{value: nil, want: ""},
+		{value: false, want: ""},
+		{value: true, want: "1"},
+		{value: "text", want: "text"},
+		{value: int64(-42), want: "-42"},
+		{value: 1.0, want: "1"},
+		{value: 0.1, want: "0.1"},
+		{value: 0.1 + 0.2, want: "0.3"},
+		{value: 2.5, want: "2.5"},
+		{value: math.Copysign(0, -1), want: "-0"},
+		{value: 99999999999999.0, want: "99999999999999"},
+		{value: 1e14, want: "1.0E+14"},
+		{value: 1e15, want: "1.0E+15"},
+		{value: 1e20, want: "1.0E+20"},
+		{value: -1e20, want: "-1.0E+20"},
+		{value: 123456789012345678.0, want: "1.2345678901235E+17"},
+		{value: 147160567471805.0, want: "1.4716056747180E+14"},
+		{value: 100000000000005.0, want: "1.0000000000000E+14"},
+		{value: 283397636472095.0, want: "2.833976364721E+14"},
+		{value: 0.0001, want: "0.0001"},
+		{value: 0.00001, want: "1.0E-5"},
+		{value: 1.5e-7, want: "1.5E-7"},
+		{value: 5e-324, want: "4.9406564584125E-324"},
+		{value: math.Inf(1), want: "INF"},
+		{value: math.Inf(-1), want: "-INF"},
+		{value: math.NaN(), want: "NAN"},
+		{value: []any{"x"}, want: "Array"},
+		{value: map[string]any{"a": int64(1)}, want: "Array"},
+	}
+
+	for _, test := range cases {
+		if got := PHPString(test.value); got != test.want {
+			t.Errorf("PHPString(%#v) = %q, want %q", test.value, got, test.want)
+		}
+	}
+}
 
 func TestConfigEval(t *testing.T) {
 	t.Parallel()
@@ -251,6 +296,9 @@ return [
     'null' => null,
     'unset_env' => env('LARAVELD_TEST_UNSET'),
     'port' => 8080,
+    'off' => false,
+    'on' => true,
+    'huge' => 2e20,
     'nested' => ['a' => 1],
     'list' => ['x'],
 ];
@@ -268,6 +316,9 @@ return [
 		{key: "app.empty", wantValue: "", wantFound: true, wantOr: ""},
 		{key: "app.port", wantValue: "8080", wantFound: true, wantOr: "8080"},
 		{key: "app.null", wantValue: "", wantFound: true, wantOr: ""},
+		{key: "app.off", wantValue: "", wantFound: true, wantOr: ""},
+		{key: "app.on", wantValue: "1", wantFound: true, wantOr: "1"},
+		{key: "app.huge", wantValue: "2.0E+20", wantFound: true, wantOr: "2.0E+20"},
 		{key: "app.unset_env", wantValue: "", wantFound: true, wantOr: ""},
 		{key: "app.missing", wantValue: "", wantFound: false, wantOr: def},
 		{key: "app.nested", wantValue: "", wantFound: false, wantOr: def},

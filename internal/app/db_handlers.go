@@ -71,7 +71,7 @@ func connectionsFromConfig(ctx context.Context, proj *laravel.Project) (map[stri
 // connectionsFromEnv is the fallback: the active connection from .env.
 func connectionsFromEnv(proj *laravel.Project) map[string]any {
 	settings := dbconn.EnvSettings(proj, "")
-	conn := laravel.ScalarString(settings[laravel.DriverKey])
+	conn := laravel.PHPString(settings[laravel.DriverKey])
 
 	return map[string]any{
 		"default":     conn,

@@ -70,3 +70,35 @@ func TestOpenCreatesMissingSQLiteFile(t *testing.T) {
 		t.Errorf("database/database.sqlite not created: %v", err)
 	}
 }
+
+func TestOpenCastsTheTablePrefixAsPHPDoes(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	err := os.MkdirAll(filepath.Join(dir, "config"), 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = os.WriteFile(filepath.Join(dir, "config", "database.php"), []byte(`<?php return [
+    'default' => 'sqlite',
+    'connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => false]],
+];`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proj := laraveltest.New(t, dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+
+	handle, err := Open(t.Context(), proj, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	_ = handle.Close()
+
+	if handle.Prefix != "" {
+		t.Errorf("Prefix of 'prefix' => false = %q, want \"\" as (string) false", handle.Prefix)
+	}
+}

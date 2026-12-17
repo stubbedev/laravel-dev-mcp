@@ -150,7 +150,7 @@ func (c clusterSettings) seeds(client string) (resp.ClusterSeeds, error) {
 // seedAddr is the host:port of a node, which a cluster reaches over tcp
 // only.
 func seedAddr(client string, node map[string]any) (string, error) {
-	if laravel.ScalarString(node[laravel.HostKey]) == "" || laravel.ScalarString(node[laravel.PortKey]) == "" {
+	if laravel.PHPString(node[laravel.HostKey]) == "" || laravel.PHPString(node[laravel.PortKey]) == "" {
 		return "", fmt.Errorf("%w: a node needs a %s and a %s", ErrRedisConfig, laravel.HostKey, laravel.PortKey)
 	}
 
@@ -192,7 +192,7 @@ func optionalMap(value any, name string) (map[string]any, error) {
 // predisSeeds checks that Predis treats the nodes as a Redis Cluster and takes
 // the credentials every node is given: its own, else options.parameters.
 func (c clusterSettings) predisSeeds(seeds resp.ClusterSeeds) (resp.ClusterSeeds, error) {
-	if mode := laravel.ScalarString(c.options[keyCluster]); mode != nativeCluster {
+	if mode := laravel.PHPString(c.options[keyCluster]); mode != nativeCluster {
 		return seeds, fmt.Errorf(
 			"%w: predis shards keys between the nodes itself unless options.%s is %q (it is %q)",
 			ErrRedisConfig, keyCluster, nativeCluster, mode,
@@ -205,8 +205,8 @@ func (c clusterSettings) predisSeeds(seeds resp.ClusterSeeds) (resp.ClusterSeeds
 	}
 
 	for index, node := range c.nodes {
-		username := cmp.Or(laravel.ScalarString(node[keyUsername]), laravel.ScalarString(defaults[keyUsername]))
-		password := cmp.Or(laravel.ScalarString(node[keyPassword]), laravel.ScalarString(defaults[keyPassword]))
+		username := cmp.Or(laravel.PHPString(node[keyUsername]), laravel.PHPString(defaults[keyUsername]))
+		password := cmp.Or(laravel.PHPString(node[keyPassword]), laravel.PHPString(defaults[keyPassword]))
 
 		if index > 0 && (username != seeds.Username || password != seeds.Password) {
 			return seeds, fmt.Errorf("%w: the nodes have different credentials", ErrRedisConfig)

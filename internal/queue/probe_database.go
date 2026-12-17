@@ -22,12 +22,12 @@ const (
 // DatabaseConnection is the database connection a database queue's table
 // lives on; empty means the app's default connection.
 func (c Connection) DatabaseConnection() string {
-	return laravel.ScalarString(c.config[laravel.ConnectionKey])
+	return laravel.PHPString(c.config[laravel.ConnectionKey])
 }
 
 // JobsTable is a database queue's table, without the connection's prefix.
 func (c Connection) JobsTable() string {
-	return cmp.Or(laravel.ScalarString(c.config[laravel.TableKey]), defaultJobsTable)
+	return cmp.Or(laravel.PHPString(c.config[laravel.TableKey]), defaultJobsTable)
 }
 
 // queryCloser is the slice of a database handle the probe uses.

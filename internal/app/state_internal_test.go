@@ -441,7 +441,7 @@ func TestFailedJobsReadFollowsTheFailer(t *testing.T) {
 			}
 
 			if err == nil &&
-				(read.table != testFailedTable || read.conn != laravel.ScalarString(test.config[keyDatabase])) {
+				(read.table != testFailedTable || read.conn != laravel.PHPString(test.config[keyDatabase])) {
 				t.Errorf(
 					"read %s on %q, want %s on %q",
 					read.table,

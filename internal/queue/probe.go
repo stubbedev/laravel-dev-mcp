@@ -121,7 +121,7 @@ func newConnection(name string, driver Driver, cfg map[string]any, spec driverSp
 	return Connection{
 		name:   name,
 		driver: driver,
-		queue:  cmp.Or(laravel.ScalarString(cfg[laravel.QueueKey]), defaultQueue),
+		queue:  cmp.Or(laravel.PHPString(cfg[laravel.QueueKey]), defaultQueue),
 		config: cfg,
 		cut:    cutoffs{retryAfter: retryAfter, staleAfter: staleAfter},
 		spec:   spec,
@@ -172,7 +172,7 @@ func NewProbe(ctx context.Context, p *laravel.Project, conn Probed) (Probe, erro
 }
 
 func parseRetryAfter(value any) (time.Duration, error) {
-	raw := laravel.ScalarString(value)
+	raw := laravel.PHPString(value)
 	if raw == "" {
 		return defaultRetryAfter, nil
 	}

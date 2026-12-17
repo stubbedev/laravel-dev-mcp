@@ -56,7 +56,7 @@ func configuredLogGlobs(p *laravel.Project) []string {
 	channels := asMap(logging["channels"])
 
 	var globs []string
-	for _, path := range channelLogPaths(channels, laravel.ScalarString(logging["default"]), map[string]bool{}) {
+	for _, path := range channelLogPaths(channels, laravel.PHPString(logging["default"]), map[string]bool{}) {
 		// single → the exact file; daily → laravel.log rotated to laravel-DATE.log.
 		globs = append(globs, path, dailyGlob(path))
 	}
@@ -78,7 +78,7 @@ func channelLogPaths(channels map[string]any, name string, seen map[string]bool)
 		return nil
 	}
 
-	switch logDriver(laravel.ScalarString(channel[laravel.DriverKey])) {
+	switch logDriver(laravel.PHPString(channel[laravel.DriverKey])) {
 	case logSingle, logDaily:
 		if path, ok := channel[keyPath].(string); ok && path != "" {
 			return []string{path}

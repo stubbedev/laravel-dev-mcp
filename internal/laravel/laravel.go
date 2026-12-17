@@ -180,13 +180,14 @@ func (p *Project) Path(rel ...string) string {
 }
 
 // LookupEnv returns the variable key as Laravel's env() resolves it, the
-// process environment first, then the project's env files, rendered by
-// ScalarString, and whether it is set. An empty value is set, and so is null,
-// which renders empty, since env() returns null rather than its default.
+// process environment first, then the project's env files, cast to a string
+// as PHP casts it (PHPString), and whether it is set. An empty value is set,
+// and so are null and false, which cast empty, since env() returns them
+// rather than its default.
 func (p *Project) LookupEnv(key string) (string, bool) {
 	value, found := lookupEnv(p.env, key)
 
-	return ScalarString(value), found
+	return PHPString(value), found
 }
 
 // EnvOr is env($key, $default) as a string: LookupEnv's value, or def when
@@ -438,18 +439,4 @@ func (p *Project) command(ctx context.Context, argv []string) *exec.Cmd {
 	cmd.Dir = p.root
 
 	return cmd
-}
-
-// ScalarString renders a config or JSON scalar as a string: strings as they
-// are, numbers and booleans formatted, nil as "".
-func ScalarString(value any) string {
-	if value == nil {
-		return ""
-	}
-
-	if s, ok := value.(string); ok {
-		return s
-	}
-
-	return fmt.Sprint(value)
 }

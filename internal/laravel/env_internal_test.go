@@ -196,7 +196,7 @@ func TestEnvAccessorsResolveAsEnvDoes(t *testing.T) {
 
 	dir := t.TempDir()
 
-	err := os.WriteFile(filepath.Join(dir, DotEnv), []byte("EMPTY=\nNULL=null\nBLANK=(empty)\nOFF=false\n"+
+	err := os.WriteFile(filepath.Join(dir, DotEnv), []byte("EMPTY=\nNULL=null\nBLANK=(empty)\nOFF=false\nON=(true)\n"+
 		"ZERO=0\nQUOTED=\"'"+value+"'\"\nPLAIN="+value+"\n"), 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +215,8 @@ func TestEnvAccessorsResolveAsEnvDoes(t *testing.T) {
 		{key: "EMPTY", value: "", set: true, envOr: "", env: def},
 		{key: "NULL", value: "", set: true, envOr: "", env: def},
 		{key: "BLANK", value: "", set: true, envOr: "", env: def},
-		{key: "OFF", value: phpLitFalse, set: true, envOr: phpLitFalse, env: phpLitFalse},
+		{key: "OFF", value: "", set: true, envOr: "", env: def},
+		{key: "ON", value: "1", set: true, envOr: "1", env: "1"},
 		{key: "ZERO", value: "0", set: true, envOr: "0", env: "0"},
 		{key: "QUOTED", value: value, set: true, envOr: value, env: value},
 		{key: "PLAIN", value: value, set: true, envOr: value, env: value},

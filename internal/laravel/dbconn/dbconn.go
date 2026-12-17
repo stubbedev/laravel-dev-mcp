@@ -86,7 +86,7 @@ type DB struct {
 // variables.
 func Open(ctx context.Context, proj *laravel.Project, connection string) (*DB, error) {
 	settings := resolveSettings(ctx, proj, connection)
-	driver := normalizeDriver(laravel.ScalarString(settings[laravel.DriverKey]))
+	driver := normalizeDriver(laravel.PHPString(settings[laravel.DriverKey]))
 
 	var (
 		sqlDB  *sql.DB
@@ -117,7 +117,7 @@ func Open(ctx context.Context, proj *laravel.Project, connection string) (*DB, e
 		DB:     sqlDB,
 		Driver: driver,
 		Schema: schema,
-		Prefix: laravel.ScalarString(settings[laravel.PrefixKey]),
+		Prefix: laravel.PHPString(settings[laravel.PrefixKey]),
 	}, nil
 }
 
@@ -141,16 +141,16 @@ func OpenPinged(ctx context.Context, proj *laravel.Project, connection string) (
 
 // openMySQL opens a MySQL/MariaDB connection; the schema is the database name.
 func openMySQL(settings map[string]any) (*sql.DB, string, error) {
-	name := laravel.ScalarString(settings[keyDatabase])
+	name := laravel.PHPString(settings[keyDatabase])
 	if name == "" {
 		return nil, "", errDBNameMissing
 	}
 
-	host := cmp.Or(laravel.ScalarString(settings[laravel.HostKey]), stockHost)
-	port := cmp.Or(laravel.ScalarString(settings[laravel.PortKey]), "3306")
+	host := cmp.Or(laravel.PHPString(settings[laravel.HostKey]), stockHost)
+	port := cmp.Or(laravel.PHPString(settings[laravel.PortKey]), "3306")
 	mysqlCfg := mysql.NewConfig()
-	mysqlCfg.User = laravel.ScalarString(settings[keyUsername])
-	mysqlCfg.Passwd = laravel.ScalarString(settings[keyPassword])
+	mysqlCfg.User = laravel.PHPString(settings[keyUsername])
+	mysqlCfg.Passwd = laravel.PHPString(settings[keyPassword])
 	mysqlCfg.Net = "tcp"
 	mysqlCfg.Addr = net.JoinHostPort(host, port)
 	mysqlCfg.DBName = name
@@ -166,22 +166,22 @@ func openMySQL(settings map[string]any) (*sql.DB, string, error) {
 
 // openPgSQL opens a Postgres connection; the schema is the search_path.
 func openPgSQL(settings map[string]any) (*sql.DB, string, error) {
-	name := laravel.ScalarString(settings[keyDatabase])
+	name := laravel.PHPString(settings[keyDatabase])
 	if name == "" {
 		return nil, "", errDBNameMissing
 	}
 
-	host := cmp.Or(laravel.ScalarString(settings[laravel.HostKey]), stockHost)
-	port := cmp.Or(laravel.ScalarString(settings[laravel.PortKey]), "5432")
-	ssl := cmp.Or(laravel.ScalarString(settings["sslmode"]), "prefer")
-	schema := cmp.Or(laravel.ScalarString(settings["search_path"]), "public")
+	host := cmp.Or(laravel.PHPString(settings[laravel.HostKey]), stockHost)
+	port := cmp.Or(laravel.PHPString(settings[laravel.PortKey]), "5432")
+	ssl := cmp.Or(laravel.PHPString(settings["sslmode"]), "prefer")
+	schema := cmp.Or(laravel.PHPString(settings["search_path"]), "public")
 
 	var dsn url.URL
 
 	dsn.Scheme = "postgres"
 	dsn.User = url.UserPassword(
-		laravel.ScalarString(settings[keyUsername]),
-		laravel.ScalarString(settings[keyPassword]),
+		laravel.PHPString(settings[keyUsername]),
+		laravel.PHPString(settings[keyPassword]),
 	)
 	dsn.Host = net.JoinHostPort(host, port)
 	dsn.Path = "/" + name
@@ -197,7 +197,7 @@ func openPgSQL(settings map[string]any) (*sql.DB, string, error) {
 
 // openSQLite opens the app's SQLite file, creating its directory if needed.
 func openSQLite(proj *laravel.Project, settings map[string]any) (*sql.DB, string, error) {
-	path := laravel.ScalarString(settings[keyDatabase])
+	path := laravel.PHPString(settings[keyDatabase])
 	if path == "" || path == ":memory:" {
 		path = proj.Path(sqliteDir, sqliteFile)
 	} else if !filepath.IsAbs(path) {

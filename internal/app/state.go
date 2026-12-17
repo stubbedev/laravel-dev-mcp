@@ -149,7 +149,7 @@ func stateCache(ctx context.Context, proj *laravel.Project, args map[string]any)
 	}
 
 	store := cacheStore{name: name, config: proj.ConfigMap("cache.stores." + name)}
-	driver := cacheDriver(cmp.Or(laravel.ScalarString(store.config[laravel.DriverKey]), name))
+	driver := cacheDriver(cmp.Or(laravel.PHPString(store.config[laravel.DriverKey]), name))
 	key := argString(args, stateArgKey)
 
 	switch driver {
@@ -172,14 +172,14 @@ func stateCache(ctx context.Context, proj *laravel.Project, args map[string]any)
 // cache.prefix, as CacheManager::getPrefix resolves it.
 func cachePrefix(proj *laravel.Project, store cacheStore) string {
 	if own := store.config[laravel.PrefixKey]; own != nil {
-		return laravel.ScalarString(own)
+		return laravel.PHPString(own)
 	}
 
 	return proj.ConfigStringOr("cache.prefix", proj.EnvOr("CACHE_PREFIX", ""))
 }
 
 func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
-	conn := cmp.Or(laravel.ScalarString(store.config[laravel.ConnectionKey]), stateDefaultName)
+	conn := cmp.Or(laravel.PHPString(store.config[laravel.ConnectionKey]), stateDefaultName)
 
 	opened, err := dbconn.OpenRedis(proj, conn)
 	if err != nil {
@@ -282,8 +282,8 @@ func stateCacheDatabase(ctx context.Context, proj *laravel.Project, store cacheS
 // keys when key is empty.
 func databaseCacheRead(store cacheStore, prefix, key string) tableRead {
 	read := tableRead{
-		conn:   laravel.ScalarString(store.config[laravel.ConnectionKey]),
-		table:  cmp.Or(laravel.ScalarString(store.config[laravel.TableKey]), stateDefaultName),
+		conn:   laravel.PHPString(store.config[laravel.ConnectionKey]),
+		table:  cmp.Or(laravel.PHPString(store.config[laravel.TableKey]), stateDefaultName),
 		filter: nil,
 		order:  sortKey{col: cacheKeyColumn, dir: sortAscending},
 		limit:  stateCacheSampleKeys,
@@ -315,7 +315,7 @@ func databaseCacheLookup(rows []map[string]any, candidates []string) map[string]
 }
 
 func stateCacheFile(proj *laravel.Project, store cacheStore, key string) map[string]any {
-	dir := cmp.Or(laravel.ScalarString(store.config[keyPath]), proj.Path(storageDir, "framework", "cache", "data"))
+	dir := cmp.Or(laravel.PHPString(store.config[keyPath]), proj.Path(storageDir, "framework", "cache", "data"))
 
 	out := map[string]any{stateKeyStore: store.name, laravel.DriverKey: cacheFile, keyPath: dir}
 	if key == "" {
@@ -446,8 +446,8 @@ func stateFailedJobs(ctx context.Context, proj *laravel.Project) map[string]any 
 // names, on its database connection (the default one when unset).
 func failedJobsRead(config map[string]any) (tableRead, error) {
 	rawDriver, hasDriver := config[laravel.DriverKey]
-	driver := failedDriver(laravel.ScalarString(rawDriver))
-	table := laravel.ScalarString(config[laravel.TableKey])
+	driver := failedDriver(laravel.PHPString(rawDriver))
+	table := laravel.PHPString(config[laravel.TableKey])
 
 	switch {
 	case hasDriver && (rawDriver == nil || driver == failedNull), driver == failedFile, driver == failedDynamoDB:
@@ -470,7 +470,7 @@ func failedJobsRead(config map[string]any) (tableRead, error) {
 		)
 	default:
 		return tableRead{
-			conn:   laravel.ScalarString(config[keyDatabase]),
+			conn:   laravel.PHPString(config[keyDatabase]),
 			table:  table,
 			filter: nil,
 			order:  sortKey{col: jobIDColumn, dir: sortDescending},

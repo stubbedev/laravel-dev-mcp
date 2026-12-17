@@ -79,7 +79,7 @@ func (c Connection) OpenRedis(p *laravel.Project) (resp.Store, RedisKeys, error)
 }
 
 func (c Connection) redisConnection() string {
-	return cmp.Or(laravel.ScalarString(c.config[laravel.ConnectionKey]), defaultRedisConnection)
+	return cmp.Or(laravel.PHPString(c.config[laravel.ConnectionKey]), defaultRedisConnection)
 }
 
 //nolint:ireturn // a standalone server or a cluster, as the app configures the connection

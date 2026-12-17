@@ -167,7 +167,7 @@ func (k ListenKeys) WithConfig(project *laravel.Project, keys ...string) (Listen
 			return ListenKeys{}, err
 		}
 
-		k.config[key] = laravel.ScalarString(value.Value)
+		k.config[key] = laravel.PHPString(value.Value)
 	}
 
 	return k, nil

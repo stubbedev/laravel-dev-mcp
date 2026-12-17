@@ -100,8 +100,8 @@ type SQSQueues struct {
 // SQSQueues is the connection's queue URL prefix and name suffix.
 func (c Connection) SQSQueues() SQSQueues {
 	return SQSQueues{
-		prefix: laravel.ScalarString(c.config[laravel.PrefixKey]),
-		suffix: laravel.ScalarString(c.config[sqsKeySuffix]),
+		prefix: laravel.PHPString(c.config[laravel.PrefixKey]),
+		suffix: laravel.PHPString(c.config[sqsKeySuffix]),
 	}
 }
 
@@ -267,9 +267,9 @@ func sqsCredentialsOf(cfg map[string]any) (sqsCredentials, error) {
 		return sqsProvider(name)
 	}
 
-	key, secret := laravel.ScalarString(cfg[sqsKeyKey]), laravel.ScalarString(cfg[sqsKeySecret])
+	key, secret := laravel.PHPString(cfg[sqsKeyKey]), laravel.PHPString(cfg[sqsKeySecret])
 	if key != "" && secret != "" {
-		return sqsStatic{key: key, secret: secret, token: laravel.ScalarString(cfg[sqsKeyToken])}, nil
+		return sqsStatic{key: key, secret: secret, token: laravel.PHPString(cfg[sqsKeyToken])}, nil
 	}
 
 	if signs, isBool := raw.(bool); isBool && !signs {
@@ -278,7 +278,7 @@ func sqsCredentialsOf(cfg map[string]any) (sqsCredentials, error) {
 
 	switch {
 	case raw == nil:
-		return sqsDefaultChain{profile: laravel.ScalarString(cfg[sqsKeyProfile])}, nil
+		return sqsDefaultChain{profile: laravel.PHPString(cfg[sqsKeyProfile])}, nil
 	case isArray:
 		return sqsArrayCredentials(settings)
 	default:
@@ -300,9 +300,9 @@ func sqsProvider(name string) (sqsCredentials, error) {
 
 func sqsArrayCredentials(settings map[string]any) (sqsStatic, error) {
 	creds := sqsStatic{
-		key:    laravel.ScalarString(settings[sqsKeyKey]),
-		secret: laravel.ScalarString(settings[sqsKeySecret]),
-		token:  laravel.ScalarString(settings[sqsKeyToken]),
+		key:    laravel.PHPString(settings[sqsKeyKey]),
+		secret: laravel.PHPString(settings[sqsKeySecret]),
+		token:  laravel.PHPString(settings[sqsKeyToken]),
 	}
 
 	if creds.key == "" || creds.secret == "" {
@@ -358,7 +358,7 @@ func newSQSClient(ctx context.Context, project *laravel.Project, conn Connection
 	env := lookupEnv(project.LookupEnv)
 	opts := creds.options(env)
 
-	if region := cmp.Or(laravel.ScalarString(conn.config[sqsKeyRegion]), env.value(awsRegionEnv)); region != "" {
+	if region := cmp.Or(laravel.PHPString(conn.config[sqsKeyRegion]), env.value(awsRegionEnv)); region != "" {
 		opts = append(opts, config.WithRegion(region))
 	}
 
@@ -371,7 +371,7 @@ func newSQSClient(ctx context.Context, project *laravel.Project, conn Connection
 		return nil, fmt.Errorf("%w: set %s or %s", errSQSRegion, sqsKeyRegion, awsRegionEnv)
 	}
 
-	endpoint := laravel.ScalarString(conn.config[sqsKeyEndpoint])
+	endpoint := laravel.PHPString(conn.config[sqsKeyEndpoint])
 
 	return sqs.NewFromConfig(cfg, func(o *sqs.Options) {
 		if endpoint != "" {

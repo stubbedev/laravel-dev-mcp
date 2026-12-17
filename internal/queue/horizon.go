@@ -367,7 +367,7 @@ func horizonQueues(value any) ([]string, error) {
 	case []any:
 		queues := make([]string, len(typed))
 		for i, queue := range typed {
-			queues[i] = laravel.ScalarString(queue)
+			queues[i] = laravel.PHPString(queue)
 		}
 
 		return queues, nil
@@ -386,7 +386,7 @@ func horizonString(value any) (string, error) {
 	case nil, map[string]any, []any:
 		return "", fmt.Errorf("%v %w", value, errHorizonNotString)
 	default:
-		return laravel.ScalarString(value), nil
+		return laravel.PHPString(value), nil
 	}
 }
 

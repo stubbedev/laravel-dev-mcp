@@ -230,8 +230,8 @@ func telescopeRequestProfiles(ctx context.Context, dbConn *dbconn.DB, limit int)
 		reqs = append(reqs, profileReq{
 			Source:     sourceTelescope,
 			ID:         batch,
-			Method:     laravel.ScalarString(content["method"]),
-			URI:        laravel.ScalarString(content["uri"]),
+			Method:     laravel.PHPString(content["method"]),
+			URI:        laravel.PHPString(content["uri"]),
 			Status:     content["response_status"],
 			DurationMs: asFloat(content["duration"]),
 			Queries:    summarizeQueries(raws[batch]),
@@ -264,7 +264,7 @@ func telescopeBatchQueries(ctx context.Context, dbConn *dbconn.DB, batches []str
 		batch := fmt.Sprint(row[0])
 		content := asMap(decodeMaybe(fmt.Sprint(row[1])))
 		// telescope time is ms
-		raws[batch] = append(raws[batch], rawQuery{laravel.ScalarString(content["sql"]), asFloat(content["time"])})
+		raws[batch] = append(raws[batch], rawQuery{laravel.PHPString(content["sql"]), asFloat(content["time"])})
 	}
 
 	return raws, nil
@@ -346,15 +346,15 @@ func parseClockwork(data []byte) (profileReq, bool) {
 		qm := asMap(query)
 		raws = append(
 			raws,
-			rawQuery{laravel.ScalarString(qm["query"]), asFloat(qm["duration"])},
+			rawQuery{laravel.PHPString(qm["query"]), asFloat(qm["duration"])},
 		) // clockwork duration is ms
 	}
 
 	return profileReq{
 		Source:     sourceClockwork,
-		ID:         laravel.ScalarString(doc["id"]),
-		Method:     laravel.ScalarString(doc["method"]),
-		URI:        laravel.ScalarString(doc["uri"]),
+		ID:         laravel.PHPString(doc["id"]),
+		Method:     laravel.PHPString(doc["method"]),
+		URI:        laravel.PHPString(doc["uri"]),
 		Status:     doc["responseStatus"],
 		DurationMs: asFloat(doc["responseDuration"]),
 		Queries:    summarizeQueries(raws),
@@ -379,15 +379,15 @@ func parseDebugbar(data []byte) (profileReq, bool) {
 		sm := asMap(stmt)
 		raws = append(
 			raws,
-			rawQuery{laravel.ScalarString(sm["sql"]), asFloat(sm["duration"]) * msPerSecond},
+			rawQuery{laravel.PHPString(sm["sql"]), asFloat(sm["duration"]) * msPerSecond},
 		) // seconds → ms
 	}
 
 	return profileReq{
 		Source:     sourceDebugbar,
-		ID:         laravel.ScalarString(meta["id"]),
-		Method:     laravel.ScalarString(meta["method"]),
-		URI:        laravel.ScalarString(meta["uri"]),
+		ID:         laravel.PHPString(meta["id"]),
+		Method:     laravel.PHPString(meta["method"]),
+		URI:        laravel.PHPString(meta["uri"]),
 		Status:     nil,
 		DurationMs: asFloat(asMap(doc["time"])["duration"]) * msPerSecond, // debugbar time is seconds
 		Queries:    summarizeQueries(raws),

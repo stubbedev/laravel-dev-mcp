@@ -19,12 +19,12 @@ var errBeanstalkdHost = errors.New("beanstalkd queue connection sets no " + lara
 // Laravel's BeanstalkdConnector reads them: host has no default, port
 // defaults to beanstalkd's.
 func (c Connection) BeanstalkdAddr() (string, error) {
-	host := laravel.ScalarString(c.config[laravel.HostKey])
+	host := laravel.PHPString(c.config[laravel.HostKey])
 	if host == "" {
 		return "", fmt.Errorf("queue connection %q: %w", c.name, errBeanstalkdHost)
 	}
 
-	port := laravel.ScalarString(c.config[laravel.PortKey])
+	port := laravel.PHPString(c.config[laravel.PortKey])
 	if port == "" {
 		port = strconv.Itoa(beanstalk.DefaultPort)
 	}

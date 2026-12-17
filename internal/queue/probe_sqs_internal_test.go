@@ -79,6 +79,17 @@ func TestSQSQueueURLIsBuiltAsSqsQueueDoes(t *testing.T) {
 	}
 }
 
+func TestSQSQueuesCastThePrefixAndSuffixAsPHPDoes(t *testing.T) {
+	t.Parallel()
+
+	conn := testConnection(DriverSQS)
+	conn.config = map[string]any{laravel.PrefixKey: false, sqsKeySuffix: nil}
+
+	if got := conn.SQSQueues().URL(testQueue); got != "/"+testQueue {
+		t.Errorf("URL(%q) with 'prefix' => false = %q, want %q", testQueue, got, "/"+testQueue)
+	}
+}
+
 func keyedStatic() sqsStatic { return sqsStatic{key: testSQSKey, secret: testSQSSecret, token: ""} }
 
 func withKey(settings map[string]any) map[string]any {
