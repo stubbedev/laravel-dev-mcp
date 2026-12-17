@@ -1,8 +1,6 @@
 /laraveld
 /dist/
 /bin/laraveld-native*
-/bin/laraveld
-/bin/laraveld.download
 /node_modules/
 .direnv/
 .envrc.local

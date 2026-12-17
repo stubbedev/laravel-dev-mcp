@@ -40,7 +40,7 @@ final class Binary
 
     public static function ensure(): string
     {
-        $dest = dirname(__DIR__) . '/bin/' . self::NAME . self::target()[2];
+        $dest = dirname(__DIR__) . '/bin/' . self::NAME . '-native' . self::target()[2];
         if (self::present($dest)) {
             return $dest;
         }
