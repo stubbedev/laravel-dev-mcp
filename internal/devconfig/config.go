@@ -121,12 +121,13 @@ type WS struct {
 //
 //nolint:lll // struct tags cannot be wrapped
 type Process struct {
-	Run   Command           `json:"run"            jsonschema:"The command to run; {host} and {port} are replaced."`
-	Watch bool              `json:"watch,omitzero" jsonschema:"Restart the process on change."`
-	Cwd   string            `json:"cwd,omitzero"   jsonschema:"Working directory, relative to the app root."`
-	Env   map[string]string `json:"env,omitzero"   jsonschema:"Extra environment variables; {host} and {port} are replaced in their values."`
-	Port  Port              `json:"port,omitzero"  jsonschema:"The port the process listens on, also in $PORT; required with lazy."`
-	Lazy  bool              `json:"lazy,omitzero"  jsonschema:"Start the process on its first connection, stop it after idle."`
+	Run     Command           `json:"run"               jsonschema:"The command to run; {host} and {port} are replaced."`
+	Watch   bool              `json:"watch,omitzero"    jsonschema:"Restart the process on change."`
+	Cwd     string            `json:"cwd,omitzero"      jsonschema:"Working directory, relative to the app root."`
+	Env     map[string]string `json:"env,omitzero"      jsonschema:"Extra environment variables; {host} and {port} are replaced in their values."`
+	Port    Port              `json:"port,omitzero"     jsonschema:"The port the process listens on, also in $PORT; port or port_env is required with lazy."`
+	PortEnv string            `json:"port_env,omitzero" jsonschema:"An .env key whose value is the port, with port as its default."`
+	Lazy    bool              `json:"lazy,omitzero"     jsonschema:"Start the process on its first connection, stop it after idle."`
 }
 
 // Port is a TCP port, 1 to MaxPort; 0 is no port.
@@ -187,9 +188,13 @@ func (c Config) check(src source) error {
 	return nil
 }
 
+// Listens says whether the process has a port: a fixed one, or one an .env
+// key names.
+func (p Process) Listens() bool { return p.Port != 0 || p.PortEnv != "" }
+
 func (p Process) checkPort() error {
 	switch {
-	case p.Port != 0:
+	case p.Listens():
 		return nil
 	case p.Lazy:
 		return errLazyWithoutPort

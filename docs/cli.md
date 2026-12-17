@@ -166,7 +166,7 @@ Flags:
 Run queue:work workers per queue group, as many as the backlog needs and none while idle.
 
 With group names, run those groups of laraveld.yaml; without, all of its groups. With none configured, an app with laravel/horizon gets one group per supervisor of config/horizon.php merged over vendor/laravel/horizon/config/horizon.php (alone when the config is not published) for its environment, any other one group "default" on the connection's default queue. A connection whose driver runs no worker (background, deferred, null, sync) has nothing to run: the command says why and exits 1. A driver laraveld has no probe for (it has one for beanstalkd, database, redis, sqs; not for a package's driver) runs each group's min workers, at least one, without autoscaling or wake, says so once at start, and marks its status "fixed"; max, jobs\_per\_worker, poll, cooldown have no effect there, and a group that sets them is warned about. A failover connection pushes to the first of its connections that takes a job, so each group runs on every connection it lists, as that connection's driver allows, as the part queue:\<group\>:\<connection\>.
-Every group setting is a flag too (--queues, --min, --max, --jobs-per-worker, --poll, --cooldown, --memory, --timeout, --tries, --sleep, --max-time, --verbose); any of them defines one ad-hoc group "default" instead, the settings it does not give at their defaults.
+Every group setting is a flag too (--queues, --queues-from, --min, --max, --jobs-per-worker, --poll, --cooldown, --memory, --timeout, --tries, --sleep, --max-time, --verbose); any of them defines one ad-hoc group "default" instead, the settings it does not give at their defaults.
 
 With the redis driver, a push to a watched queue starts the first worker at once and idle groups read their backlog every 30s, unless --no-wake or queue.wake is false.
 A code change drains every worker (it finishes its current job) unless --no-watch. Workers get LARAVELD=1.
@@ -201,6 +201,7 @@ Flags:
       --no-watch              do not drain workers on code changes
       --poll duration         ad-hoc group: how often the backlog is read (default 5s)
       --queues strings        ad-hoc group: queues in priority order; unset means the connection's default
+      --queues-from string    ad-hoc group: read queues from <file>#<JSON pointer> instead, the file relative to the app root
       --sleep duration        ad-hoc group: queue:work --sleep (default 1s)
       --timeout duration      ad-hoc group: queue:work --timeout (default 1m)
       --tries int             ad-hoc group: queue:work --tries (default 1)
@@ -348,8 +349,8 @@ Run every part of the app's local stack at once, each as its own command would: 
 
 --only and --except take part names; queue selects every group. Every port is resolved before anything starts, and two parts on one port is an error. $PORT is the app's public port and sets serve's port only; ws listens on REVERB\_SERVER\_PORT, else 8080. Every part but serve runs without $PORT, so a process that reads it cannot bind serve's port; a process with a port gets that one. A part that gives up stays down until the next change while the others run.
 A lazy part (serve.lazy, ws.lazy, processes.\<name\>.lazy in laraveld.yaml) is idle until the first connection to its port: laraveld holds the port, starts the server on a loopback port of its own and proxies to it, and stops it once no connection has been open for the idle period (idle, default 10m).
-Output is prefixed with the part's name; with --json, lifecycle events are JSON lines on stdout and the parts' output goes to stderr.
 --open opens a part's URL in the browser once it accepts connections, or at once when it is lazy and idle: the part --open-part names, else open in laraveld.yaml, else vite with a port, a process with a port, or serve. --open-part and open in laraveld.yaml open without --open; --no-open does not. A part that is not up after 2m is not opened, and the stack runs on either way.
+Output is prefixed with the part's name; with --json, lifecycle events are JSON lines on stdout and the parts' output goes to stderr.
 SIGINT, SIGTERM or SIGHUP stops every part and exits 0; a second one kills what is left and exits 130. A part runs in one command per app: up or the part's own command; a second one for it exits 1.
 
 Usage:
@@ -364,8 +365,8 @@ Examples:
 laraveld up
 laraveld up --except vite
 laraveld up --only serve,queue
-```
 laraveld up --open
+```
 
 Flags:
 
@@ -433,13 +434,14 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 |---|---|---|---|
 | `$schema` | string |  | The schema of this file. |
 | `idle` | string (`go-duration`) | `"10m"` | How long a lazy part runs without an open connection before it is stopped. |
-| `php` | string or array of string (`laraveld-command`) | `["php"]` | The PHP command artisan runs under. LARAVELD\_PHP overrides it. |
 | `open` | string |  | The part whose URL up opens in the browser once it is up, as up --open-part does; up --no-open does not. |
+| `php` | string or array of string (`laraveld-command`) | `["php"]` | The PHP command artisan runs under. LARAVELD\_PHP overrides it. |
 | `processes` | object of object |  | Extra long-running commands of the stack, by name. |
 | `processes.<name>.cwd` | string |  | Working directory, relative to the app root. |
 | `processes.<name>.env` | object of string |  | Extra environment variables; {host} and {port} are replaced in their values. |
 | `processes.<name>.lazy` | boolean |  | Start the process on its first connection, stop it after idle. |
-| `processes.<name>.port` | integer, at least 1, at most 65535 |  | The port the process listens on, also in $PORT; required with lazy. |
+| `processes.<name>.port` | integer, at least 1, at most 65535 |  | The port the process listens on, also in $PORT; port or port\_env is required with lazy. |
+| `processes.<name>.port_env` | string |  | An .env key whose value is the port, with port as its default. |
 | `processes.<name>.run` | string or array of string (`laraveld-command`) |  | Required. The command to run; {host} and {port} are replaced. |
 | `processes.<name>.watch` | boolean |  | Restart the process on change. |
 | `queue` | object |  | Queue workers, autoscaled per group. |
@@ -453,6 +455,7 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `queue.groups.<name>.min` | integer, at least 0 | `0` | Workers kept while idle. |
 | `queue.groups.<name>.poll` | string (`go-duration`) | `"5s"` | How often the backlog is read. |
 | `queue.groups.<name>.queues` | array of string |  | Queues in priority order; unset means the connection's default. |
+| `queue.groups.<name>.queues_from` | string |  | Read queues from \<file\>#\<JSON pointer\> instead, the file relative to the app root. |
 | `queue.groups.<name>.sleep` | string (`go-duration-seconds`) | `"1s"` | queue:work --sleep. |
 | `queue.groups.<name>.timeout` | string (`go-duration-seconds`) | `"1m"` | queue:work --timeout. |
 | `queue.groups.<name>.tries` | integer, at least 0 | `1` | queue:work --tries. |

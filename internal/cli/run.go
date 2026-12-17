@@ -42,6 +42,7 @@ var (
 	errNoChildCommand  = errors.New("expected -- <command> [args...]")
 	errWatchAndNoWatch = errors.New("--" + watchFlag + " and --" + noWatchFlag + " cannot be combined")
 	errNegativeGrace   = errors.New("--" + graceFlag + " must not be negative")
+	errPortUnset       = errors.New("is not set in the app's .env or environment, and port gives no default")
 )
 
 type runFlags struct {
@@ -165,21 +166,44 @@ func withEnvFile(include []string, envFile string) []string {
 	return append(slices.Clip(include), envFile)
 }
 
-func processPart(env *Env, app loadedApp, name string, process devconfig.Process) plannedPart {
+func processPart(env *Env, app loadedApp, name string, process devconfig.Process) (plannedPart, error) {
 	state := rundir.Starting(name)
-	if process.Port != 0 {
-		state.Host, state.Port = serve.DefaultHost, int(process.Port)
+
+	if process.Listens() {
+		port, err := processPort(app.env, process)
+		if err != nil {
+			return plannedPart{}, invalid(fmt.Errorf("processes.%s: %w", name, err))
+		}
+
+		state.Host, state.Port = serve.DefaultHost, port
 		state.URL = serve.HTTPScheme + state.Address()
 	}
 
 	return env.listening(app, state, process.Lazy).part(func(server serve.Listen) partRunner {
 		return processCommand(env, app.root, name, process, server).runner()
-	})
+	}), nil
+}
+
+func processPort(appEnv func(string) string, process devconfig.Process) (int, error) {
+	if process.PortEnv == "" {
+		return int(process.Port), nil
+	}
+
+	port, err := resolvePort(0, appEnv, []string{process.PortEnv}, int(process.Port))
+	if err != nil {
+		return 0, err
+	}
+
+	if port == 0 {
+		return 0, fmt.Errorf("port_env %s: %w", process.PortEnv, errPortUnset)
+	}
+
+	return port, nil
 }
 
 func processCommand(env *Env, root, name string, process devconfig.Process, listen serve.Listen) supervisedCommand {
 	argv, extraEnv := process.Expanded(listen.Host, listen.Port)
-	if process.Port != 0 {
+	if process.Listens() {
 		extraEnv = append(extraEnv, serve.CommandEnv(listen.Port)...)
 	}
 

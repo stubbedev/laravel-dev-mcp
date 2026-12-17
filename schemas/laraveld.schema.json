@@ -166,6 +166,10 @@
                 },
                 "description": "Queues in priority order; unset means the connection's default."
               },
+              "queues_from": {
+                "type": "string",
+                "description": "Read queues from \u003cfile\u003e#\u003cJSON pointer\u003e instead, the file relative to the app root."
+              },
               "min": {
                 "type": "integer",
                 "description": "Workers kept while idle.",
@@ -297,9 +301,13 @@
           },
           "port": {
             "type": "integer",
-            "description": "The port the process listens on, also in $PORT; required with lazy.",
+            "description": "The port the process listens on, also in $PORT; port or port_env is required with lazy.",
             "minimum": 1,
             "maximum": 65535
+          },
+          "port_env": {
+            "type": "string",
+            "description": "An .env key whose value is the port, with port as its default."
           },
           "lazy": {
             "type": "boolean",
@@ -317,14 +325,14 @@
       "description": "How long a lazy part runs without an open connection before it is stopped.",
       "default": "10m",
       "format": "go-duration"
-    }
-  },
-  "$id": "https://raw.githubusercontent.com/stubbedev/laraveld/master/schemas/laraveld.schema.json",
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
     },
     "open": {
       "type": "string",
       "description": "The part whose URL up opens in the browser once it is up, as up --open-part does; up --no-open does not."
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/stubbedev/laraveld/master/schemas/laraveld.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "laraveld.yaml",
   "description": "Optional per-project settings of laraveld; every key has a default.",
   "additionalProperties": false

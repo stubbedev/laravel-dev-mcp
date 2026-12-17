@@ -220,7 +220,7 @@ func builtIn(name string, kind Kind) Part {
 }
 
 func noProcess() devconfig.Process {
-	return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil, Port: 0, Lazy: false}
+	return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil, Port: 0, PortEnv: "", Lazy: false}
 }
 
 func noWS() ws.Choice {
@@ -272,12 +272,13 @@ func viteProcess(app fs.FS) (devconfig.Process, bool, error) {
 	}
 
 	return devconfig.Process{
-		Run:   devconfig.Command{string(NodePackageManager(app)), runScript, devScript},
-		Watch: false,
-		Cwd:   "",
-		Env:   nil,
-		Port:  0,
-		Lazy:  false,
+		Run:     devconfig.Command{string(NodePackageManager(app)), runScript, devScript},
+		Watch:   false,
+		Cwd:     "",
+		Env:     nil,
+		Port:    0,
+		PortEnv: "",
+		Lazy:    false,
 	}, true, nil
 }
 

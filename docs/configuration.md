@@ -89,13 +89,16 @@ processes:
   webpack:
     run: npx webpack serve
     port: 3000
+    port_env: WEBPACK_DEV_SERVER_PORT
     lazy: true
     env:
       WEBPACK_DEV_SERVER_PORT: "{port}"
 ```
 
 serve and ws keep the port they resolve without laziness. A process needs
-`port` (1-65535) to be lazy; `{host}` and `{port}` in its `run` and `env`
+`port` (1-65535) or `port_env` to be lazy. `port_env` names a key of the
+app's `.env` (or environment) holding the port, so each checkout of an app
+can listen on its own; `port` is its default when the key is unset; `{host}` and `{port}` in its `run` and `env`
 values are replaced, and it gets the port in `$PORT`, which is the loopback
 port when lazy. Without `port`, a process may not use `{host}` or `{port}`.
 `serve.lazy` needs a server process, so it is an error with only

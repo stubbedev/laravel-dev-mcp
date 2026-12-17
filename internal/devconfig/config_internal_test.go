@@ -39,6 +39,22 @@ processes:
 	}
 }
 
+func TestALazyProcessMayTakeItsPortFromAnEnvKey(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeConfig(t, root, FileName, "processes:\n  web:\n    run: x\n    port_env: WEB_PORT\n    lazy: true\n")
+
+	cfg, _, err := Load(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if web := cfg.Processes["web"]; web.PortEnv != "WEB_PORT" || !web.Listens() {
+		t.Errorf("port_env, listens = %q, %t; want WEB_PORT, true", web.PortEnv, web.Listens())
+	}
+}
+
 func TestDefaultsAreNotLazy(t *testing.T) {
 	t.Parallel()
 
@@ -56,12 +72,13 @@ func TestProcessExpandedReplacesHostAndPort(t *testing.T) {
 	t.Parallel()
 
 	process := Process{
-		Run:   Command{"dev-server", "--bind", "{host}:{port}"},
-		Watch: false,
-		Cwd:   "",
-		Env:   map[string]string{"WEBPACK_DEV_SERVER_PORT": "{port}", "A": "x{host}"},
-		Port:  3000,
-		Lazy:  true,
+		Run:     Command{"dev-server", "--bind", "{host}:{port}"},
+		Watch:   false,
+		Cwd:     "",
+		Env:     map[string]string{"WEBPACK_DEV_SERVER_PORT": "{port}", "A": "x{host}"},
+		Port:    3000,
+		PortEnv: "",
+		Lazy:    true,
 	}
 
 	run, env := process.Expanded("127.0.0.1", 41234)

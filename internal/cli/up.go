@@ -209,7 +209,7 @@ func planUnit(env *Env, app loadedApp, parts []stack.Part) (plannedPart, error) 
 
 		return plan.part(), nil
 	case stack.Process:
-		return processPart(env, app, part.Name, part.Process), nil
+		return processPart(env, app, part.Name, part.Process)
 	}
 
 	return plannedPart{}, fmt.Errorf("%w %d", errUnknownKind, part.Kind)

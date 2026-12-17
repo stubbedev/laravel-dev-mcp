@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -153,6 +154,34 @@ func TestUpStartsALazyProcessOnTheFirstConnection(t *testing.T) {
 	}
 
 	testwait.Gone(t, second.PID)
+}
+
+func TestProcessPortReadsItsEnvKeyWithPortAsTheDefault(t *testing.T) {
+	t.Parallel()
+
+	env := map[string]string{"WEB_PORT": "3007", "BAD_PORT": "x"}
+	lookup := func(key string) string { return env[key] }
+	process := func(port devconfig.Port, key string) devconfig.Process {
+		return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil, Port: port, PortEnv: key, Lazy: true}
+	}
+
+	for _, test := range []struct {
+		name    string
+		process devconfig.Process
+		want    int
+		wantErr error
+	}{
+		{name: "the env key", process: process(3000, "WEB_PORT"), want: 3007, wantErr: nil},
+		{name: "unset key, port as default", process: process(3000, "MISSING"), want: 3000, wantErr: nil},
+		{name: "fixed port", process: process(3000, ""), want: 3000, wantErr: nil},
+		{name: "unset key, no default", process: process(0, "MISSING"), want: 0, wantErr: errPortUnset},
+		{name: "not a number", process: process(0, "BAD_PORT"), want: 0, wantErr: errPortRange},
+	} {
+		got, err := processPort(lookup, test.process)
+		if got != test.want || !errors.Is(err, test.wantErr) {
+			t.Errorf("%s: port %d, %v; want %d, %v", test.name, got, err, test.want, test.wantErr)
+		}
+	}
 }
 
 func TestLazyServeNeedsAServerProcess(t *testing.T) {

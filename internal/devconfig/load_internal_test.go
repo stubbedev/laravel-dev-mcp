@@ -170,14 +170,15 @@ func TestLoadIssueExample(t *testing.T) {
 
 	want.Queue.Groups = map[string]Group{DefaultGroupName: defaultGroup, mediaGroup: media}
 	want.Processes = map[string]Process{
-		"vite": {Run: Command{"npm", "run", "dev"}, Watch: false, Cwd: "", Env: nil, Port: 0, Lazy: false},
+		"vite": {Run: Command{"npm", "run", "dev"}, Watch: false, Cwd: "", Env: nil, Port: 0, PortEnv: "", Lazy: false},
 		"scheduler": {
-			Run:   Command{"php", "artisan", "schedule:work"},
-			Watch: true,
-			Cwd:   "",
-			Env:   map[string]string{"A": "b"},
-			Port:  0,
-			Lazy:  false,
+			Run:     Command{"php", "artisan", "schedule:work"},
+			Watch:   true,
+			Cwd:     "",
+			Env:     map[string]string{"A": "b"},
+			Port:    0,
+			PortEnv: "",
+			Lazy:    false,
 		},
 	}
 
@@ -380,8 +381,13 @@ func invalidKeys() []invalidFile {
 			`unknown key "servr"`, "valid keys: lazy, on_change, reload, run, server, workers"),
 		invalid("unknown key in a queue group", "queue:\n  groups:\n    media:\n      maxx: 1\n",
 			"/queue/groups/media/maxx", `unknown key "maxx"`, "jobs_per_worker"),
-		invalid("unknown key in a process", "processes:\n  a/b:\n    run: x\n    restart: true\n",
-			"/processes/a~1b/restart", `unknown key "restart"`, "valid keys: cwd, env, lazy, port, run, watch"),
+		invalid(
+			"unknown key in a process",
+			"processes:\n  a/b:\n    run: x\n    restart: true\n",
+			"/processes/a~1b/restart",
+			`unknown key "restart"`,
+			"valid keys: cwd, env, lazy, port, port_env, run, watch",
+		),
 		invalid("missing required key", "processes:\n  vite:\n    watch: true\n", "/processes/vite", "run"),
 		invalid("not an object", "[]\n", "", `want "object"`),
 		invalid("a null document", "---\n", "", `got null, want "object"`),
