@@ -219,7 +219,7 @@ func TestStrSlug(t *testing.T) {
 	}
 }
 
-func TestConfigStringAccessorsKeepAnEmptyString(t *testing.T) {
+func TestConfigStringAccessorsKeepAnEmptyStringAndNull(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -234,6 +234,7 @@ return [
     'name' => '`+name+`',
     'empty' => '',
     'null' => null,
+    'unset_env' => env('LARAVELD_TEST_UNSET'),
     'port' => 8080,
     'nested' => ['a' => 1],
     'list' => ['x'],
@@ -251,7 +252,8 @@ return [
 		{key: "app.name", wantValue: name, wantFound: true, wantOr: name},
 		{key: "app.empty", wantValue: "", wantFound: true, wantOr: ""},
 		{key: "app.port", wantValue: "8080", wantFound: true, wantOr: "8080"},
-		{key: "app.null", wantValue: "", wantFound: false, wantOr: def},
+		{key: "app.null", wantValue: "", wantFound: true, wantOr: ""},
+		{key: "app.unset_env", wantValue: "", wantFound: true, wantOr: ""},
 		{key: "app.missing", wantValue: "", wantFound: false, wantOr: def},
 		{key: "app.nested", wantValue: "", wantFound: false, wantOr: def},
 		{key: "app.list", wantValue: "", wantFound: false, wantOr: def},

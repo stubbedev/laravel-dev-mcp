@@ -739,17 +739,18 @@ func (p *Project) Config(key string) (ConfigValue, error) {
 	return ConfigValue{Value: val, Found: true, Lossy: file.Lossy}, nil
 }
 
-// LookupConfigString returns a scalar config value as a string and whether it
-// is set: false when the key is missing, null, an array or unreadable. An
-// empty string is set.
+// LookupConfigString returns a scalar config value as a string, rendered by
+// ScalarString, and whether it is set: false when the key is missing, an
+// array or unreadable. An empty string is set, and so is null, which renders
+// empty, since config($key, $default) returns null rather than its default.
 func (p *Project) LookupConfigString(key string) (string, bool) {
 	value, err := p.Config(key)
-	if err != nil {
+	if err != nil || !value.Found {
 		return "", false
 	}
 
 	switch value.Value.(type) {
-	case nil, map[string]any, []any:
+	case map[string]any, []any:
 		return "", false
 	default:
 		return ScalarString(value.Value), true
@@ -757,7 +758,7 @@ func (p *Project) LookupConfigString(key string) (string, bool) {
 }
 
 // ConfigStringOr is LookupConfigString's value, or def when it is not set, as
-// config($key, $default) resolves it: an empty string is kept.
+// config($key, $default) resolves it: an empty string and null are kept.
 func (p *Project) ConfigStringOr(key, def string) string {
 	if value, found := p.LookupConfigString(key); found {
 		return value
