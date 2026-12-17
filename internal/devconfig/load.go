@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,6 +34,8 @@ var (
 	errUnknownKey   = errors.New("unknown key")
 	errWrongType    = errors.New("wrong type")
 	errBelowMinimum = errors.New("is less than the minimum")
+	errUnknownValue = errors.New("unknown value")
+	errTooFewItems  = errors.New("too few items")
 	errMisnamed     = errors.New("misnamed configuration file")
 )
 
@@ -297,6 +300,15 @@ func reword(schema *jsonschema.Schema, value any, err error) error {
 		return fmt.Errorf("%w: got %s, want %s", errWrongType, describeValue(value), wantedTypes(schema))
 	case keywordMinimum:
 		return fmt.Errorf("%v %w %s", value, errBelowMinimum, strconv.FormatFloat(*schema.Minimum, 'f', -1, 64))
+	case keywordEnum:
+		return fmt.Errorf("%w %q; valid values: %s", errUnknownValue, value, enumValues(schema))
+	case keywordMinItems:
+		return fmt.Errorf(
+			"%w: got %d, want at least %d",
+			errTooFewItems,
+			reflect.ValueOf(value).Len(),
+			*schema.MinItems,
+		)
 	default:
 		return err
 	}
@@ -315,6 +327,15 @@ func describeValue(value any) string {
 	default:
 		return fmt.Sprint(typed)
 	}
+}
+
+func enumValues(schema *jsonschema.Schema) string {
+	values := make([]string, len(schema.Enum))
+	for i, value := range schema.Enum {
+		values[i] = fmt.Sprint(value)
+	}
+
+	return strings.Join(values, ", ")
 }
 
 func wantedTypes(schema *jsonschema.Schema) string {

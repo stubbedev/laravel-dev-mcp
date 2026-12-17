@@ -39,6 +39,8 @@ const (
 	minimumTag        = keywordMinimum
 	keywordMinimum    = "minimum"
 	keywordType       = "type"
+	keywordEnum       = "enum"
+	keywordMinItems   = "minItems"
 	descriptionTag    = "jsonschema"
 	commandMinItems   = 1
 	schemaTitle       = FileName
