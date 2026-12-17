@@ -1,6 +1,7 @@
 package laravel
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -268,6 +269,36 @@ return [
 
 		if got := proj.ConfigStringOr(test.key, def); got != test.wantOr {
 			t.Errorf("ConfigStringOr(%q) = %q, want %q", test.key, got, test.wantOr)
+		}
+	}
+}
+
+func TestConfigViaPHPFindsAKeySetToNull(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		reply string
+		want  ConfigValue
+	}{
+		{reply: `{"found":true,"value":null}`, want: ConfigValue{Value: nil, Found: true, Lossy: false}},
+		{reply: `{"found":false,"value":null}`, want: ConfigValue{Value: nil, Found: false, Lossy: false}},
+		{reply: `{"found":true,"value":"x"}`, want: ConfigValue{Value: "x", Found: true, Lossy: false}},
+	}
+
+	for _, testCase := range cases {
+		php := filepath.Join(t.TempDir(), "php")
+		testfs.Write(t, php, "#!/bin/sh\nprintf '%s\\n' '"+testCase.reply+"'\n")
+
+		err := os.Chmod(php, 0o700) //nolint:gosec // G302: the fake php must be executable
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		proj := New(t.TempDir(), Options{EnvName: "", PHP: []string{php}, Cache: nil, ProcessEnv: nil})
+
+		got, err := proj.ConfigViaPHP(t.Context(), "app.key")
+		if err != nil || !reflect.DeepEqual(got, testCase.want) {
+			t.Errorf("reply %s: ConfigViaPHP = %+v, %v; want %+v", testCase.reply, got, err, testCase.want)
 		}
 	}
 }

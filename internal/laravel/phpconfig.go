@@ -710,8 +710,9 @@ func hasPHPIntKey(arr map[string]any) bool {
 }
 
 // ConfigViaPHP resolves a config key by booting the app via artisan and
-// returning the merged value as JSON. It is the slow path for keys whose
-// static read is Lossy.
+// returning the merged value as JSON, Found when config()->has it, so a key
+// set to null is Found. It is the slow path for keys whose static read is
+// Lossy.
 func (p *Project) ConfigViaPHP(ctx context.Context, key string) (ConfigValue, error) {
 	notFound := ConfigValue{Value: nil, Found: false, Lossy: false}
 
@@ -719,24 +720,26 @@ func (p *Project) ConfigViaPHP(ctx context.Context, key string) (ConfigValue, er
 		return notFound, fmt.Errorf("%w %q", errConfigInvalidKey, key)
 	}
 
-	out, err := p.Artisan(ctx, "tinker", "--execute=echo json_encode(config('"+key+"'));")
+	out, err := p.Artisan(ctx, "tinker",
+		"--execute=echo json_encode(['found' => config()->has('"+key+"'), 'value' => config('"+key+"')]);")
 	if err != nil {
 		return notFound, err
 	}
 
-	out = strings.TrimSpace(out)
-	if out == "" || out == phpLitNull {
-		return notFound, nil
-	}
+	var reply phpConfigReply
 
-	var val any
-
-	err = json.Unmarshal([]byte(out), &val)
+	err = json.Unmarshal([]byte(out), &reply)
 	if err != nil {
 		return notFound, fmt.Errorf("php config(%q) %w: %s", key, errConfigNonJSON, preview(out))
 	}
 
-	return ConfigValue{Value: val, Found: true, Lossy: false}, nil
+	return ConfigValue{Value: reply.Value, Found: reply.Found, Lossy: false}, nil
+}
+
+// phpConfigReply is what ConfigViaPHP's tinker call prints.
+type phpConfigReply struct {
+	Found bool `json:"found"`
+	Value any  `json:"value"`
 }
 
 // preview cuts s to configPreviewLen bytes without leaving a split UTF-8
