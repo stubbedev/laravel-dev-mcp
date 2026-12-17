@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,10 +53,8 @@ const (
 	stateKeyStore = "store"
 	// stateKeyFile is the result key naming a file-cache entry's path.
 	stateKeyFile = "file"
-	// stateCacheSampleKeys caps the key sample a redis cache overview lists.
+	// stateCacheSampleKeys caps the key sample a cache overview lists.
 	stateCacheSampleKeys = 50
-	// stateCacheTableLimit caps the rows read from a database cache table.
-	stateCacheTableLimit = 500
 	// stateQueueSampleSize caps the waiting and failed jobs a queue shows.
 	stateQueueSampleSize = 10
 	// stateKeyQueues is the result key listing the inspected queues.
@@ -182,9 +181,20 @@ func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStor
 	return jsonResult(ctx, out), nil
 }
 
+// cacheKeyCandidates are the keys a cache lookup of key tries, in order: with
+// the cache prefix, then without it.
+func cacheKeyCandidates(prefix, key string) []string {
+	return slices.Compact([]string{prefix + key, key})
+}
+
+// cacheNotFound is the answer to a lookup that found none of candidates.
+func cacheNotFound(candidates []string) map[string]any {
+	return map[string]any{"found": false, "tried": candidates}
+}
+
 // redisCacheLookup is key's value, tried with and without the cache prefix.
 func redisCacheLookup(ctx context.Context, client *resp.Conn, prefix, key string) map[string]any {
-	candidates := []string{prefix + key, key}
+	candidates := cacheKeyCandidates(prefix, key)
 
 	for _, candidate := range candidates {
 		val, found, err := client.Get(ctx, candidate)
@@ -197,29 +207,64 @@ func redisCacheLookup(ctx context.Context, client *resp.Conn, prefix, key string
 		return map[string]any{"key": candidate, "value": decodeMaybe(val), "ttl_seconds": ttl, "found": true}
 	}
 
-	return map[string]any{"found": false, "tried": candidates}
+	return cacheNotFound(candidates)
 }
 
 func stateCacheDatabase(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
-	table := cmp.Or(laravel.ScalarString(store.config[keyTable]), stateDefaultName)
+	read := databaseCacheRead(store, cachePrefix(proj), key)
 
-	res, err := readTable(ctx, proj, tableRead{
-		conn:   laravel.ScalarString(store.config[keyConnection]),
-		table:  table,
-		filter: nil,
-		order:  sortKey{col: cacheKeyColumn, dir: sortAscending},
-		limit:  stateCacheTableLimit,
-	})
+	res, err := readTable(ctx, proj, read)
 	if err != nil {
 		return toolResult{}, err
 	}
 
-	rows := filterRowsByCol(res, cacheKeyColumn, key)
+	out := map[string]any{stateKeyStore: store.name, keyDriver: cacheDatabase, keyTable: read.table}
+	if read.filter == nil {
+		out["entries"] = rowsToMaps(res)
 
-	return jsonResult(ctx, map[string]any{
-		stateKeyStore: store.name, keyDriver: cacheDatabase, keyTable: table,
-		"matched": len(rows), "entries": rows,
-	}), nil
+		return jsonResult(ctx, out), nil
+	}
+
+	maps.Copy(out, databaseCacheLookup(rowsToMaps(res), read.filter.vals))
+
+	return jsonResult(ctx, out), nil
+}
+
+// databaseCacheRead is the read of store's cache table: the rows of key's
+// candidates, looked up by the table's primary key, or a sample of the first
+// keys when key is empty.
+func databaseCacheRead(store cacheStore, prefix, key string) tableRead {
+	read := tableRead{
+		conn:   laravel.ScalarString(store.config[keyConnection]),
+		table:  cmp.Or(laravel.ScalarString(store.config[keyTable]), stateDefaultName),
+		filter: nil,
+		order:  sortKey{col: cacheKeyColumn, dir: sortAscending},
+		limit:  stateCacheSampleKeys,
+	}
+	if key == "" {
+		return read
+	}
+
+	candidates := cacheKeyCandidates(prefix, key)
+	read.filter = &tableFilter{col: cacheKeyColumn, vals: candidates}
+	read.limit = len(candidates)
+
+	return read
+}
+
+// databaseCacheLookup is the row of the first of candidates that rows hold.
+func databaseCacheLookup(rows []map[string]any, candidates []string) map[string]any {
+	for _, candidate := range candidates {
+		idx := slices.IndexFunc(rows, func(row map[string]any) bool { return row[cacheKeyColumn] == candidate })
+		if idx >= 0 {
+			found := maps.Clone(rows[idx])
+			found["found"] = true
+
+			return found
+		}
+	}
+
+	return cacheNotFound(candidates)
 }
 
 func stateCacheFile(proj *laravel.Project, store cacheStore, key string) map[string]any {
@@ -604,7 +649,10 @@ func sampleQuery(driver dbconn.Driver, table string, read tableRead) (string, []
 	if filter := read.filter; filter != nil {
 		col := driver.QuoteIdent(filter.col)
 		where = " WHERE " + col + " IN (" + dbconn.Placeholders(len(filter.vals)) + ")"
-		orderBy = col + " " + string(read.order.dir) + ", "
+
+		if filter.col != read.order.col {
+			orderBy = col + " " + string(read.order.dir) + ", "
+		}
 
 		for _, val := range filter.vals {
 			args = append(args, val)
@@ -631,20 +679,6 @@ func rowsToMaps(res *queryResult) []map[string]any {
 		}
 
 		out = append(out, rowMap)
-	}
-
-	return out
-}
-
-// filterRowsByCol returns the rows (as maps) whose named column contains needle
-// (substring match; all rows when needle is empty).
-func filterRowsByCol(res *queryResult, col, needle string) []map[string]any {
-	var out []map[string]any
-
-	for _, m := range rowsToMaps(res) {
-		if needle == "" || strings.Contains(fmt.Sprint(m[col]), needle) {
-			out = append(out, m)
-		}
 	}
 
 	return out

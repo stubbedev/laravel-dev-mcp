@@ -75,6 +75,10 @@ const (
 	sqliteSearch     = "SEARCH "
 )
 
+func testDatabaseConfig() string {
+	return laravel.ConfigFilePaths("database").App
+}
+
 func createJobsTable(table string) []string {
 	return []string{
 		`CREATE TABLE "` + table + `" ("id" integer primary key autoincrement not null, "queue" varchar not null, ` +
@@ -184,7 +188,7 @@ func TestStateFailedJobsReadsQueueFailedTableAndConnection(t *testing.T) {
     'failed' => ['driver' => 'database-uuids', 'database' => '` + testFailedConn + `', 'table' => '` +
 			testFailedTable + `'],
 ];`,
-		"config/database.php": `<?php return ['default' => 'mysql', 'connections' => [
+		testDatabaseConfig(): `<?php return ['default' => 'mysql', 'connections' => [
     '` + testFailedConn + `' => ['driver' => 'sqlite', 'database' => '` + path + `'],
 ]];`,
 	})
@@ -211,7 +215,7 @@ func TestStateFailedJobsDefaultsToTheFrameworkConfig(t *testing.T) {
 
 	files := laraveltest.FrameworkConfig(t, "queue")
 	files[laravel.DotEnv] = "DB_CONNECTION=sqlite\n"
-	files["config/database.php"] = `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
+	files[testDatabaseConfig()] = `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
 		path + `']]];`
 
 	out := runStateQueue(t, laraveltest.Project(t, files), string(queue.DriverSync))
@@ -308,7 +312,7 @@ func TestStateQueueSampleIsOrderedByQueueAndID(t *testing.T) {
 		"config/queue.php": `<?php return ['connections' => [
     'database' => ['driver' => 'database', 'connection' => 'sqlite', 'table' => '` + testJobsTable + `'],
 ], 'failed' => ['database' => 'sqlite', 'table' => '` + testFailedTable + `']];`,
-		"config/database.php": `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
+		testDatabaseConfig(): `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
 			path + `']]];`,
 	})
 
@@ -317,6 +321,67 @@ func TestStateQueueSampleIsOrderedByQueueAndID(t *testing.T) {
 	got := sampleColumn(out.Sample, jobIDColumn)
 	if want := []any{float64(2), float64(4), float64(1), float64(3)}; !reflect.DeepEqual(got, want) {
 		t.Errorf("sample ids = %v, want %v (by queue, then id)", got, want)
+	}
+}
+
+func TestStateCacheDatabaseLooksTheKeyUpByEquality(t *testing.T) {
+	t.Parallel()
+
+	const (
+		prefix  = "app_"
+		entries = 600
+	)
+
+	path, sqlDB := sqliteDB(t, createCacheTable(testCacheTable)...)
+
+	_, err := sqlDB.ExecContext(t.Context(), `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n `+
+		`WHERE i < ?) INSERT INTO "`+testCacheTable+`" SELECT ? || printf('k%04d', i), 'v' || i, 0 FROM n`,
+		entries, prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		"config/cache.php": `<?php return ['default' => 'database', 'prefix' => '` + prefix + `', 'stores' => [
+    'database' => ['driver' => 'database', 'connection' => 'sqlite', 'table' => '` + testCacheTable + `'],
+]];`,
+		testDatabaseConfig(): `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
+			path + `']]];`,
+	})
+
+	tests := []struct {
+		key       string
+		wantFound bool
+		wantValue string
+	}{
+		{key: "k0599", wantFound: true, wantValue: "v599"},
+		{key: prefix + "k0001", wantFound: true, wantValue: "v1"},
+		{key: "k05", wantFound: false, wantValue: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.key, func(t *testing.T) {
+			t.Parallel()
+
+			res, err := stateCache(ctxWithFormat(t.Context(), formatJSON), proj, map[string]any{"key": test.key})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var out struct {
+				Found bool   `json:"found"`
+				Value string `json:"value"`
+			}
+
+			err = json.Unmarshal([]byte(res.Content[0].Text), &out)
+			if err != nil {
+				t.Fatalf("decode %s: %v", res.Content[0].Text, err)
+			}
+
+			if out.Found != test.wantFound || out.Value != test.wantValue {
+				t.Errorf("found %t, value %q; want %t, %q\n%s",
+					out.Found, out.Value, test.wantFound, test.wantValue, res.Content[0].Text)
+			}
+		})
 	}
 }
 
@@ -331,6 +396,8 @@ func TestSampleQueriesAreServedByAnIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	store := cacheStore{name: testCacheTable, config: map[string]any{keyTable: testCacheTable}}
 
 	tests := []struct {
 		name   string
@@ -351,17 +418,12 @@ func TestSampleQueriesAreServedByAnIndex(t *testing.T) {
 			search: sqliteSearch + testJobsTable + " USING INDEX " + jobsQueueIndex,
 		},
 		{name: "failed jobs", table: testFailedTable, read: failedRead, search: ""},
+		{name: "cache sample", table: testCacheTable, read: databaseCacheRead(store, "", ""), search: ""},
 		{
-			name:  "cache",
-			table: testCacheTable,
-			read: tableRead{
-				conn:   "",
-				table:  testCacheTable,
-				filter: nil,
-				order:  sortKey{col: cacheKeyColumn, dir: sortAscending},
-				limit:  stateCacheTableLimit,
-			},
-			search: "",
+			name:   "cache lookup",
+			table:  testCacheTable,
+			read:   databaseCacheRead(store, "app_", "key"),
+			search: sqliteSearch + testCacheTable + " USING INDEX sqlite_autoindex_" + testCacheTable + "_1 (key=?)",
 		},
 	}
 	for _, test := range tests {
