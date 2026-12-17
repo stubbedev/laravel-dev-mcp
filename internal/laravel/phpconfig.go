@@ -161,12 +161,23 @@ func (p *Project) parseFileAST(path string) (parsedFile, error) {
 	})
 }
 
-// ConfigFilePaths are the app's file and then laravel/framework's, relative
-// to the app root, for the config file name.
-func ConfigFilePaths(name string) (string, string) {
+// ConfigPaths are where one config file name lives, relative to the app root.
+type ConfigPaths struct {
+	// App is the app's config/<name>.php.
+	App string
+	// Framework is laravel/framework's config/<name>.php below vendor.
+	Framework string
+}
+
+// ConfigFilePaths are the app's and laravel/framework's files for the config
+// file name.
+func ConfigFilePaths(name string) ConfigPaths {
 	file := name + PHPExt
 
-	return filepath.Join(laravelConfigDir, file), filepath.Join(FrameworkConfigDir, file)
+	return ConfigPaths{
+		App:       filepath.Join(laravelConfigDir, file),
+		Framework: filepath.Join(FrameworkConfigDir, file),
+	}
 }
 
 // readConfigFile resolves the config file name the way Laravel's
@@ -174,9 +185,9 @@ func ConfigFilePaths(name string) (string, string) {
 // vendor/laravel/framework/config/<name>.php, either one alone when the other
 // is absent. An error wrapping fs.ErrNotExist means neither exists.
 func (p *Project) readConfigFile(name string) (ConfigValue, error) {
-	appPath, frameworkPath := ConfigFilePaths(name)
-	app, appErr := p.evalConfigFile(appPath)
-	base, baseErr := p.evalConfigFile(frameworkPath)
+	paths := ConfigFilePaths(name)
+	app, appErr := p.evalConfigFile(paths.App)
+	base, baseErr := p.evalConfigFile(paths.Framework)
 	appMissing, baseMissing := errors.Is(appErr, fs.ErrNotExist), errors.Is(baseErr, fs.ErrNotExist)
 
 	switch {
