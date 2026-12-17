@@ -232,6 +232,19 @@ enable and polls instead. `--no-wake`, or `"queue": {"wake": false}`, turns it
 off and leaves the server's configuration alone. The `database` driver always
 polls.
 
+**Redis Cluster works too.** When the queue's redis connection is not under
+`database.redis` but under `database.redis.clusters` (a list of seed nodes,
+optionally with their own `options`), as Laravel resolves it, laraveld learns
+the slot layout with `CLUSTER SLOTS`, follows `MOVED` and `ASK` redirects, and
+reads the backlog with one `MULTI`/`EXEC` per hash slot, pipelined per primary;
+name queues with a hash tag such as `{default}`, as Laravel's own cluster
+support requires, to keep a queue's keys in one slot. The wake subscribes to,
+and claims `notify-keyspace-events` on, every primary, since keyspace
+notifications are node-local. With PhpRedis the credentials are
+`options.password` (a password or a `[username, password]` pair); with Predis
+the nodes' own, and only with `options.cluster` set to `redis`: Predis's
+client-side sharding, node `url`s and `tls` nodes are refused with an error.
+
 **FrankenPHP as worker binary needs `GODEBUG=asyncpreemptoff=1`.** With
 `queue.worker` (or `php`, or `LARAVELD_PHP`) set to a `frankenphp` command such
 as `["frankenphp", "php-cli", "artisan"]`, Go's preemption signals keep waking
