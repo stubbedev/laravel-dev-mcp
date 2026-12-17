@@ -32,7 +32,7 @@ func TestWSRestartsReverbOnChangeAndStopsItsGroup(t *testing.T) {
 	live := startRunWith(t, app.environ, "-C", app.root, jsonArg, wsName, "--"+debugFlag, "--", "--hostname=localhost")
 	started := requireStarted(t, live, wsName)
 
-	address := defaultHost + ":" + strconv.Itoa(port)
+	address := serve.DefaultHost + ":" + strconv.Itoa(port)
 	status := statusPrefix + "serving websockets with reverb on ws://" + address +
 		", restart on change (laravel/reverb in composer.lock)\n"
 
@@ -42,7 +42,7 @@ func TestWSRestartsReverbOnChangeAndStopsItsGroup(t *testing.T) {
 
 	app.awaitLog(t, fakeStarted, 1)
 
-	wantStart := fakeStarted + " artisan reverb:start --host=" + defaultHost + " --port=" + strconv.Itoa(port) +
+	wantStart := fakeStarted + " artisan reverb:start --host=" + serve.DefaultHost + " --port=" + strconv.Itoa(port) +
 		" --debug --hostname=localhost"
 	if got := app.logLines(t)[0]; got != wantStart {
 		t.Fatalf("the server ran %q, want %q", got, wantStart)
@@ -146,12 +146,12 @@ func wsEnvPrecedence() []wsPrecedence {
 	flags := wsRequest{host: "::1", port: 9000, portVars: wsPortVars(), debug: false, extra: nil}
 
 	return []wsPrecedence{
-		{"defaults", unset, nil, nil, defaultHost, ws.DefaultPort},
+		{"defaults", unset, nil, nil, serve.DefaultHost, ws.DefaultPort},
 		{"reverb keys", unset, nil, reverbEnv, anyHost, 6001},
 		{"$PORT over the reverb port", unset, nil, withPort, anyHost, 7000},
-		{"$PORT alone", unset, nil, onlyPort, defaultHost, 7000},
+		{"$PORT alone", unset, nil, onlyPort, serve.DefaultHost, 7000},
 		{"under up the reverb port over $PORT", underUp, nil, withPort, anyHost, 6001},
-		{"under up $PORT is not ws's", underUp, nil, onlyPort, defaultHost, ws.DefaultPort},
+		{"under up $PORT is not ws's", underUp, nil, onlyPort, serve.DefaultHost, ws.DefaultPort},
 		{"flags over everything", flags, nil, withPort, "::1", 9000},
 	}
 }
@@ -176,7 +176,7 @@ func wsConfigPrecedence() []wsPrecedence {
 	reverbEnv := map[string]string{ws.HostEnv: anyHost, ws.PortEnv: "6001"}
 
 	return []wsPrecedence{
-		{"only the package config", unset, onlyPackage, nil, defaultHost, ws.DefaultPort},
+		{"only the package config", unset, onlyPackage, nil, serve.DefaultHost, ws.DefaultPort},
 		{"the package config reading the process", unset, onlyPackage, reverbEnv, anyHost, 6001},
 		{"the package config reading .env", unset, packageAndEnv, nil, "10.0.0.1", 6003},
 		{"a published config over the environment", unset, published, reverbEnv, "192.168.0.2", 6002},

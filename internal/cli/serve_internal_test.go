@@ -215,7 +215,7 @@ func TestServeSwooleReloadsCodeAndRestartsOnEnv(t *testing.T) {
 	live, port := app.start(t)
 	requireStarted(t, live, serveName)
 
-	address := defaultHost + ":" + strconv.Itoa(port)
+	address := serve.DefaultHost + ":" + strconv.Itoa(port)
 	serving := statusPrefix + "serving with octane (swoole) on http://" + address +
 		", 2 workers, reload on change (laravel/octane in composer.lock, OCTANE_SERVER=swoole)\n"
 
@@ -225,7 +225,7 @@ func TestServeSwooleReloadsCodeAndRestartsOnEnv(t *testing.T) {
 
 	app.awaitLog(t, fakeStarted, 1)
 
-	wantStart := fakeStarted + " artisan octane:start --server=swoole --host=" + defaultHost +
+	wantStart := fakeStarted + " artisan octane:start --server=swoole --host=" + serve.DefaultHost +
 		" --port=" + strconv.Itoa(port) + " --workers=2"
 	if got := app.logLines(t)[0]; got != wantStart {
 		t.Fatalf("the server ran %q, want %q", got, wantStart)

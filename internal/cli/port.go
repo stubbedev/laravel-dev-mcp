@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	defaultHost   = "127.0.0.1"
 	maxPort       = 1<<16 - 1
 	procRoot      = "/proc"
 	procTCP       = "net/tcp"

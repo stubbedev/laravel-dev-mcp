@@ -58,7 +58,7 @@ func newWSCmd(env *Env) *cobra.Command {
 		"The server is ws.run from " + devconfig.FileName + ", with {host} and {port} replaced and the port in $" +
 		serve.PortVar + ", else Laravel Reverb when laravel/reverb is installed.\n" +
 		"The host is --" + hostFlag + ", else " + ws.HostKey + " from a published " + ws.ConfigFile() + ", else " +
-		ws.HostEnv + ", else " + defaultHost + " (not the 0.0.0.0 default of Reverb's own config). The port is --" +
+		ws.HostEnv + ", else " + serve.DefaultHost + " (not the 0.0.0.0 default of Reverb's own config). The port is --" +
 		portFlag + ", else $" + serve.PortVar + ", else " + ws.PortKey + " (" + ws.ConfigFile() +
 		" over Reverb's own config), else " + ws.PortEnv + ", else " + strconv.Itoa(ws.DefaultPort) +
 		"; ws.run reads only the environment keys. Both set where the server listens, not REVERB_PORT that " +
@@ -79,7 +79,7 @@ func newWSCmd(env *Env) *cobra.Command {
 func (f *wsFlags) register(flags *pflag.FlagSet) {
 	flags.StringVar(&f.host, hostFlag, "",
 		"the address to listen on; when unset, "+ws.HostKey+" from a published "+ws.ConfigFile()+", else "+
-			ws.HostEnv+", else "+defaultHost)
+			ws.HostEnv+", else "+serve.DefaultHost)
 	flags.IntVar(&f.port, portFlag, 0, "the port to listen on; when unset, $"+serve.PortVar+", else "+ws.PortKey+
 		", else "+ws.PortEnv+", else "+strconv.Itoa(ws.DefaultPort))
 	flags.BoolVar(&f.debug, debugFlag, false, "run Reverb with debug output")
@@ -170,7 +170,7 @@ func (r wsRequest) options(app loadedApp, keys serve.ListenKeys) (ws.Options, er
 	}
 
 	return ws.Options{
-		Host:  cmp.Or(r.host, keys.Host(app.env), defaultHost),
+		Host:  cmp.Or(r.host, keys.Host(app.env), serve.DefaultHost),
 		Port:  port,
 		PHP:   app.php,
 		Debug: r.debug,

@@ -148,7 +148,7 @@ func TestStatusWaitsForTheServerToAcceptConnections(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 
 		listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp",
-			net.JoinHostPort(defaultHost, app.environ[serve.PortVar]))
+			net.JoinHostPort(serve.DefaultHost, app.environ[serve.PortVar]))
 		if err != nil {
 			t.Error(err)
 

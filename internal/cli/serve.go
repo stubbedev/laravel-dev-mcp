@@ -31,7 +31,6 @@ const (
 	workersFlag  = "workers"
 	onChangeFlag = "on-change"
 	enumSep      = "|"
-	httpScheme   = "http://"
 )
 
 var (
@@ -99,7 +98,7 @@ func (f *serveFlags) register(flags *pflag.FlagSet) {
 	flags.Var(&enumFlag[devconfig.Server]{value: &f.server, allowed: devconfig.Servers()}, serverFlag,
 		"the server to run; when unset, serve.server from "+devconfig.FileName)
 	flags.StringVar(&f.host, hostFlag, "",
-		"the address to listen on; when unset, the server's config or .env key, else "+defaultHost)
+		"the address to listen on; when unset, the server's config or .env key, else "+serve.DefaultHost)
 	flags.IntVar(
 		&f.port,
 		portFlag,
@@ -215,7 +214,7 @@ func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
 	}
 
 	options := serve.Options{
-		Host:    cmp.Or(req.host, profile.Host(app.env), defaultHost),
+		Host:    cmp.Or(req.host, profile.Host(app.env), serve.DefaultHost),
 		Port:    port,
 		PHP:     app.php,
 		Workers: req.settings.Workers,
@@ -285,7 +284,7 @@ func (p servePlan) part() plannedPart {
 		}
 	}
 
-	state.Host, state.Port, state.URL = p.options.Host, p.options.Port, httpScheme+p.options.Address()
+	state.Host, state.Port, state.URL = p.options.Host, p.options.Port, serve.HTTPScheme+p.options.Address()
 
 	return plannedPart{
 		parts: []rundir.Part{state},
@@ -301,7 +300,7 @@ func (p servePlan) serve(ctx context.Context, out Output, feed stack.Feed) error
 		workers = ", " + strconv.Itoa(p.options.Workers) + " workers"
 	}
 
-	out.Statusf("serving with %s on %s%s%s, %s (%s)", p.profile.Name, httpScheme, p.options.Address(), workers,
+	out.Statusf("serving with %s on %s%s%s, %s (%s)", p.profile.Name, serve.HTTPScheme, p.options.Address(), workers,
 		changePhrase(p.profile.OnChange(watch.Code)), p.reason)
 
 	events := newEventSink(out)

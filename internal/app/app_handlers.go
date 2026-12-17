@@ -349,7 +349,7 @@ func absoluteURL(ctx context.Context, req *mcp.CallToolRequest, args map[string]
 		return toolResult{}, err
 	}
 
-	base := strings.TrimRight(proj.Env("APP_URL", "http://localhost"), "/")
+	base := strings.TrimRight(proj.Env(appURLEnv, defaultAppURL), "/")
 
 	if name := argString(args, "route"); name != "" {
 		all, rerr := routeList(ctx, proj)

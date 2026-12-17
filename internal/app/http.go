@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/stubbedev/laraveld/internal/serve"
 )
 
 // The endpoint HTTP serves on unless told otherwise.
 const (
-	DefaultHTTPAddr = "127.0.0.1:8765"
+	DefaultHTTPAddr = serve.DefaultHost + ":8765"
 	DefaultHTTPPath = "/mcp"
 )
 
@@ -105,7 +107,7 @@ func (h HTTP) serve(ctx context.Context, tools toolServer) error {
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}()
 
-	h.Listening("http://" + listener.Addr().String() + h.Path)
+	h.Listening(serve.HTTPScheme + listener.Addr().String() + h.Path)
 
 	err = httpSrv.Serve(listener)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -44,6 +44,13 @@ const (
 // DefaultPort is the port of every server when nothing sets one.
 const DefaultPort = 8000
 
+// DefaultHost is the loopback address every server laraveld starts, and its
+// own MCP endpoint, listens on when nothing sets a host.
+const DefaultHost = "127.0.0.1"
+
+// HTTPScheme is the scheme of the URL of an HTTP listener.
+const HTTPScheme = "http://"
+
 const (
 	octaneConfigName = "octane"
 	octaneServerKey  = octaneConfigName + ".server"

@@ -34,6 +34,13 @@ const (
 	formatTOON = "toon"
 )
 
+// The app URL variable, and the URL Laravel's stock config/app.php gives the
+// app when it is unset.
+const (
+	appURLEnv     = "APP_URL"
+	defaultAppURL = "http://localhost"
+)
+
 // MCP content block type for plain text.
 const contentText = "text"
 

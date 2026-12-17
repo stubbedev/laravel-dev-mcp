@@ -51,9 +51,9 @@ const (
 	sqliteFile = "database.sqlite"
 )
 
-// defaultHost is where Laravel's stock config points when DB_HOST or
+// stockHost is where Laravel's stock config points when DB_HOST or
 // REDIS_HOST is unset.
-const defaultHost = "127.0.0.1"
+const stockHost = "127.0.0.1"
 
 // Keys of config('database') this package reads.
 const (
@@ -151,7 +151,7 @@ func openMySQL(settings map[string]any) (*sql.DB, string, error) {
 		return nil, "", errDBNameMissing
 	}
 
-	host := cmp.Or(laravel.ScalarString(settings[keyHost]), defaultHost)
+	host := cmp.Or(laravel.ScalarString(settings[keyHost]), stockHost)
 	port := cmp.Or(laravel.ScalarString(settings[keyPort]), "3306")
 	mysqlCfg := mysql.NewConfig()
 	mysqlCfg.User = laravel.ScalarString(settings[keyUsername])
@@ -176,7 +176,7 @@ func openPgSQL(settings map[string]any) (*sql.DB, string, error) {
 		return nil, "", errDBNameMissing
 	}
 
-	host := cmp.Or(laravel.ScalarString(settings[keyHost]), defaultHost)
+	host := cmp.Or(laravel.ScalarString(settings[keyHost]), stockHost)
 	port := cmp.Or(laravel.ScalarString(settings[keyPort]), "5432")
 	ssl := cmp.Or(laravel.ScalarString(settings["sslmode"]), "prefer")
 	schema := cmp.Or(laravel.ScalarString(settings["search_path"]), "public")
@@ -290,7 +290,7 @@ func RedisPrefix(proj *laravel.Project) string {
 // config/database.php, falling back to the REDIS_* env vars.
 func RedisTarget(proj *laravel.Project, connection string) resp.Target {
 	settings := proj.ConfigMap(redisConfigKey + connection)
-	host := cmp.Or(laravel.ScalarString(settings[keyHost]), proj.Env("REDIS_HOST", defaultHost))
+	host := cmp.Or(laravel.ScalarString(settings[keyHost]), proj.Env("REDIS_HOST", stockHost))
 	port := cmp.Or(laravel.ScalarString(settings[keyPort]), proj.Env("REDIS_PORT", "6379"))
 	dbIndex, _ := strconv.Atoi(cmp.Or(laravel.ScalarString(settings[keyDatabase]), proj.Env("REDIS_DB", "0")))
 

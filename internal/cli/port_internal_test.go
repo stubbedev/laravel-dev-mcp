@@ -133,7 +133,7 @@ func TestCheckPortFreeNamesTheHolder(t *testing.T) {
 
 	listener, port := listen(t)
 
-	err := checkPortFree(t.Context(), defaultHost, port)
+	err := checkPortFree(t.Context(), serve.DefaultHost, port)
 	if !errors.Is(err, errPortInUse) {
 		t.Fatalf("err = %v, want the port in use", err)
 	}
@@ -147,7 +147,7 @@ func TestCheckPortFreeNamesTheHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = checkPortFree(t.Context(), defaultHost, port)
+	err = checkPortFree(t.Context(), serve.DefaultHost, port)
 	if err != nil {
 		t.Fatalf("a released port: %v", err)
 	}
@@ -175,7 +175,7 @@ func listen(t *testing.T) (net.Listener, int) {
 
 		listener, err := new(
 			net.ListenConfig,
-		).Listen(t.Context(), "tcp", net.JoinHostPort(defaultHost, strconv.Itoa(port)))
+		).Listen(t.Context(), "tcp", net.JoinHostPort(serve.DefaultHost, strconv.Itoa(port)))
 		if errors.Is(err, syscall.EADDRINUSE) {
 			continue
 		}
