@@ -1,6 +1,7 @@
 package procstate
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -14,6 +15,8 @@ const (
 	// its fraction counts.
 	microsPerSecond = 1_000_000
 )
+
+var errStartBeforeEpoch = errors.New("start time before the epoch")
 
 func groupLive(pgid int) (bool, error) {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid)
@@ -37,20 +40,27 @@ func processStarted(pid int) (StartTime, bool, error) {
 	}
 
 	for _, proc := range procs {
-		if live(proc) {
-			started := proc.Proc.P_starttime
-
-			return StartTime(started.Sec*microsPerSecond + int64(started.Usec)), true, nil
+		if !running(proc) {
+			continue
 		}
+
+		started := proc.Proc.P_starttime
+
+		micros := started.Sec*microsPerSecond + int64(started.Usec)
+		if micros < 0 {
+			return 0, false, fmt.Errorf("process %d: %w: %d microseconds", pid, errStartBeforeEpoch, micros)
+		}
+
+		return StartTime(uint64(micros)), true, nil
 	}
 
 	return 0, false, nil
 }
 
 func anyLive(procs []unix.KinfoProc) bool {
-	return slices.ContainsFunc(procs, live)
+	return slices.ContainsFunc(procs, running)
 }
 
-func live(proc unix.KinfoProc) bool {
+func running(proc unix.KinfoProc) bool {
 	return proc.Proc.P_stat != stateZombie && proc.Proc.P_flag&flagExiting == 0
 }
