@@ -112,6 +112,18 @@ Tools: `app_info`, `doctor`, `routes`, `config`, `models`, `logs`, `artisan`,
 `db_query` (read-only), `state` (cache and queue), `profile` (N+1 detection),
 `dev_status`, `dev_restart`, `telescope` and `telescope_prune`.
 
+## More
+
+- [Install channels and download caching](docs/install.md)
+- [Command behaviour](docs/commands.md): `serve`, `ws`, `run`, `up`, `status`, `config`, minimum versions
+- [Queue drivers and Redis](docs/queue.md): beanstalkd, SQS, Horizon, failover, clustering, keyspace wake, fixed workers
+- [MCP server](docs/mcp.md): transports, every tool, PHP parsing limits
+- [laraveld.yaml and environment variables](docs/configuration.md)
+- [Watch limits](docs/watch.md): inotify and macOS kqueue budgets
+- [Scripting, JSON events and process managers](docs/scripting.md): Procfile, systemd, on-demand start
+- [Development](docs/development.md): `just check`, Nix flake, CI, releases
+- [CLI reference](docs/cli.md): every command and flag, exit codes, schema
+
 ## Development
 
 ```sh
