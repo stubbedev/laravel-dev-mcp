@@ -228,9 +228,9 @@ func TestConnectionNameKeepsAnEmptyQueueDefault(t *testing.T) {
 		queueConfig string
 		want        string
 	}{
-		"empty queue.default":   {queueConfig: `['default' => '']`, want: ""},
-		"unset queue.default":   {queueConfig: `[]`, want: string(DriverRedis)},
-		"queue.default is mail": {queueConfig: `['default' => 'mail']`, want: "mail"},
+		"empty queue.default":  {queueConfig: `['default' => '']`, want: ""},
+		"unset queue.default":  {queueConfig: `[]`, want: string(DriverRedis)},
+		"queue.default is set": {queueConfig: `['default' => 'database']`, want: string(DriverDatabase)},
 	}
 
 	for name, test := range cases {

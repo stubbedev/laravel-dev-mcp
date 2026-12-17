@@ -78,7 +78,7 @@ Flags:
 
 ## laraveld config
 
-Print the configuration every command runs with, as JSON: laraveld.yaml, the --env overlay and the local overlay merged over the defaults, the server serve and ws would pick and what decided it, and the files read. Nothing is started.
+Print the configuration every command runs with, as JSON: laraveld.yaml, the --env overlay and the local overlay merged over the defaults, the server serve and ws would pick and what decided it, the queue groups of config/horizon.php when laraveld.yaml sets none and the app has laravel/horizon, and the files read. Nothing is started.
 
 --check only validates the files and exits 0, or 2 with the file, line, column and JSON pointer of the first error. --schema prints the JSON schema the files are validated against; editors validate laraveld.yaml against it when its first line is the yaml-language-server modeline `# yaml-language-server: $schema=https://raw.githubusercontent.com/stubbedev/laraveld/master/schemas/laraveld.schema.json`.
 
@@ -164,7 +164,7 @@ Flags:
 
 Run queue:work workers per queue group, as many as the backlog needs and none while idle.
 
-With group names, run those groups of laraveld.yaml; without, all of its groups, or with none configured one group "default" on the connection's default queue.
+With group names, run those groups of laraveld.yaml; without, all of its groups. With none configured, an app with laravel/horizon gets one group per supervisor of config/horizon.php for its environment, any other one group "default" on the connection's default queue.
 Every group setting is a flag too (--queues, --min, --max, --jobs-per-worker, --poll, --cooldown, --memory, --timeout, --tries, --sleep, --max-time); any of them defines one ad-hoc group "default" instead, the settings it does not give at their defaults.
 
 With the redis driver, a push to a watched queue starts the first worker at once and idle groups read their backlog every 30s, unless --no-wake or queue.wake is false.

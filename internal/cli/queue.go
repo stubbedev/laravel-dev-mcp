@@ -97,8 +97,10 @@ func newQueueCmd(env *Env) *cobra.Command {
 	cmd.Use = queueName + " [group...]"
 	cmd.Short = "Run queue workers, scaled to the backlog and down to zero"
 	cmd.Long = "Run queue:work workers per queue group, as many as the backlog needs and none while idle.\n\n" +
-		"With group names, run those groups of " + devconfig.FileName + "; without, all of its groups, or with none " +
-		"configured one group " + strconv.Quote(adHocGroup) + " on the connection's default queue.\n" +
+		"With group names, run those groups of " + devconfig.FileName + "; without, all of its groups. With none " +
+		"configured, an app with " + queue.HorizonPackage + " gets one group per supervisor of " +
+		queue.HorizonConfigFile() + " for its environment, any other one group " + strconv.Quote(adHocGroup) +
+		" on the connection's default queue.\n" +
 		"Every group setting is a flag too (" + flagList(flags.adHoc) + "); any of them defines one ad-hoc group " +
 		strconv.Quote(adHocGroup) + " instead, the settings it does not give at their defaults.\n\n" +
 		"With the redis driver, a push to a watched queue starts the first worker at once and idle groups read " +

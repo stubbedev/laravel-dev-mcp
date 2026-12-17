@@ -19,6 +19,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
+	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/rundir"
 )
 
@@ -93,12 +94,23 @@ type doctorProbes struct {
 	backlog    backlogReader
 }
 
-func newDoctorProbes(proj *laravel.Project, queue devconfig.Queue) doctorProbes {
+func newDoctorProbes(proj *laravel.Project, configured devconfig.Queue) doctorProbes {
 	return doctorProbes{
 		database:   func(ctx context.Context) doctorCheck { return databaseCheck(ctx, proj) },
 		migrations: func(ctx context.Context) doctorCheck { return migrationsCheck(ctx, proj) },
-		backlog:    probeBacklog(proj, queue),
+		backlog:    backlogOf(proj, configured),
 	}
+}
+
+func backlogOf(proj *laravel.Project, configured devconfig.Queue) backlogReader {
+	resolved, _, err := queue.WithHorizonGroups(proj, configured)
+	if err != nil {
+		return func(context.Context) (queueBacklog, error) {
+			return queueBacklog{}, fmt.Errorf("detect the queue groups: %w", err)
+		}
+	}
+
+	return probeBacklog(proj, resolved)
 }
 
 func doctorProbesWithoutPHP() doctorProbes {

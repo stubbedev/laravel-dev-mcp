@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/version"
 )
 
@@ -32,8 +33,14 @@ type effectiveConfig struct {
 	devconfig.Config
 
 	Serve detectedServe `json:"serve"`
+	Queue detectedQueue `json:"queue"`
 	WS    detectedWS    `json:"ws"`
 	Files []string      `json:"files"`
+}
+
+type detectedQueue struct {
+	devconfig.Queue
+	detection
 }
 
 type detectedServe struct {
@@ -65,7 +72,8 @@ func newConfigCmd(env *Env) *cobra.Command {
 	cmd.Short = "Print the effective " + devconfig.FileName + " with detection"
 	cmd.Long = "Print the configuration every command runs with, as JSON: " + devconfig.FileName + ", the --env " +
 		"overlay and the local overlay merged over the defaults, the server serve and ws would pick and what " +
-		"decided it, and the files read. Nothing is started.\n\n" +
+		"decided it, the queue groups of " + queue.HorizonConfigFile() + " when " + devconfig.FileName +
+		" sets none and the app has " + queue.HorizonPackage + ", and the files read. Nothing is started.\n\n" +
 		"--" + checkFlag + " only validates the files and exits 0, or 2 with the file, line, column and JSON " +
 		"pointer of the first error. --" + schemaFlag + " prints the JSON schema the files are validated against; editors " +
 		"validate " + devconfig.FileName + " against it when its first line is the yaml-language-server " +
@@ -140,6 +148,7 @@ func printConfig(env *Env) error {
 	effective := effectiveConfig{
 		Config: app.cfg,
 		Serve:  detectServe(env, app),
+		Queue:  detectedQueue{Queue: app.cfg.Queue, detection: newDetection(app.queueFrom, nil)},
 		WS:     detectWS(env, app),
 		Files:  append([]string{}, app.files...),
 	}

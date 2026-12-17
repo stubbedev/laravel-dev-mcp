@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
+	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/testfs"
 	"github.com/stubbedev/laraveld/internal/ws"
@@ -109,6 +111,33 @@ func TestConfigShowsThePortsUpUses(t *testing.T) {
 			t.Errorf("%s: serve on %d, ws on %d; want serve on %d and ws on %d", test.name, effective.Serve.Port,
 				effective.WS.Port, publicPort, test.wsPort)
 		}
+	}
+}
+
+func TestConfigShowsTheQueueGroupsOfHorizon(t *testing.T) {
+	t.Parallel()
+
+	horizon := laraveltest.Files{
+		laravel.ComposerLockFile: `{"packages": [{"name": "` + queue.HorizonPackage + `", "version": "v5.30.0"}]}`,
+		queue.HorizonConfigFile(): `<?php return ['defaults' => ['supervisor-1' => ` +
+			`['connection' => 'redis', 'queue' => ['default', 'mail'], 'maxProcesses' => 3]]];`,
+	}
+
+	derived := configOf(t, laraveltest.App(t, horizon))
+	group, ok := derived.Queue.Groups["supervisor-1"]
+
+	if !ok || derived.Queue.DetectedFrom != queue.HorizonConfigFile() || derived.Queue.Connection != "redis" ||
+		group.Max != 3 || !slices.Equal(group.Queues, []string{"default", "mail"}) {
+		t.Errorf("queue = %+v, want supervisor-1 on redis with max 3 from %s", derived.Queue, queue.HorizonConfigFile())
+	}
+
+	explicit := laraveltest.App(t, horizon)
+	testfs.Write(t, configFile(explicit), "queue:\n  groups:\n    mail:\n      queues: [mail]\n")
+
+	configured := configOf(t, explicit)
+	if _, ok := configured.Queue.Groups["mail"]; !ok || len(configured.Queue.Groups) != 1 ||
+		configured.Queue.DetectedFrom != "" {
+		t.Errorf("queue = %+v, want only the mail group of %s", configured.Queue, devconfig.FileName)
 	}
 }
 

@@ -164,6 +164,29 @@ laraveld queue --queues high,default --max 3
 laraveld queue --queues transcode --timeout 1h --memory 512
 ```
 
+**Horizon's supervisors become queue groups.** When `laravel/horizon` is in
+`composer.lock` and `laraveld.yaml` defines no `queue.groups`, every
+supervisor of `config/horizon.php` for the app's environment (`app.env`) is a
+group of the same name: `environments.<env>` merged over `defaults` as Horizon
+merges them, or `defaults` alone when no environment matches (Horizon itself
+starts nothing then). An environment key may be a `*` pattern; the exact key
+wins, and two matching patterns are an error. The file is read statically, without booting the app.
+`queue` becomes `queues`, `maxProcesses` `max`, `minProcesses` `min`, and
+`memory`, `tries`, `timeout`, `sleep` and `maxTime` keep their meaning
+(`processes`, `max_processes` and the other snake_case spellings Horizon
+accepts work too); a supervisor's `connection` is the queue connection unless
+`queue.connection` sets one. A key a supervisor leaves out keeps laraveld's
+default, so `minProcesses` is 0 rather than Horizon's 1 and idle groups still
+scale to zero. A supervisor with `maxProcesses` 0 is skipped, as Horizon skips
+it. Everything else is ignored: `balance`, `autoScalingStrategy`,
+`balanceMaxShift` and `balanceCooldown` (laraveld scales each group on its own
+backlog with `jobs_per_worker` and `cooldown`), `maxJobs`, `rest`, `backoff`,
+`nice`, `force` and `workersName`. Supervisors on more than one connection are
+an error, since one `queue` runs one connection; define `queue.groups` then.
+Without a `config/horizon.php` the default group applies. `laraveld config`
+shows the derived groups with `"detected_from": "config/horizon.php"`; any
+`queue.groups` in `laraveld.yaml` replace them all.
+
 **Redis wakes idle groups at once.** With the `redis` driver, `queue` subscribes
 to the keyspace notifications of the queue keys, so a push starts the first
 worker within a fraction of a second instead of at the next poll; idle groups
@@ -269,7 +292,8 @@ laraveld -C ../shop stop
 
 Prints the configuration every command runs with as JSON: `laraveld.yaml` and
 its overlays merged over the defaults, the server `serve` and `ws` would pick
-and what decided it, the resolved ports, and the files read. Nothing is
+and what decided it, the resolved ports, the queue groups derived from
+`config/horizon.php` and the files read. Nothing is
 started. `--check` only validates the files and exits 0, or 2 with the file,
 line, column and JSON pointer of the first error; `--schema` prints the JSON
 schema that editors validate `laraveld.yaml` against through its
