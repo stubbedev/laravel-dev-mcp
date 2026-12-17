@@ -12,6 +12,7 @@ import (
 
 const (
 	horizonConfigName = "horizon"
+	queueConfigName   = "queue"
 	redisConnection   = "redis"
 	defaultQueue      = "default"
 	emailsQueue       = "emails"
@@ -21,7 +22,7 @@ func horizonApp(t *testing.T, files laraveltest.Files) *laravel.Project {
 	t.Helper()
 
 	tree := laraveltest.PackageConfig(t, laravel.HorizonPackage, horizonConfigName)
-	maps.Copy(tree, laraveltest.FrameworkConfig(t, "queue"))
+	maps.Copy(tree, laraveltest.FrameworkConfig(t, queueConfigName))
 	maps.Copy(tree, files)
 
 	return laraveltest.Project(t, tree)
@@ -110,10 +111,53 @@ func TestConfigOfAPublishedConfigArrayMergeRejectsIsLossy(t *testing.T) {
 func TestConfigWithoutTheInstalledPackageReadsNoPackageConfig(t *testing.T) {
 	t.Parallel()
 
-	proj := laraveltest.Project(t, laraveltest.FrameworkConfig(t, "queue"))
+	proj := laraveltest.Project(t, laraveltest.FrameworkConfig(t, queueConfigName))
 
 	got, err := proj.Config(horizonConfigName)
 	if err == nil || got.Found {
 		t.Errorf("horizon found=%v err=%v; want a missing file", got.Found, err)
+	}
+}
+
+func TestConfigSourcesAreTheLookupFilesThatExist(t *testing.T) {
+	t.Parallel()
+
+	appFile := laravel.ConfigFilePaths(horizonConfigName).App
+	packageFile := laravel.VendorConfigFile(laravel.HorizonPackage, horizonConfigName)
+	published := laraveltest.Files{appFile: `<?php return ['use' => 'redis'];`}
+
+	cases := []struct {
+		name string
+		proj *laravel.Project
+		cfg  string
+		want []string
+	}{
+		{name: "unpublished", proj: horizonApp(t, nil), cfg: horizonConfigName, want: []string{packageFile}},
+		{
+			name: "published", proj: horizonApp(t, published), cfg: horizonConfigName,
+			want: []string{appFile, packageFile},
+		},
+		{
+			name: "framework", proj: horizonApp(t, nil), cfg: queueConfigName,
+			want: []string{laravel.ConfigFilePaths(queueConfigName).Framework},
+		},
+		{
+			name: "framework merge off",
+			proj: horizonApp(t, laraveltest.Files{
+				laravel.BootstrapAppFile: createApp + "->dontMergeFrameworkConfiguration();",
+			}),
+			cfg: queueConfigName, want: nil,
+		},
+		{
+			name: "not installed", proj: laraveltest.Project(t, laraveltest.FrameworkConfig(t, queueConfigName)),
+			cfg: horizonConfigName, want: nil,
+		},
+	}
+
+	for _, testCase := range cases {
+		got, err := testCase.proj.ConfigSources(testCase.cfg)
+		if err != nil || !slices.Equal(got, testCase.want) {
+			t.Errorf("%s: ConfigSources(%s) = %v, %v; want %v", testCase.name, testCase.cfg, got, err, testCase.want)
+		}
 	}
 }

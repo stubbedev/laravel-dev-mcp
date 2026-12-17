@@ -28,7 +28,7 @@ func syncConnection() map[string]any {
 func skeleton(t *testing.T, files laraveltest.Files) *laravel.Project {
 	t.Helper()
 
-	tree := laraveltest.FrameworkConfig(t, "queue")
+	tree := laraveltest.FrameworkConfig(t, queueConfigName)
 	maps.Copy(tree, files)
 
 	return laraveltest.Project(t, tree)
@@ -69,7 +69,7 @@ func TestConfigSkeletonReadsFrameworkConfig(t *testing.T) {
 	})
 
 	files, err := proj.ConfigFiles()
-	if err != nil || !reflect.DeepEqual(files, []string{"app", "queue"}) {
+	if err != nil || !reflect.DeepEqual(files, []string{"app", queueConfigName}) {
 		t.Errorf("ConfigFiles() = %v, %v; want [app queue]", files, err)
 	}
 }
@@ -293,7 +293,7 @@ func TestConfigIntegerKeysInMergedArraysAreLossy(t *testing.T) {
 func TestConfigLookupPathsFollowTheFrameworkMerge(t *testing.T) {
 	t.Parallel()
 
-	both := laravel.ConfigFilePaths("queue")
+	both := laravel.ConfigFilePaths(queueConfigName)
 	cases := map[string]struct {
 		files laraveltest.Files
 		want  laravel.ConfigPaths
@@ -309,7 +309,7 @@ func TestConfigLookupPathsFollowTheFrameworkMerge(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := skeleton(t, testCase.files).ConfigLookupPaths("queue")
+			got, err := skeleton(t, testCase.files).ConfigLookupPaths(queueConfigName)
 			if err != nil || got != testCase.want {
 				t.Errorf("ConfigLookupPaths(queue) = %+v, %v; want %+v", got, err, testCase.want)
 			}

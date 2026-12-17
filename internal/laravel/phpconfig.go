@@ -497,6 +497,46 @@ func (p *Project) ConfigLookupPaths(name string) (ConfigPaths, error) {
 	return merge.paths(name), nil
 }
 
+// ConfigSources are the files of ConfigLookupPaths(name) that exist, in
+// lookup order, relative to the app root: the top-level files that supply
+// the config file name.
+func (p *Project) ConfigSources(name string) ([]string, error) {
+	paths, err := p.ConfigLookupPaths(name)
+	if err != nil {
+		return nil, err
+	}
+
+	var sources []string
+
+	for _, rel := range paths.Files() {
+		exists, err := p.configFileExists(rel)
+		if err != nil {
+			return nil, err
+		}
+
+		if exists {
+			sources = append(sources, rel)
+		}
+	}
+
+	return sources, nil
+}
+
+// configFileExists reports whether the config file at rel (relative to the
+// app root) exists, through the same cached parse Config reads it with.
+func (p *Project) configFileExists(rel string) (bool, error) {
+	_, err := p.parseFileAST(p.Path(rel))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("config file %s: %w", rel, err)
+	}
+
+	return true, nil
+}
+
 // frameworkConfigMerge reads bootstrap/app.php for a
 // dontMergeFrameworkConfiguration call; an app without that file (Laravel 10
 // and older) keeps the merge on, as Application does by default.
@@ -815,16 +855,14 @@ func (p *Project) packageConfigNames() ([]string, error) {
 	var names []string
 
 	for _, name := range slices.Sorted(maps.Keys(packageConfigs())) {
-		_, err := os.Stat(p.Path(ConfigFilePaths(name).Package))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-
+		exists, err := p.configFileExists(ConfigFilePaths(name).Package)
 		if err != nil {
-			return nil, fmt.Errorf("package config %s: %w", name, err)
+			return nil, err
 		}
 
-		names = append(names, name)
+		if exists {
+			names = append(names, name)
+		}
 	}
 
 	return names, nil
