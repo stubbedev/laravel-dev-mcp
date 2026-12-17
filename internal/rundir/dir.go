@@ -169,42 +169,79 @@ func unescapeName(escaped string) (string, error) {
 }
 
 func lockPart(path string, pid int) (*os.File, error) {
+	file, err := lockFile(path, syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil {
+		return nil, err
+	}
+
+	err = record(file, strconv.Itoa(pid)+"\n")
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+
+	return file, nil
+}
+
+// lockFile locks the file at path with the flock operation how, creating
+// the file and its directory when they are missing. A file its holder
+// removed while this process opened or waited on it is no longer the lock at
+// path, so it locks anew. A lock another process holds is a *lockedError
+// when how does not wait.
+func lockFile(path string, how int) (*os.File, error) {
+	dir := filepath.Dir(path)
+
 	for {
+		err := os.MkdirAll(dir, dirMode)
+		if err != nil {
+			return nil, fmt.Errorf("create the directory %s: %w", dir, err)
+		}
+
 		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, fileMode) //nolint:gosec // G304: our own runtime file
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
 		if err != nil {
 			return nil, fmt.Errorf("open %s: %w", path, err)
 		}
 
-		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errors.Join(&lockedError{Path: path, PID: holder(file)}, file.Close())
-		}
-
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("lock %s: %w", path, err), file.Close())
-		}
-
-		current, err := stillAt(file, path)
+		current, err := lockedAt(file, path, how)
 		if err != nil {
 			return nil, errors.Join(err, file.Close())
 		}
 
-		if !current {
-			err = file.Close()
-			if err != nil {
-				return nil, fmt.Errorf("close %s: %w", path, err)
-			}
-
-			continue
+		if current {
+			return file, nil
 		}
 
-		err = record(file, strconv.Itoa(pid)+"\n")
+		err = file.Close()
 		if err != nil {
-			return nil, errors.Join(err, file.Close())
+			return nil, fmt.Errorf("close %s: %w", path, err)
 		}
-
-		return file, nil
 	}
+}
+
+// lockedAt locks file with how and reports whether it is still the file at
+// path.
+func lockedAt(file *os.File, path string, how int) (bool, error) {
+	var err error
+
+	for {
+		err = syscall.Flock(int(file.Fd()), how)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return false, &lockedError{Path: path, PID: holder(file)}
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("lock %s: %w", path, err)
+	}
+
+	return stillAt(file, path)
 }
 
 func stillAt(file *os.File, path string) (bool, error) {

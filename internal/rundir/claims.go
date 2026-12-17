@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -312,58 +311,14 @@ func (c Claims) hold(server string) (*heldClaims, error) {
 }
 
 // lockClaims locks the claims directory dir, creating it when it is
-// missing. A lock file that unlock removed while this process waited on it
-// is no longer the directory's lock, so it locks anew.
+// missing.
 func lockClaims(dir string) (claimsLock, error) {
-	path := filepath.Join(dir, claimLockName)
-
-	for {
-		err := os.MkdirAll(dir, dirMode)
-		if err != nil {
-			return claimsLock{}, fmt.Errorf("create the claims directory %s: %w", dir, err)
-		}
-
-		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, fileMode) //nolint:gosec // G304: our own runtime file
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-
-		if err != nil {
-			return claimsLock{}, fmt.Errorf("open %s: %w", path, err)
-		}
-
-		current, err := lockedAt(file, path)
-		if err != nil {
-			return claimsLock{}, errors.Join(err, file.Close())
-		}
-
-		if current {
-			return claimsLock{dir: dir, file: file}, nil
-		}
-
-		err = file.Close()
-		if err != nil {
-			return claimsLock{}, fmt.Errorf("close %s: %w", path, err)
-		}
-	}
-}
-
-// lockedAt locks file and reports whether it is still the file at path.
-func lockedAt(file *os.File, path string) (bool, error) {
-	var err error
-
-	for {
-		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX)
-		if !errors.Is(err, syscall.EINTR) {
-			break
-		}
-	}
-
+	file, err := lockFile(filepath.Join(dir, claimLockName), syscall.LOCK_EX)
 	if err != nil {
-		return false, fmt.Errorf("lock %s: %w", path, err)
+		return claimsLock{}, err
 	}
 
-	return stillAt(file, path)
+	return claimsLock{dir: dir, file: file}, nil
 }
 
 func (h *heldClaims) read() error {

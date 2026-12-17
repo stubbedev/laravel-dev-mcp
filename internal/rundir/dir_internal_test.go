@@ -102,6 +102,22 @@ func TestAPartLockedByAnotherCommandIsRefusedWithTheHoldersPID(t *testing.T) {
 	}
 }
 
+func TestAPartLockRecreatesTheRuntimeDirectoryAnotherCommandRemoved(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "app")
+
+	file, err := lockPart(lockPath(dir, testServe), 4100)
+	if err != nil {
+		t.Fatalf("lock a part in a removed runtime directory: %v", err)
+	}
+
+	err = errors.Join(removeFile(file.Name()), file.Close())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDirCutsALongAppName(t *testing.T) {
 	t.Parallel()
 
