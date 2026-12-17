@@ -677,12 +677,6 @@ func (p *Project) ConfigStringOr(key, def string) string {
 	return def
 }
 
-// ConfigString is ConfigStringOr with PHP's ?: on top: def also replaces an
-// empty string.
-func (p *Project) ConfigString(key, def string) string {
-	return cmp.Or(p.ConfigStringOr(key, def), def)
-}
-
 // ConfigMap returns a config value that is an array with string keys, or nil.
 func (p *Project) ConfigMap(key string) map[string]any {
 	value, err := p.Config(key)

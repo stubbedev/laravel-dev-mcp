@@ -247,16 +247,15 @@ return [
 		wantValue string
 		wantFound bool
 		wantOr    string
-		wantElvis string
 	}{
-		{key: "app.name", wantValue: name, wantFound: true, wantOr: name, wantElvis: name},
-		{key: "app.empty", wantValue: "", wantFound: true, wantOr: "", wantElvis: def},
-		{key: "app.port", wantValue: "8080", wantFound: true, wantOr: "8080", wantElvis: "8080"},
-		{key: "app.null", wantValue: "", wantFound: false, wantOr: def, wantElvis: def},
-		{key: "app.missing", wantValue: "", wantFound: false, wantOr: def, wantElvis: def},
-		{key: "app.nested", wantValue: "", wantFound: false, wantOr: def, wantElvis: def},
-		{key: "app.list", wantValue: "", wantFound: false, wantOr: def, wantElvis: def},
-		{key: "nofile.key", wantValue: "", wantFound: false, wantOr: def, wantElvis: def},
+		{key: "app.name", wantValue: name, wantFound: true, wantOr: name},
+		{key: "app.empty", wantValue: "", wantFound: true, wantOr: ""},
+		{key: "app.port", wantValue: "8080", wantFound: true, wantOr: "8080"},
+		{key: "app.null", wantValue: "", wantFound: false, wantOr: def},
+		{key: "app.missing", wantValue: "", wantFound: false, wantOr: def},
+		{key: "app.nested", wantValue: "", wantFound: false, wantOr: def},
+		{key: "app.list", wantValue: "", wantFound: false, wantOr: def},
+		{key: "nofile.key", wantValue: "", wantFound: false, wantOr: def},
 	}
 	for _, test := range tests {
 		value, found := proj.LookupConfigString(test.key)
@@ -267,10 +266,6 @@ return [
 
 		if got := proj.ConfigStringOr(test.key, def); got != test.wantOr {
 			t.Errorf("ConfigStringOr(%q) = %q, want %q", test.key, got, test.wantOr)
-		}
-
-		if got := proj.ConfigString(test.key, def); got != test.wantElvis {
-			t.Errorf("ConfigString(%q) = %q, want %q", test.key, got, test.wantElvis)
 		}
 	}
 }

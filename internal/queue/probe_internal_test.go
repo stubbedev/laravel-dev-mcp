@@ -221,6 +221,30 @@ func TestRedisProbeKeepsItsConnectionAndReconnectsOnce(t *testing.T) {
 	}
 }
 
+func TestConnectionNameKeepsAnEmptyQueueDefault(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		queueConfig string
+		want        string
+	}{
+		"empty queue.default":   {queueConfig: `['default' => '']`, want: ""},
+		"unset queue.default":   {queueConfig: `[]`, want: string(DriverRedis)},
+		"queue.default is mail": {queueConfig: `['default' => 'mail']`, want: "mail"},
+	}
+
+	for name, test := range cases {
+		p := laraveltest.Project(t, laraveltest.Files{
+			"config/queue.php": phpConfigOpenTag + test.queueConfig + phpConfigCloseTag,
+			laravel.DotEnv:     connectionEnv + "=" + string(DriverRedis) + "\n",
+		})
+
+		if got := ConnectionName(p, ""); got != test.want {
+			t.Errorf("%s: ConnectionName = %q, want %q", name, got, test.want)
+		}
+	}
+}
+
 func TestLoadConnectionRejectsUnsupportedDriver(t *testing.T) {
 	t.Parallel()
 
