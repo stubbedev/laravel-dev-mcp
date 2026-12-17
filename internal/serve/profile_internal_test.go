@@ -2,6 +2,7 @@ package serve
 
 import (
 	"errors"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,7 @@ const (
 	frankenPHPAt  = "/usr/bin/frankenphp"
 	noOctane      = "no laravel/octane in composer.lock"
 	octaneInLock  = "laravel/octane in composer.lock, "
+	inAppConfig   = " in config/octane.php"
 	runFromConfig = "serve.run in laraveld.yaml"
 	testPHP       = "php"
 	phpCLI        = "php-cli"
@@ -147,11 +149,13 @@ func octaneCases() []detectCase {
 		},
 		{
 			name: "octane on the config default", app: octaneApp(octaneConfig, "", false),
-			profile: "octane (roadrunner)", managed: true, reason: octaneInLock + "octane.server=roadrunner", err: nil,
+			profile: "octane (roadrunner)", managed: true,
+			reason: octaneInLock + "octane.server=roadrunner" + inAppConfig, err: nil,
 		},
 		{
 			name: "octane config pinned over .env", app: octaneApp(pinnedConfig, "OCTANE_SERVER=frankenphp", false),
-			profile: "octane (swoole)", managed: true, reason: octaneInLock + "octane.server=swoole", err: nil,
+			profile: "octane (swoole)", managed: true, reason: octaneInLock + "octane.server=swoole" + inAppConfig,
+			err: nil,
 		},
 		{
 			name: "octane without published config", app: octaneApp("", "", false),
@@ -208,6 +212,38 @@ func configuredCases() []detectCase {
 			app:     configured(plainLock, "", "", settings(devconfig.ServerCommand, nil, nil)),
 			profile: "", managed: false, reason: "", err: errNoCommand,
 		},
+	}
+}
+
+func TestDetectNamesTheFilesOctaneServerComesFrom(t *testing.T) {
+	t.Parallel()
+
+	packageFile := filepath.ToSlash(laravel.VendorConfigFile(laravel.OctanePackage, octaneConfigName))
+	cases := []struct {
+		name  string
+		files laraveltest.Files
+		want  string
+	}{
+		{
+			name:  "only the package config",
+			files: laraveltest.Files{packageFile: octaneConfig},
+			want:  octaneInLock + "octane.server=roadrunner in " + packageFile,
+		},
+		{
+			name:  "published over the package config",
+			files: laraveltest.Files{packageFile: octaneConfig, "config/octane.php": pinnedConfig},
+			want:  octaneInLock + "octane.server=swoole in config/octane.php over " + packageFile,
+		},
+	}
+
+	for _, test := range cases {
+		files := laraveltest.Files{laravel.ComposerLockFile: octaneLock}
+		maps.Copy(files, test.files)
+
+		_, reason, err := Detect(laraveltest.Project(t, files), settings(devconfig.ServerAuto, nil, nil), exec.LookPath)
+		if err != nil || reason != test.want {
+			t.Errorf("%s: reason %q, %v; want %q", test.name, reason, err, test.want)
+		}
 	}
 }
 
