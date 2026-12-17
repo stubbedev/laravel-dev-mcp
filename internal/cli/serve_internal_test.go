@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
@@ -19,14 +22,15 @@ import (
 )
 
 const (
-	fakeLogEnv     = "FAKE_PHP_LOG"
-	fakeReloadEnv  = "FAKE_RELOAD_EXIT"
-	fakeStarted    = "start"
-	fakeReloaded   = "reload"
-	changedPath    = "app/Changed.php"
-	octaneLockJSON = `{"packages": [{"name": "laravel/octane", "version": "v2.6.0"}], "packages-dev": []}`
-	octaneConfig   = "<?php\n\nreturn ['server' => env('OCTANE_SERVER', 'roadrunner')];\n"
-	fakePHP        = `#!/bin/sh
+	fakeLogEnv       = "FAKE_PHP_LOG"
+	fakeReloadEnv    = "FAKE_RELOAD_EXIT"
+	fakeReloadPIDEnv = "FAKE_RELOAD_PID"
+	fakeStarted      = "start"
+	fakeReloaded     = "reload"
+	changedPath      = "app/Changed.php"
+	octaneLockJSON   = `{"packages": [{"name": "laravel/octane", "version": "v2.6.0"}], "packages-dev": []}`
+	octaneConfig     = "<?php\n\nreturn ['server' => env('OCTANE_SERVER', 'roadrunner')];\n"
+	fakePHP          = `#!/bin/sh
 case "$2" in
 octane:start | serve | reverb:start) echo "` + fakeStarted + ` $*" >> "$` + fakeLogEnv + `"; exec sleep 300 ;;
 octane:reload) echo "` + fakeReloaded + ` $*" >> "$` + fakeLogEnv + `"; exit "${` + fakeReloadEnv + `:-0}" ;;
@@ -59,12 +63,7 @@ func newFakePHPApp(t *testing.T, composerLock string) fakeApp {
 	testfs.Write(t, filepath.Join(root, laravel.ComposerLockFile), composerLock)
 
 	bin := t.TempDir()
-	php := filepath.Join(bin, "php")
-
-	err := os.WriteFile(php, []byte(fakePHP), 0o700) //nolint:gosec // G306: the fake php must be executable
-	if err != nil {
-		t.Fatal(err)
-	}
+	php := writeExecutable(t, filepath.Join(bin, "php"), fakePHP)
 
 	log := filepath.Join(bin, "php.log")
 
@@ -78,6 +77,17 @@ func newFakePHPApp(t *testing.T, composerLock string) fakeApp {
 			rundir.StateHomeEnv: testfs.ShortTempDir(t),
 		},
 	}
+}
+
+func writeExecutable(t *testing.T, path, script string) string {
+	t.Helper()
+
+	err := os.WriteFile(path, []byte(script), 0o700) //nolint:gosec // G306: a fake command must be executable
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return path
 }
 
 func (a fakeApp) start(t *testing.T, args ...string) (*liveRun, int) {
@@ -298,6 +308,57 @@ func TestServeExternalReloadRunsTheReloadCommand(t *testing.T) {
 
 	if app.count(t, fakeStarted) != 0 {
 		t.Fatal("serve started a server without serve.run")
+	}
+}
+
+func TestServeSecondSignalKillsAReloadInFlight(t *testing.T) {
+	t.Parallel()
+
+	app := newFakeApp(t, "swoole")
+	pidFile := filepath.Join(t.TempDir(), "reload.pid")
+	reload := writeExecutable(t, filepath.Join(t.TempDir(), "reload"),
+		"#!/bin/sh\ntrap '' TERM\necho $$ > \"$"+fakeReloadPIDEnv+"\"\nexec sleep 60\n")
+	app.environ[fakeReloadPIDEnv] = pidFile
+	app.touch(t, devconfig.FileName, "serve:\n  reload: ["+reload+"]\n")
+
+	signals := make(chan os.Signal, signalBuffer)
+	live := startLive(t, app.environ, func(ctx context.Context, process host) int {
+		return runSignalled(ctx, []string{"-C", app.root, serveName}, process, signals)
+	})
+
+	testwait.Untilf(t, func() bool { return strings.Contains(live.stderr.String(), "watching for changes") },
+		"serve watches for changes; stderr: %s", live.stderr)
+	app.touch(t, changedPath, "<?php\n")
+
+	var pid int
+
+	testwait.Untilf(t, func() bool {
+		raw, err := os.ReadFile(pidFile) //nolint:gosec // G304: the pid file is the test's own
+		if err != nil {
+			return false
+		}
+
+		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+
+		return err == nil
+	}, "the reload command writes its pid")
+
+	signalled := time.Now()
+
+	signals <- syscall.SIGTERM
+
+	signals <- syscall.SIGINT
+
+	if exit := live.wait(); exit != exitInterrupted {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitInterrupted, live.stderr)
+	}
+
+	if took := time.Since(signalled); took >= defaultGrace {
+		t.Fatalf("serve exited %v after the second signal, past the reload's grace: it was not killed", took)
+	}
+
+	if testwait.Alive(-pid) {
+		t.Fatalf("the reload's process group %d outlived the second signal", pid)
 	}
 }
 

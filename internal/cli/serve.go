@@ -332,7 +332,7 @@ func (p servePlan) reloader(out Output, failed func(error)) serve.Reloader {
 	return serve.Reloader{
 		React: p.profile.OnChange,
 		Argv:  argv,
-		Run:   serve.GroupRunner(spec, defaultGrace),
+		Run:   serve.GroupRunner(p.command.groups.start, spec, p.command.grace),
 		Report: func(paths []string, err error) {
 			if err != nil {
 				failed(err)

@@ -184,7 +184,8 @@ func TestGroupRunner(t *testing.T) {
 
 	var stderr strings.Builder
 
-	run := GroupRunner(procgroup.Spec{Argv: nil, Dir: t.TempDir(), Env: nil, Stdout: nil, Stderr: &stderr}, time.Second)
+	run := GroupRunner(procgroup.Start,
+		procgroup.Spec{Argv: nil, Dir: t.TempDir(), Env: nil, Stdout: nil, Stderr: &stderr}, time.Second)
 
 	err := run(t.Context(), []string{"sh", "-c", "exit 0"})
 	if err != nil {

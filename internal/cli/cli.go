@@ -45,24 +45,7 @@ func Main(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 
 	defer signal.Stop(signals)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	groups := newGroupSet()
-	done := make(chan struct{})
-
-	var killed atomic.Bool
-
-	go escalate(signals, done, cancel, func() {
-		killed.Store(true)
-
-		err := groups.kill()
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, statusPrefix+"%v\n", err)
-		}
-	})
-
-	exit := run(ctx, args, host{
+	return runSignalled(context.Background(), args, host{
 		stdin:          stdin,
 		stdout:         stdout,
 		stderr:         stderr,
@@ -72,8 +55,31 @@ func Main(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 		getenv:         os.Getenv,
 		environ:        os.Environ,
 		serveMCP:       app.RunMCP,
-		groups:         groups,
+		groups:         newGroupSet(),
+	}, signals)
+}
+
+// runSignalled runs args on process until it is done: the first of signals
+// cancels its context, the second kills every process group process.groups
+// started and makes the exit code 130.
+func runSignalled(ctx context.Context, args []string, process host, signals <-chan os.Signal) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	done := make(chan struct{})
+
+	var killed atomic.Bool
+
+	go escalate(signals, done, cancel, func() {
+		killed.Store(true)
+
+		err := process.groups.kill()
+		if err != nil {
+			_, _ = fmt.Fprintf(process.stderr, statusPrefix+"%v\n", err)
+		}
 	})
+
+	exit := run(ctx, args, process)
 
 	close(done)
 

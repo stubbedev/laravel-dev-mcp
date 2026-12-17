@@ -129,14 +129,17 @@ func (r Reloader) run(ctx context.Context) error {
 	return nil
 }
 
-// GroupRunner returns a Reloader.Run that runs argv as its own process group
-// with spec's directory, environment and output. When ctx ends first it stops
-// the group, waiting grace after SIGTERM, and returns ctx's error.
-func GroupRunner(spec procgroup.Spec, grace time.Duration) func(context.Context, []string) error {
+// GroupRunner returns a Reloader.Run that starts argv with start, as its own
+// process group with spec's directory, environment and output. When ctx ends
+// first it stops the group, waiting grace after SIGTERM, and returns ctx's
+// error.
+func GroupRunner(
+	start func(procgroup.Spec) (*procgroup.Group, error), spec procgroup.Spec, grace time.Duration,
+) func(context.Context, []string) error {
 	return func(ctx context.Context, argv []string) error {
 		spec.Argv = argv
 
-		group, err := procgroup.Start(spec)
+		group, err := start(spec)
 		if err != nil {
 			return fmt.Errorf("run %q: %w", argv, err)
 		}
