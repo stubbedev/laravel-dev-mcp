@@ -92,7 +92,12 @@ func (f *wsFlags) run(cmd *cobra.Command, env *Env, extra []string) error {
 		return err
 	}
 
-	plan, err := planWS(env, app, wsRequest{
+	err = checkPortFlag(f.port)
+	if err != nil {
+		return invalid(err)
+	}
+
+	plan, err := chooseAndPlanWS(env, app, wsRequest{
 		host:     f.host,
 		port:     f.port,
 		portVars: wsPortVars(),
@@ -120,13 +125,8 @@ func stackWS() wsRequest {
 
 func wsPortVars() []string { return []string{serve.PortVar} }
 
-func planWS(env *Env, app loadedApp, req wsRequest) (wsPlan, error) {
-	err := checkPortFlag(req.port)
-	if err != nil {
-		return wsPlan{}, invalid(err)
-	}
-
-	profile, reason, err := ws.Choose(app.project, app.cfg.WS)
+func chooseAndPlanWS(env *Env, app loadedApp, req wsRequest) (wsPlan, error) {
+	choice, err := ws.Choose(app.project, app.cfg.WS)
 
 	switch {
 	case errors.Is(err, ws.ErrNotFound):
@@ -135,19 +135,23 @@ func planWS(env *Env, app loadedApp, req wsRequest) (wsPlan, error) {
 		return wsPlan{}, fmt.Errorf("choose the websocket server: %w", err)
 	}
 
-	options, err := req.options(app, profile.ListenKeys)
+	return planWS(env, app, choice, req)
+}
+
+func planWS(env *Env, app loadedApp, choice ws.Choice, req wsRequest) (wsPlan, error) {
+	options, err := req.options(app, choice.ListenKeys)
 	if err != nil {
 		return wsPlan{}, invalid(err)
 	}
 
-	server, err := profile.Server(options)
+	server, err := choice.Server(options)
 	if err != nil {
 		return wsPlan{}, invalid(fmt.Errorf("--%s: %w", debugFlag, err))
 	}
 
 	return wsPlan{
 		server:  server,
-		reason:  reason,
+		reason:  choice.Reason,
 		options: options,
 		command: supervisedCommand{
 			name:     wsName,

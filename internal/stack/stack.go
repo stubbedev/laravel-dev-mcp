@@ -66,6 +66,8 @@ type Part struct {
 	Group string
 	// Process is the command of a Process part.
 	Process devconfig.Process
+	// WS is the websocket server of a WebSocket part.
+	WS ws.Choice
 }
 
 // Plan decides what runs for the app: serve always; one queue:<group> part
@@ -129,9 +131,11 @@ func IsQueuePart(name string) bool {
 func detect(project *laravel.Project, cfg devconfig.Config, queued []Part) ([]Part, error) {
 	parts := append([]Part{builtIn(ServeName, Serve)}, queued...)
 
-	hasWS, wsErr := websockets(project, cfg.WS)
-	if hasWS || wsErr != nil {
-		parts = append(parts, builtIn(WSName, WebSocket))
+	choice, found, wsErr := websockets(project, cfg.WS)
+	if found || wsErr != nil {
+		part := builtIn(WSName, WebSocket)
+		part.WS = choice
+		parts = append(parts, part)
 	}
 
 	errs := []error{wsErr}
@@ -185,27 +189,33 @@ func queueParts(project *laravel.Project, groups queue.DetectedGroups) ([]Part, 
 }
 
 func builtIn(name string, kind Kind) Part {
-	return Part{Name: name, Kind: kind, Watch: true, Group: "", Process: noProcess()}
+	return Part{Name: name, Kind: kind, Watch: true, Group: "", Process: noProcess(), WS: noWS()}
 }
 
 func noProcess() devconfig.Process {
 	return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil}
 }
 
-func processPart(name string, process devconfig.Process) Part {
-	return Part{Name: name, Kind: Process, Watch: process.Watch, Group: "", Process: process}
+func noWS() ws.Choice {
+	var none ws.Choice
+
+	return none
 }
 
-func websockets(project *laravel.Project, cfg devconfig.WS) (bool, error) {
-	_, _, err := ws.Detect(project, cfg, ws.Options{Host: "", Port: 0, PHP: nil, Debug: false})
+func processPart(name string, process devconfig.Process) Part {
+	return Part{Name: name, Kind: Process, Watch: process.Watch, Group: "", Process: process, WS: noWS()}
+}
+
+func websockets(project *laravel.Project, cfg devconfig.WS) (ws.Choice, bool, error) {
+	choice, err := ws.Choose(project, cfg)
 
 	switch {
 	case errors.Is(err, ws.ErrNotFound):
-		return false, nil
+		return noWS(), false, nil
 	case err != nil:
-		return false, fmt.Errorf("detect the websocket server: %w", err)
+		return noWS(), false, fmt.Errorf("detect the websocket server: %w", err)
 	default:
-		return true, nil
+		return choice, true, nil
 	}
 }
 

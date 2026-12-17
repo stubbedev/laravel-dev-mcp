@@ -162,7 +162,7 @@ func planUnit(env *Env, app loadedApp, parts []stack.Part) (plannedPart, error) 
 	case stack.Queue:
 		return planQueueUnit(env, app, parts)
 	case stack.WebSocket:
-		plan, err := planWS(env, app, stackWS())
+		plan, err := planWS(env, app, part.WS, stackWS())
 		if err != nil {
 			return plannedPart{}, err
 		}

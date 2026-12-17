@@ -36,11 +36,18 @@ type detectCase struct {
 	wantReason string
 }
 
-func TestDetect(t *testing.T) {
+func TestChooseServer(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range detectCases() {
-		got, reason, err := Detect(project(t, test.lock), test.cfg, test.options)
+		choice, err := Choose(project(t, test.lock), test.cfg)
+		if err != nil {
+			t.Errorf("%s: %v", test.name, err)
+
+			continue
+		}
+
+		got, err := choice.Server(test.options)
 		if err != nil {
 			t.Errorf("%s: %v", test.name, err)
 
@@ -52,8 +59,8 @@ func TestDetect(t *testing.T) {
 			t.Errorf("%s: server %+v, want %+v", test.name, got, test.want)
 		}
 
-		if reason != test.wantReason {
-			t.Errorf("%s: reason %q, want %q", test.name, reason, test.wantReason)
+		if choice.Reason != test.wantReason {
+			t.Errorf("%s: reason %q, want %q", test.name, choice.Reason, test.wantReason)
 		}
 	}
 }
@@ -97,7 +104,7 @@ func detectCases() []detectCase {
 	}
 }
 
-func TestDetectErrors(t *testing.T) {
+func TestChooseServerErrors(t *testing.T) {
 	t.Parallel()
 
 	custom := devconfig.WS{Run: devconfig.Command{soketiName, soketiStart}}
@@ -114,7 +121,11 @@ func TestDetectErrors(t *testing.T) {
 	}
 
 	for _, test := range cases {
-		_, _, err := Detect(project(t, test.lock), test.cfg, debug)
+		choice, err := Choose(project(t, test.lock), test.cfg)
+		if err == nil {
+			_, err = choice.Server(debug)
+		}
+
 		if !errors.Is(err, test.want) {
 			t.Errorf("%s: error %v, want %v", test.name, err, test.want)
 		}
@@ -167,7 +178,7 @@ func TestChooseListenKeys(t *testing.T) {
 		files := laraveltest.Files{laravel.ComposerLockFile: reverbLock}
 		maps.Copy(files, test.files)
 
-		profile, _, err := Choose(laraveltest.Project(t, files), test.cfg)
+		profile, err := Choose(laraveltest.Project(t, files), test.cfg)
 		if err != nil || !slices.Equal(profile.PortEnv, test.wantPort) ||
 			!slices.Equal(profile.HostEnv, test.wantHost) {
 			t.Errorf("%s: port keys %q, host keys %q, %v; want %q and %q", test.name, profile.PortEnv,

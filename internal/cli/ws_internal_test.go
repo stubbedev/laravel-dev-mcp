@@ -118,7 +118,7 @@ func TestWSHostAndPortPrecedence(t *testing.T) {
 			env:     appEnv(project),
 		}
 
-		profile, _, err := ws.Choose(project, app.cfg.WS)
+		profile, err := ws.Choose(project, app.cfg.WS)
 		if err != nil {
 			t.Fatalf("%s: %v", precedence.name, err)
 		}

@@ -209,7 +209,7 @@ func TestUpGivesPortToServeOnlyAndWSItsOwn(t *testing.T) {
 			t.Errorf("%s: up planned ports %v, want %v", planned.name, ports, want)
 		}
 
-		standalone, err := planWS(env, loaded, configuredWS())
+		standalone, err := chooseAndPlanWS(env, loaded, configuredWS())
 		if err != nil || standalone.options.Port != appPort {
 			t.Errorf("%s: standalone ws port %d, %v; want $%s %d", planned.name, standalone.options.Port, err,
 				serve.PortVar, appPort)

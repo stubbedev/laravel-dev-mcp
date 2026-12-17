@@ -184,7 +184,7 @@ func detectQueue(app loadedApp) detectedQueue {
 }
 
 func detectWS(env *Env, app loadedApp) detectedWS {
-	plan, err := planWS(env, app, stackWS())
+	plan, err := chooseAndPlanWS(env, app, stackWS())
 
 	return detectedWS{
 		WS:        app.cfg.WS,

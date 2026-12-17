@@ -55,7 +55,8 @@ func (r *recorder) expectDown(t *testing.T, name string) {
 }
 
 func unit(name string, watching bool, run Runner) Unit {
-	part := Part{Name: name, Kind: Process, Watch: watching, Group: "", Process: noProcess()}
+	part := builtIn(name, Process)
+	part.Watch = watching
 
 	return Unit{Parts: []Part{part}, Run: run}
 }
@@ -137,18 +138,11 @@ func TestRunRetriesAPartThatWentDownOnTheNextChangeOnly(t *testing.T) {
 func TestBundleRunsEveryQueuePartAsOneUnit(t *testing.T) {
 	t.Parallel()
 
-	part := func(name string, kind Kind) Part {
-		return Part{Name: name, Kind: kind, Watch: true, Group: "", Process: noProcess()}
-	}
-
 	parts := []Part{
-		part(
-			ServeName,
-			Serve,
-		),
-		part(QueuePartName("a"), Queue),
-		part(WSName, WebSocket),
-		part(QueuePartName("b"), Queue),
+		builtIn(ServeName, Serve),
+		builtIn(QueuePartName("a"), Queue),
+		builtIn(WSName, WebSocket),
+		builtIn(QueuePartName("b"), Queue),
 	}
 
 	got := Bundle(parts)

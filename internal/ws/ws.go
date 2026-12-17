@@ -75,6 +75,13 @@ type Profile struct {
 	Debug bool
 }
 
+// Choice is the server Choose picks for an app, and what decided it.
+type Choice struct {
+	Profile
+
+	Reason string
+}
+
 // Server is the profile's command for the options; ErrNoDebug when they ask
 // for debug output and the profile has none.
 func (p Profile) Server(o Options) (Server, error) {
@@ -87,7 +94,7 @@ func (p Profile) Server(o Options) (Server, error) {
 
 // Choose picks the server for the app: ws.run from cfg with {host} and
 // {port} replaced and the port in serve.PortVar, else Reverb when
-// laravel/reverb is in composer.lock. reason says what decided it.
+// laravel/reverb is in composer.lock.
 // reverb:start --host --port --debug exist since laravel/reverb 1.0, and
 // without --host and --port it listens on config('reverb.servers.reverb.host')
 // and config('reverb.servers.reverb.port'), which default to HostEnv and
@@ -96,28 +103,28 @@ func (p Profile) Server(o Options) (Server, error) {
 // host as that config key only when the app publishes config/reverb.php,
 // since the package's default 0.0.0.0 would listen on every interface, then
 // HostEnv. ws.run's port and host are PortEnv and HostEnv.
-func Choose(project *laravel.Project, cfg devconfig.WS) (Profile, string, error) {
+func Choose(project *laravel.Project, cfg devconfig.WS) (Choice, error) {
 	if cfg.Run != nil {
-		return Profile{
+		return Choice{Profile{
 			PortEnv: []string{PortEnv},
 			HostEnv: []string{HostEnv},
 			Name:    filepath.Base(cfg.Run[0]),
 			Argv:    func(o Options) []string { return cfg.Run.Expand(o.Host, o.Port) },
 			Env:     func(o Options) []string { return serve.CommandEnv(o.Port) },
 			Debug:   false,
-		}, serve.InConfig(runKey), nil
+		}, serve.InConfig(runKey)}, nil
 	}
 
 	if !project.HasPackage(laravel.ReverbPackage) {
-		return Profile{}, "", ErrNotFound
+		return Choice{}, ErrNotFound
 	}
 
 	keys, err := reverbListenKeys(project)
 	if err != nil {
-		return Profile{}, "", err
+		return Choice{}, err
 	}
 
-	return Profile{
+	return Choice{Profile{
 		ListenKeys: keys,
 		Name:       reverb,
 		Argv: func(o Options) []string {
@@ -130,22 +137,7 @@ func Choose(project *laravel.Project, cfg devconfig.WS) (Profile, string, error)
 		},
 		Env:   func(Options) []string { return nil },
 		Debug: true,
-	}, serve.InComposerLock(laravel.ReverbPackage), nil
-}
-
-// Detect is the server Choose picks, listening as options say.
-func Detect(project *laravel.Project, cfg devconfig.WS, options Options) (Server, string, error) {
-	profile, reason, err := Choose(project, cfg)
-	if err != nil {
-		return Server{}, "", err
-	}
-
-	server, err := profile.Server(options)
-	if err != nil {
-		return Server{}, "", err
-	}
-
-	return server, reason, nil
+	}, serve.InComposerLock(laravel.ReverbPackage)}, nil
 }
 
 // ConfigFile is the app's config/reverb.php, relative to its root.

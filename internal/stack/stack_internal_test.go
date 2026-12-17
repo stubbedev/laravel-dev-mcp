@@ -14,6 +14,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/serve"
+	"github.com/stubbedev/laraveld/internal/ws"
 )
 
 const (
@@ -137,6 +138,27 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestPlanCarriesTheChosenWebsocketServer(t *testing.T) {
+	t.Parallel()
+
+	cfg := withWSRun("/usr/bin/soketi", "start")
+	project := laraveltest.Project(t, laraveltest.Files{})
+
+	want, err := ws.Choose(project, cfg.WS)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	parts, err := Plan(project, cfg, queue.DetectGroups(project, cfg.Queue), []string{WSName}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(parts) != 1 || parts[0].WS.Name != "soketi" || parts[0].WS.Reason != want.Reason {
+		t.Fatalf("parts %+v, want the ws part with %s chosen because %s", parts, want.Name, want.Reason)
+	}
+}
+
 func TestPlanDetails(t *testing.T) {
 	t.Parallel()
 
@@ -148,11 +170,11 @@ func TestPlanDetails(t *testing.T) {
 	}
 
 	want := []Part{
-		{Name: ServeName, Kind: Serve, Watch: true, Group: "", Process: noProcess()},
-		{Name: QueuePartName(mailGroup), Kind: Queue, Watch: true, Group: mailGroup, Process: noProcess()},
-		{Name: ViteName, Kind: Process, Watch: false, Group: "", Process: devconfig.Process{
+		builtIn(ServeName, Serve),
+		{Name: QueuePartName(mailGroup), Kind: Queue, Watch: true, Group: mailGroup, Process: noProcess(), WS: noWS()},
+		processPart(ViteName, devconfig.Process{
 			Run: devconfig.Command{"pnpm", "run", "dev"}, Watch: false, Cwd: "", Env: nil,
-		}},
+		}),
 	}
 
 	if !slices.EqualFunc(parts, want, func(a, b Part) bool {
