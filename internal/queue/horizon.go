@@ -3,7 +3,6 @@ package queue
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"math"
 	"regexp"
@@ -46,7 +45,8 @@ var (
 )
 
 // HorizonConfigFile is the app's config/horizon.php, relative to its root,
-// that queue groups are detected from.
+// that queue groups are detected from, merged over laravel/horizon's own
+// config file when the package ships one.
 func HorizonConfigFile() string { return laravel.ConfigFilePaths(horizonConfigName).App }
 
 // DetectedGroups is an app's queue configuration with the groups DetectGroups
@@ -74,15 +74,15 @@ func DetectGroups(project *laravel.Project, cfg devconfig.Queue) DetectedGroups 
 	return DetectedGroups{cfg: resolved, from: from, err: nil}
 }
 
-// Config is the queue configuration to run and detectedFrom, HorizonConfigFile
-// when its groups came from Horizon and empty otherwise, or the error
+// Config is the queue configuration to run and detectedFrom, the Horizon
+// config files its groups came from and empty otherwise, or the error
 // detecting the groups gave.
 func (d DetectedGroups) Config() (devconfig.Queue, string, error) {
 	return d.cfg, d.from, d.err
 }
 
 // withHorizonGroups is cfg, and when cfg sets no groups but the app has
-// laravel/horizon and a config/horizon.php, cfg with one group per Horizon
+// laravel/horizon and a Horizon config, cfg with one group per Horizon
 // supervisor of the app's environment, read statically: the supervisors of
 // horizon.environments.<app.env> merged over horizon.defaults as Horizon
 // merges them, or horizon.defaults alone when no environment matches. A
@@ -90,25 +90,33 @@ func (d DetectedGroups) Config() (devconfig.Queue, string, error) {
 // sleep and maxTime set the group's queues, max, min, memory, tries,
 // timeout, sleep and max_time; keys it leaves out keep the group defaults,
 // and every other key, such as balance, is ignored. Its connection becomes
-// cfg's connection when cfg sets none. detectedFrom is HorizonConfigFile when
-// the groups came from Horizon, empty when cfg is returned as it is.
+// cfg's connection when cfg sets none. detectedFrom is the Horizon config
+// files that exist, as Project.ConfigSources lists them, when the groups came
+// from Horizon, empty when cfg is returned as it is.
 func withHorizonGroups(project *laravel.Project, cfg devconfig.Queue) (devconfig.Queue, string, error) {
 	if len(cfg.Groups) > 0 || !project.HasPackage(laravel.HorizonPackage) {
 		return cfg, "", nil
 	}
 
-	horizon, err := project.Config(horizonConfigName)
-	if errors.Is(err, fs.ErrNotExist) {
+	sources, err := project.ConfigSources(horizonConfigName)
+	if err != nil {
+		return cfg, "", fmt.Errorf("find the %s config files: %w", horizonConfigName, err)
+	}
+
+	if len(sources) == 0 {
 		return cfg, "", nil
 	}
 
+	from := strings.Join(sources, ", ")
+
+	horizon, err := project.Config(horizonConfigName)
 	if err != nil {
-		return cfg, "", fmt.Errorf("read %s: %w", HorizonConfigFile(), err)
+		return cfg, "", fmt.Errorf("read %s: %w", from, err)
 	}
 
 	plan, err := horizonPlan(horizon.Value, project.ConfigStringOr(appEnvKey, defaultAppEnv))
 	if err != nil {
-		return cfg, "", fmt.Errorf("%s: %w", HorizonConfigFile(), err)
+		return cfg, "", fmt.Errorf("%s: %w", from, err)
 	}
 
 	if len(plan.groups) == 0 {
@@ -121,7 +129,7 @@ func withHorizonGroups(project *laravel.Project, cfg devconfig.Queue) (devconfig
 
 	cfg.Groups = plan.groups
 
-	return cfg, HorizonConfigFile(), nil
+	return cfg, from, nil
 }
 
 type horizonGroups struct {

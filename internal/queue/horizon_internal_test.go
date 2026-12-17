@@ -104,6 +104,31 @@ func TestWithHorizonGroupsReadsTheStubForTheAppEnvironment(t *testing.T) {
 	}
 }
 
+func TestWithHorizonGroupsNamesTheFilesTheyCameFrom(t *testing.T) {
+	t.Parallel()
+
+	packageFile := laravel.VendorConfigFile(laravel.HorizonPackage, horizonConfigName)
+	packageConfig := laraveltest.PackageConfig(t, laravel.HorizonPackage, horizonConfigName)
+
+	cases := map[string]struct {
+		horizonPHP string
+		want       string
+	}{
+		"only the package config": {horizonPHP: "", want: packageFile},
+		"published over the package config": {
+			horizonPHP: horizonStubPHP, want: HorizonConfigFile() + ", " + packageFile,
+		},
+	}
+
+	for name, test := range cases {
+		got, from, err := withHorizonGroups(horizonProject(t, "local", test.horizonPHP, packageConfig), noQueueConfig())
+		if err != nil || from != test.want || got.Groups[horizonSupervisor].Max != 3 {
+			t.Errorf("%s: groups %+v from %q, %v; want %s with max 3 from %q", name, got.Groups, from, err,
+				horizonSupervisor, test.want)
+		}
+	}
+}
+
 func TestWithHorizonGroupsKeepsWhatItDoesNotApplyTo(t *testing.T) {
 	t.Parallel()
 
