@@ -75,7 +75,7 @@
  },
  {
   "name": "state",
-  "description": "Inspect live backend state. kind=cache reads a cache entry (value + TTL) or, without a key, store stats/sample keys. kind=queue reports, per queue, `pending` (a worker could take it now: ready, delayed and due, or reserved by a worker whose retry_after ran out), `reserved` (being processed now) and `delayed` (scheduled, not due yet), a sample of waiting jobs, and recent failed jobs, with decoded payloads; live counts for the redis and database drivers. Resolves the store/connection from config (cache/queue/database) and supports database, redis (built-in client, no key needed for a server), and file backends. Honors env=testing to target the test database.",
+  "description": "Inspect live backend state. kind=cache reads a cache entry (value + TTL) or, without a key, store stats/sample keys. kind=queue reports the `connection`, its `driver` and `scaling`: `autoscaled` when laraveld reads the backlog, `fixed` for a driver it has no probe for (each group runs its min workers; no counts), `none` for a driver that runs no worker (a `note` says why). For an autoscaled connection it reports, per queue, `pending` (a worker could take it now: ready, delayed and due, or reserved by a worker whose retry_after ran out), `reserved` (being processed now) and `delayed` (scheduled, not due yet), and a sample of waiting jobs where the driver can peek without taking them. A failover connection reports its `driver` and `connections`, one such entry per connection it lists. Recent failed jobs come with every connection; payloads are decoded. Resolves the store/connection from config (cache/queue/database) and supports database, redis (built-in client, no key needed for a server), and file backends. Honors env=testing to target the test database.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -294,7 +294,7 @@
  },
  {
   "name": "dev_status",
-  "description": "Show what `laraveld up`, `serve`, `queue`, `ws` or `run` runs for the app, from the runtime directory those commands keep: each running command, and each part with its state (starting, running, backoff, gave_up, stopped), pid, host/port/url, profile, restarts with the last reason, exit code, next start, error, and for queue groups the workers, draining workers and pending/reserved/delayed jobs. With nothing running: {\"running\": false} and the command that starts the stack.",
+  "description": "Show what `laraveld up`, `serve`, `queue`, `ws` or `run` runs for the app, from the runtime directory those commands keep: each running command, and each part with its state (starting, running, backoff, gave_up, stopped), pid, host/port/url, profile, restarts with the last reason, exit code, next start, error, and for queue groups the `connection`, `scaling` (`autoscaled` or `fixed`), workers, draining workers and, when autoscaled, pending/reserved/delayed jobs (absent for a fixed group, whose backlog laraveld does not read). A group on a failover connection runs as one part per connection it lists, named queue:<group>:<connection>. With nothing running: {\"running\": false} and the command that starts the stack.",
   "inputSchema": {
    "type": "object",
    "properties": {
