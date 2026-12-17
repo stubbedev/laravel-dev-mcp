@@ -42,8 +42,10 @@ var (
 	errListened        = errors.New("redis subscription lost")
 	// errServerRestarted is a server whose keyspace notifications were
 	// claimed under a run_id it no longer reports: they are left as they
-	// are, since they may now be another laraveld's.
-	errServerRestarted = errors.New("the redis server restarted since laraveld claimed its keyspace notifications")
+	// are, since they may now be another laraveld's, and its claims are
+	// dropped.
+	errServerRestarted = fmt.Errorf("%w: the redis server restarted since laraveld claimed its keyspace notifications",
+		rundir.ErrSettingGone)
 )
 
 // WakeDeps are a Wake's effects.

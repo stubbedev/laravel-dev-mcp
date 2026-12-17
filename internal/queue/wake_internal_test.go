@@ -233,8 +233,8 @@ func TestWakeLeavesKeyspaceEventsOfARestartedServerAlone(t *testing.T) {
 
 	select {
 	case err := <-run.lost:
-		if !errors.Is(err, errServerRestarted) {
-			t.Errorf("lost %v on release, want errServerRestarted", err)
+		if !errors.Is(err, errServerRestarted) || !errors.Is(err, rundir.ErrSettingGone) {
+			t.Errorf("lost %v on release, want errServerRestarted, a rundir.ErrSettingGone", err)
 		}
 	default:
 		t.Error("nothing lost on release, want errServerRestarted")

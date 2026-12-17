@@ -316,6 +316,107 @@ func TestClaimsTakeTurnsOnOneServer(t *testing.T) {
 	}
 }
 
+func claimDirs(t *testing.T, claims Claims) []string {
+	t.Helper()
+
+	entries, err := os.ReadDir(claims.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+
+	return names
+}
+
+func TestClaimsRemoveTheDirectoryOfAServerNoProcessClaims(t *testing.T) {
+	t.Parallel()
+
+	setting := &memorySetting{mu: sync.Mutex{}, value: testOriginal, busy: false, overlap: false}
+	claims := claimsOf(t, t.TempDir(), os.Getpid())
+
+	raise(t, claims, setting)
+	release(t, claims, setting)
+
+	if dirs := claimDirs(t, claims); len(dirs) != 0 {
+		t.Errorf("claims directories after the last release = %v, want none", dirs)
+	}
+
+	setting.value = "set" + raisedSuffix
+	raise(t, claims, setting)
+
+	if dirs := claimDirs(t, claims); len(dirs) != 0 {
+		t.Errorf("claims directories after a raise that claims nothing = %v, want none", dirs)
+	}
+}
+
+func TestClaimsReleaseRemovesTheUnclaimedDirectoriesOfOtherServers(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	setting := &memorySetting{mu: sync.Mutex{}, value: testOriginal, busy: false, overlap: false}
+	claims := claimsOf(t, home, os.Getpid())
+
+	addressed := filepath.Join(claims.root, escapeName("127.0.0.1:6379"))
+
+	err := os.MkdirAll(addressed, dirMode)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(addressed, claimLockName), nil, fileMode)
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const crashedServer = "fedcba9876543210fedcba9876543210fedcba98"
+
+	err = claimsOfExited(t, home, procstate.UnusedPID, 1).Raise(t.Context(), crashedServer, setting, raiseOnce)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	setting.value = testOriginal
+
+	raise(t, claims, setting)
+	release(t, claims, setting)
+
+	if dirs := claimDirs(t, claims); len(dirs) != 1 || dirs[0] != escapeName(crashedServer) {
+		t.Errorf("claims directories after a release = %v, want only %s, which still holds a claim",
+			dirs, crashedServer)
+	}
+}
+
+// goneSetting is the setting of a server that restarted since it was
+// claimed.
+type goneSetting struct{}
+
+func (goneSetting) Get(context.Context) (string, error) { return "", ErrSettingGone }
+
+func (goneSetting) Set(context.Context, string) error { return ErrSettingGone }
+
+func TestClaimsDropTheClaimsOfAGoneServer(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	setting := &memorySetting{mu: sync.Mutex{}, value: testOriginal, busy: false, overlap: false}
+	claims := claimsOf(t, home, os.Getpid())
+
+	raise(t, claimsOfExited(t, home, procstate.UnusedPID, 1), setting)
+	raise(t, claims, setting)
+
+	rel, err := claims.Release(t.Context(), testServer, goneSetting{})
+	if !errors.Is(err, ErrSettingGone) || rel.Outcome != ReleaseUnclaimed {
+		t.Errorf("Release on a gone server = %+v, %v; want unclaimed and ErrSettingGone", rel, err)
+	}
+
+	if dirs := claimDirs(t, claims); len(dirs) != 0 {
+		t.Errorf("claims directories after releasing a gone server = %v, want none", dirs)
+	}
+}
+
 func TestClaimsNeedAnAbsoluteStateRoot(t *testing.T) {
 	t.Parallel()
 

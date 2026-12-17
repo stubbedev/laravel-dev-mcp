@@ -253,10 +253,13 @@ holds what laraveld set. If someone else changed it meanwhile, laraveld leaves
 it as they set it and says so. The claim of a laraveld that crashed is taken
 over by the next one to use the server, whose clean exit restores the value; a
 claim records when its laraveld started, so a later process that reuses the
-pid does not keep it alive. Where `CONFIG` or `INFO` is refused (managed
-Redis, ACLs), `queue` prints one line naming the setting to enable and polls
-instead. `--no-wake`, or `"queue": {"wake": false}`, turns it off and leaves
-the server's configuration alone. The `database` driver always polls.
+pid does not keep it alive. A server's claim directory is removed once no
+laraveld claims it, and a server restarted since it was claimed has lost the
+setting anyway: its claim is dropped. Where `CONFIG` or `INFO` is refused
+(managed Redis, ACLs), `queue` prints one line naming the setting to enable
+and polls instead. `--no-wake`, or `"queue": {"wake": false}`, turns it off
+and leaves the server's configuration alone. The `database` driver always
+polls.
 
 **Redis Cluster works too.** When the queue's redis connection is not under
 `database.redis` but under `database.redis.clusters` (a list of seed nodes,

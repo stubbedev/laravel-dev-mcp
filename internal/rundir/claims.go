@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,13 +28,18 @@ const (
 var (
 	// ErrNoClaims is a Claims value not made by NewClaims, which has
 	// nowhere to keep its claims.
-	ErrNoClaims     = errors.New("claims not made by NewClaims")
+	ErrNoClaims = errors.New("claims not made by NewClaims")
+	// ErrSettingGone is a setting whose server is no longer the one its
+	// claims were made on, as after a restart.
+	ErrSettingGone  = errors.New("the server the setting was claimed on is gone")
 	errClaimsRoot   = errors.New("the state root of claims is not an absolute path")
 	errClaimantGone = errors.New("no live process to claim for")
 )
 
 // Setting is one setting of a server that laraveld processes raise while
-// they run and restore once the last of them exits.
+// they run and restore once the last of them exits. Get and Set fail with an
+// error wrapping ErrSettingGone once the server is no longer the one the
+// claims were made on.
 type Setting interface {
 	Get(ctx context.Context) (string, error)
 	Set(ctx context.Context, value string) error
@@ -43,8 +49,9 @@ type Setting interface {
 // kept with those of every other laraveld process of the user: below the
 // state root, one directory per server, named by the identity the server
 // reports, so every address that reaches it shares its claims, locked while
-// a claim is made or released, holding one file per claiming process with
-// the value the setting had before laraveld first raised it.
+// a claim is made or released and removed once it holds none, holding one
+// file per claiming process with the value the setting had before laraveld
+// first raised it.
 type Claims struct {
 	root  string
 	pid   int
@@ -102,12 +109,18 @@ type pidClaim struct {
 
 // heldClaims are the claims on one server while its lock is held.
 type heldClaims struct {
-	dir    string
+	claimsLock
+
 	pid    int
 	start  procstate.StartTime
-	lock   *os.File
 	own    *claim
 	others []pidClaim
+}
+
+// claimsLock is the held lock of one server's claims directory.
+type claimsLock struct {
+	dir  string
+	file *os.File
 }
 
 // NewClaims returns the claims of the live process pid, kept below
@@ -155,8 +168,10 @@ func (c Claims) Raise(ctx context.Context, server string, setting Setting, raise
 // other live process claims it, the setting is set back to its original if
 // it still holds the value laraveld raised, and left alone otherwise. A
 // claim whose setting could not be read or restored is kept, so the next
-// laraveld to claim the setting inherits it. Claims not made by NewClaims
-// fail with ErrNoClaims.
+// laraveld to claim the setting inherits it, unless the server is gone: then
+// it is dropped with the claims of dead processes, as no server will report
+// its identity again. Release then removes the directory of every server no
+// process claims. Claims not made by NewClaims fail with ErrNoClaims.
 func (c Claims) Release(ctx context.Context, server string, setting Setting) (Release, error) {
 	held, err := c.hold(server)
 	if err != nil {
@@ -170,7 +185,37 @@ func (c Claims) Release(ctx context.Context, server string, setting Setting) (Re
 		err = fmt.Errorf("release the setting of %s: %w", server, err)
 	}
 
-	return rel, errors.Join(err, held.unlock())
+	return rel, errors.Join(err, held.unlock(), c.removeUnclaimed())
+}
+
+// removeUnclaimed removes the directory of every server no process claims:
+// those whose claims were released while their server went by another
+// identity, as after a restart or in a laraveld that named servers by
+// address.
+func (c Claims) removeUnclaimed() error {
+	entries, err := os.ReadDir(c.root)
+	if err != nil {
+		return fmt.Errorf("read the claims root %s: %w", c.root, err)
+	}
+
+	errs := make([]error, 0, len(entries))
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		lock, err := lockClaims(filepath.Join(c.root, entry.Name()))
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		errs = append(errs, lock.unlock())
+	}
+
+	return errors.Join(errs...)
 }
 
 func (h *heldClaims) raise(ctx context.Context, setting Setting, raise func(string) string) error {
@@ -209,6 +254,15 @@ func (h *heldClaims) release(ctx context.Context, setting Setting) (Release, err
 		return rel, h.removeOwn()
 	}
 
+	rel, err := h.restore(ctx, setting, rel)
+	if err != nil && !errors.Is(err, ErrSettingGone) {
+		return rel, err
+	}
+
+	return rel, errors.Join(err, h.removeOwn(), h.removeDead())
+}
+
+func (h *heldClaims) restore(ctx context.Context, setting Setting, rel Release) (Release, error) {
 	current, err := setting.Get(ctx)
 	if err != nil {
 		return rel, err //nolint:wrapcheck // Release names the server
@@ -225,7 +279,7 @@ func (h *heldClaims) release(ctx context.Context, setting Setting) (Release, err
 		rel.Outcome = ReleaseRestored
 	}
 
-	return rel, errors.Join(h.removeOwn(), h.removeDead())
+	return rel, nil
 }
 
 func settle(ctx context.Context, setting Setting, value string) (string, error) {
@@ -242,19 +296,12 @@ func (c Claims) hold(server string) (*heldClaims, error) {
 		return nil, ErrNoClaims
 	}
 
-	dir := filepath.Join(c.root, escapeName(server))
-
-	err := os.MkdirAll(dir, dirMode)
-	if err != nil {
-		return nil, fmt.Errorf("create the claims directory %s: %w", dir, err)
-	}
-
-	lock, err := lockClaims(filepath.Join(dir, claimLockName))
+	lock, err := lockClaims(filepath.Join(c.root, escapeName(server)))
 	if err != nil {
 		return nil, err
 	}
 
-	held := &heldClaims{dir: dir, pid: c.pid, start: c.start, lock: lock, own: nil, others: nil}
+	held := &heldClaims{claimsLock: lock, pid: c.pid, start: c.start, own: nil, others: nil}
 
 	err = held.read()
 	if err != nil {
@@ -264,11 +311,46 @@ func (c Claims) hold(server string) (*heldClaims, error) {
 	return held, nil
 }
 
-func lockClaims(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, fileMode) //nolint:gosec // G304: our own runtime file
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
+// lockClaims locks the claims directory dir, creating it when it is
+// missing. A lock file that unlock removed while this process waited on it
+// is no longer the directory's lock, so it locks anew.
+func lockClaims(dir string) (claimsLock, error) {
+	path := filepath.Join(dir, claimLockName)
+
+	for {
+		err := os.MkdirAll(dir, dirMode)
+		if err != nil {
+			return claimsLock{}, fmt.Errorf("create the claims directory %s: %w", dir, err)
+		}
+
+		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, fileMode) //nolint:gosec // G304: our own runtime file
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
+		if err != nil {
+			return claimsLock{}, fmt.Errorf("open %s: %w", path, err)
+		}
+
+		current, err := lockedAt(file, path)
+		if err != nil {
+			return claimsLock{}, errors.Join(err, file.Close())
+		}
+
+		if current {
+			return claimsLock{dir: dir, file: file}, nil
+		}
+
+		err = file.Close()
+		if err != nil {
+			return claimsLock{}, fmt.Errorf("close %s: %w", path, err)
+		}
 	}
+}
+
+// lockedAt locks file and reports whether it is still the file at path.
+func lockedAt(file *os.File, path string) (bool, error) {
+	var err error
 
 	for {
 		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX)
@@ -278,10 +360,10 @@ func lockClaims(path string) (*os.File, error) {
 	}
 
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("lock %s: %w", path, err), file.Close())
+		return false, fmt.Errorf("lock %s: %w", path, err)
 	}
 
-	return file, nil
+	return stillAt(file, path)
 }
 
 func (h *heldClaims) read() error {
@@ -392,11 +474,28 @@ func (h *heldClaims) removeDead() error {
 	return errors.Join(errs...)
 }
 
-func (h *heldClaims) unlock() error {
-	err := h.lock.Close()
-	if err != nil {
-		return fmt.Errorf("unlock %s: %w", h.lock.Name(), err)
+// unlock removes the directory when it holds no claim, then lets the next
+// process in.
+func (l claimsLock) unlock() error {
+	err := l.removeUnclaimed()
+
+	closeErr := l.file.Close()
+	if closeErr != nil {
+		closeErr = fmt.Errorf("unlock %s: %w", l.file.Name(), closeErr)
 	}
 
-	return nil
+	return errors.Join(err, closeErr)
+}
+
+func (l claimsLock) removeUnclaimed() error {
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		return fmt.Errorf("read the claims directory %s: %w", l.dir, err)
+	}
+
+	if slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() != claimLockName }) {
+		return nil
+	}
+
+	return errors.Join(removeFile(l.file.Name()), removeEmptyDir(l.dir))
 }
