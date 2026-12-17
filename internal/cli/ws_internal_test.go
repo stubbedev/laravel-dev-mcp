@@ -196,6 +196,18 @@ func TestWSWithoutAServerIsNotFound(t *testing.T) {
 	}
 }
 
+func TestWSInvalidPortIsAUsageErrorWithoutAServer(t *testing.T) {
+	t.Parallel()
+
+	app := newFakePHPApp(t, plainLockJSON)
+	process := testHost(t, false, app.environ, new(fakeServer).serve)
+	got := runWith(t, process, "-C", app.root, wsName, "--"+portFlag, "70000")
+
+	if got.exit != exitUsage || !strings.Contains(got.stderr, errPortRange.Error()) {
+		t.Fatalf("exit = %d, stderr = %q; want %d and %q", got.exit, got.stderr, exitUsage, errPortRange)
+	}
+}
+
 func TestWSPortInUseFailsBeforeStarting(t *testing.T) {
 	t.Parallel()
 

@@ -121,6 +121,11 @@ func stackWS() wsRequest {
 func wsPortVars() []string { return []string{serve.PortVar} }
 
 func planWS(env *Env, app loadedApp, req wsRequest) (wsPlan, error) {
+	err := checkPortFlag(req.port)
+	if err != nil {
+		return wsPlan{}, invalid(err)
+	}
+
 	profile, reason, err := ws.Choose(app.project, app.cfg.WS)
 
 	switch {

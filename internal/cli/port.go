@@ -37,7 +37,12 @@ var (
 // first of keys env has a value for, else def.
 func resolvePort(flag int, env func(string) string, keys []string, def int) (int, error) {
 	if flag != 0 {
-		return checkPort("--"+portFlag, flag)
+		err := checkPortFlag(flag)
+		if err != nil {
+			return 0, err
+		}
+
+		return flag, nil
 	}
 
 	for _, key := range keys {
@@ -55,6 +60,16 @@ func resolvePort(flag int, env func(string) string, keys []string, def int) (int
 	}
 
 	return def, nil
+}
+
+func checkPortFlag(flag int) error {
+	if flag == 0 {
+		return nil
+	}
+
+	_, err := checkPort("--"+portFlag, flag)
+
+	return err
 }
 
 func checkPort(source string, port int) (int, error) {
