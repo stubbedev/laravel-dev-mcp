@@ -89,7 +89,7 @@ func detectCases() []detectCase {
 				Argv: []string{"/usr/bin/soketi", soketiStart, "--host=0.0.0.0", "--port=6001"},
 				Env:  []string{serve.PortVar + "=6001"},
 			},
-			wantReason: "ws.run in laraveld.json",
+			wantReason: "ws.run in laraveld.yaml",
 		},
 	}
 }

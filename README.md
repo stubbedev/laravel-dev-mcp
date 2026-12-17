@@ -69,7 +69,7 @@ laraveld up
 
 `up` runs the web server, a queue worker group per configured group, the
 websocket server when the app has one, the Vite dev server, and the extra
-processes of `laraveld.json`, each prefixed with its name. Edit a file and the
+processes of `laraveld.yaml`, each prefixed with its name. Edit a file and the
 part that needs it reloads or restarts. Ctrl-C stops everything.
 
 From another shell:
@@ -83,7 +83,7 @@ laraveld stop
 
 Nothing has to be configured: every command detects what the app uses from
 `composer.lock`, `.env`, `config/*.php` (read statically, without booting PHP)
-and the lockfiles. [`laraveld.json`](#laraveldjson) covers what detection
+and the lockfiles. [`laraveld.yaml`](#laraveldyaml) covers what detection
 cannot know.
 
 Every command acts on the Laravel app at or above the working directory (the
@@ -101,7 +101,7 @@ way the server needs.
 
 | Server | Picked by `--server auto` when | Port from | Code change | `.env` or `composer.lock` change |
 |---|---|---|---|---|
-| `command` | `serve.run` (or only `serve.reload`) is set in `laraveld.json` | `$PORT` | restart | restart |
+| `command` | `serve.run` (or only `serve.reload`) is set in `laraveld.yaml` | `$PORT` | restart | restart |
 | `octane` | `laravel/octane` is in `composer.lock` | `OCTANE_PORT` | Swoole, RoadRunner: `octane:reload`; FrankenPHP: restart | restart |
 | `frankenphp` | the app has a `Caddyfile`, or `frankenphp` is on `PATH` | `SERVER_PORT` | nothing | restart |
 | `artisan` | otherwise (`php artisan serve`) | `SERVER_PORT` | nothing | nothing (it restarts itself) |
@@ -125,7 +125,7 @@ laraveld serve -- --log-level=debug        # extra arguments go to the server
 reload can hang behind a long streamed response, so a code change restarts the
 whole server by default, which takes longer but never hangs. To reload instead,
 run `laraveld serve --on-change reload`, or set `"serve": {"on_change": "reload"}`
-in `laraveld.json`.
+in `laraveld.yaml`.
 
 ### queue
 
@@ -135,7 +135,7 @@ and `max`, scaled down only after `cooldown` polls below the current size. The
 backlog is read from the queue's store directly; the `redis` and `database`
 drivers are supported.
 
-Without group names it runs every group of `laraveld.json`, or one group
+Without group names it runs every group of `laraveld.yaml`, or one group
 `default` on the connection's default queue. `--queue`, `--min`, `--max` and
 `--jobs-per-worker` define one ad-hoc group instead. A code change drains every
 worker: each finishes its current job and a fresh one takes over. SIGTERM sends
@@ -172,7 +172,7 @@ yourself and see one at 100% CPU while idle, set
 
 Runs the app's websocket server and restarts it on every code, `.env` or
 dependency change, and after a crash with a growing delay; connected clients
-reconnect by themselves. The server is `ws.run` from `laraveld.json`, with
+reconnect by themselves. The server is `ws.run` from `laraveld.yaml`, with
 `{host}` and `{port}` replaced and the port in `$PORT`, else Laravel Reverb
 (`php artisan reverb:start`) when `laravel/reverb` is installed. The host is
 `--host`, else `REVERB_SERVER_HOST`, else `127.0.0.1`; the port is `--port`,
@@ -203,7 +203,7 @@ Runs every part of the stack at once, each as its own command would:
 - `serve`;
 - `queue:<group>` per queue group, unless the queue connection is `sync`;
 - `ws` when the app has a websocket server;
-- each entry of `processes` in `laraveld.json`;
+- each entry of `processes` in `laraveld.yaml`;
 - `vite`: the `package.json` `dev` script with the package manager of the
   lockfile (npm, pnpm, yarn or bun), unless `processes.vite` replaces it.
 
@@ -249,11 +249,13 @@ laraveld -C ../shop stop
 
 ### config
 
-Prints the configuration every command runs with as JSON: `laraveld.json` and
+Prints the configuration every command runs with as JSON: `laraveld.yaml` and
 its overlays merged over the defaults, the server `serve` and `ws` would pick
 and what decided it, the resolved ports, and the files read. Nothing is
-started. `--check` only validates the files and exits 0, or 2 with the file and
-JSON pointer of the first error; `--schema` prints the JSON schema.
+started. `--check` only validates the files and exits 0, or 2 with the file,
+line, column and JSON pointer of the first error; `--schema` prints the JSON
+schema that editors validate `laraveld.yaml` against through its
+[modeline](#laraveldyaml).
 
 ```sh
 laraveld config
@@ -277,7 +279,7 @@ on stderr.
 |---|---|---|
 | 0 | | Done; a long-running command stopped by SIGINT or SIGTERM after a clean shutdown. |
 | 1 | `failed`, `conflict` | The operation failed; for `conflict`, another command holds the part or the port. |
-| 2 | `usage`, `invalid_config` | Unknown command or flag, a missing command on a terminal, or an invalid `laraveld.json`. |
+| 2 | `usage`, `invalid_config` | Unknown command or flag, a missing command on a terminal, or an invalid `laraveld.yaml`. |
 | 4 | `not_found` | No Laravel app, nothing running for `status`, `logs`, `restart` or `stop`, an unknown part or queue group. |
 | 5 | `timeout` | Did not finish in time, such as `status --wait`. |
 | 130 | `interrupted` | Interrupted, or a second SIGINT or SIGTERM killed what was left. |
@@ -289,7 +291,7 @@ laraveld status --json | jq -r '.commands[].parts[] | select(.name == "serve") |
 # Start the stack, wait until it accepts connections, run the browser tests.
 laraveld up & laraveld status --wait && npx playwright test
 
-# Validate laraveld.json in CI.
+# Validate laraveld.yaml in CI.
 laraveld config --check
 ```
 
@@ -452,37 +454,58 @@ is listed with `partial: true`.
 
 ## Reference
 
-### laraveld.json
+### laraveld.yaml
 
-Optional, in the app root; every key has a default. Durations are strings in
-Go's syntax (`"5s"`, `"1m30s"`). A command is an array of strings, or a string
-split into words with single quotes, double quotes and backslash escapes
-honoured; no shell is involved either way.
+Optional, in the app root; every key has a default. Durations are Go
+durations (`5s`, `1m30s`). A command is a list of strings, or a string split
+into words with single quotes, double quotes and backslash escapes honoured; no
+shell is involved either way. Only plain YAML is read: anchors, aliases, merge
+keys, non-string keys, tags other than the core ones and more than one document
+are refused. `on`, `off`, `yes` and `no` are strings; booleans are `true` and
+`false`.
 
-```json
-{
-  "$schema": "https://raw.githubusercontent.com/stubbedev/laraveld/master/schemas/laraveld.schema.json",
-  "queue": {
-    "groups": {
-      "default": { "queues": ["high", "default"], "max": 4 },
-      "mail": { "queues": ["mail"], "poll": "10s", "timeout": "2m" }
-    }
-  },
-  "processes": {
-    "scheduler": { "run": "php artisan schedule:work" },
-    "horizon": { "run": ["php", "artisan", "horizon"], "watch": true }
-  }
-}
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/stubbedev/laraveld/master/schemas/laraveld.schema.json
+php: php
+serve:
+  server: octane
+  workers: 4
+  on_change: reload
+queue:
+  connection: redis
+  groups:
+    default:
+      queues: [high, default]
+      max: 4
+    mail:
+      queues: [mail]
+      poll: 10s
+      timeout: 2m
+ws:
+  run: soketi start --port={port}
+processes:
+  scheduler:
+    run: php artisan schedule:work
+  horizon:
+    run: [php, artisan, horizon]
+    watch: true
 ```
 
-`laraveld.<env>.json` (with `--env <env>`) and then `laraveld.local.json` are
-merged over it when present: objects merge key by key, arrays and scalars
-replace. Keep `laraveld.local.json` out of version control for personal
-settings. `laraveld config` prints the result; `laraveld config --check`
-validates the files.
+The first line is the yaml-language-server modeline: editors that use
+yaml-language-server, such as VS Code with Red Hat's YAML extension, validate
+and complete the file against the schema.
+
+`laraveld.<env>.yaml` (with `--env <env>`) and then `laraveld.local.yaml` are
+merged over it when present: mappings merge key by key, lists and scalars
+replace. Keep `laraveld.local.yaml` out of version control for personal
+settings. A `.yml` or `.json` file where one of these would be read is an
+error asking for the rename. `laraveld config` prints the result as JSON;
+`laraveld config --check` validates the files, and an error names the file,
+line, column and JSON pointer, as in
+`laraveld.yaml:12:7: /queue/groups/media/maxx: unknown key "maxx"; valid keys: …`.
 
 Every key, its type, default and meaning is in the
-[`laraveld.json` reference](docs/cli.md#laraveldjson), generated from the
+[`laraveld.yaml` reference](docs/cli.md#laraveldyaml), generated from the
 schema the files are validated against,
 [`schemas/laraveld.schema.json`](schemas/laraveld.schema.json).
 
@@ -491,7 +514,7 @@ schema the files are validated against,
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | | The port of `serve` and `ws` when `--port` is not given. |
-| `LARAVELD_PHP` | `php` | The PHP command artisan runs under, as a command string; overrides `php` in `laraveld.json`. |
+| `LARAVELD_PHP` | `php` | The PHP command artisan runs under, as a command string; overrides `php` in `laraveld.yaml`. |
 | `LARAVELD_HTTP_ADDR` | | Serve MCP over HTTP on this address (or use `--http`). |
 | `LARAVELD_HTTP` | | Truthy (`1`, `true`, `yes`) serves MCP over HTTP on the default `127.0.0.1:8765`. |
 | `LARAVELD_HTTP_PATH` | `/mcp` | The MCP HTTP endpoint path (`--http-path`). |
@@ -524,7 +547,7 @@ watch: read events for <root>: event queue overflowed: raise fs.inotify.max_queu
 - **macOS**: kqueue needs one open file per watched file. The Go runtime
   raises the soft open-file limit to the hard limit at start; if that is still too low,
   raise it (`ulimit -n`, or `launchctl limit maxfiles`) or narrow
-  `watch.include` in `laraveld.json`.
+  `watch.include` in `laraveld.yaml`.
 
 ### Minimum versions
 

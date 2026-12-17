@@ -1,4 +1,4 @@
-// Package devconfig reads laraveld.json, the optional per-project file that
+// Package devconfig reads laraveld.yaml, the optional per-project file that
 // describes what detection cannot know: queue groups, extra processes and
 // non-standard server commands. The file is validated against a JSON schema
 // generated from the types in this package.
@@ -72,7 +72,7 @@ const (
 
 var errNegativeDuration = errors.New("negative duration")
 
-// Config is laraveld.json with every default applied.
+// Config is laraveld.yaml with every default applied.
 //
 //nolint:lll // struct tags cannot be wrapped
 type Config struct {
@@ -114,11 +114,11 @@ type Process struct {
 	Env   map[string]string `json:"env,omitzero"   jsonschema:"Extra environment variables."`
 }
 
-// Duration is a time.Duration written in laraveld.json as a Go duration
+// Duration is a time.Duration written in laraveld.yaml as a Go duration
 // string such as "5s" or "1m30s".
 type Duration time.Duration
 
-// Defaults is the configuration of a project without laraveld.json.
+// Defaults is the configuration of a project without laraveld.yaml.
 func Defaults() Config {
 	return Config{
 		PHP: Command{laravel.DefaultPHPBin},
@@ -139,7 +139,7 @@ func Defaults() Config {
 	}
 }
 
-// Validate reports the first setting of s that laraveld.json does not allow,
+// Validate reports the first setting of s that laraveld.yaml does not allow,
 // with its JSON pointer relative to serve.
 func (s Serve) Validate() error {
 	schema, err := compiled()
@@ -152,7 +152,7 @@ func (s Serve) Validate() error {
 		return err
 	}
 
-	return newValidation(schema, "").check(schema.root.Properties[serveKey], doc, "")
+	return newValidation(schema, source{file: "", positions: nil}).check(schema.root.Properties[serveKey], doc, "")
 }
 
 // String is d as a Go duration string without trailing zero units: "1m"

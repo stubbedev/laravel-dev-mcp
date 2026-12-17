@@ -279,12 +279,12 @@ func TestServeExternalReloadRunsTheReloadCommand(t *testing.T) {
 	app.touch(
 		t,
 		devconfig.FileName,
-		`{"serve": {"reload": ["`+app.environ[devconfig.PHPEnv]+`", "artisan", "octane:reload"]}}`,
+		"serve:\n  reload: ["+app.environ[devconfig.PHPEnv]+", artisan, octane:reload]\n",
 	)
 
 	live := startRunWith(t, app.environ, "-C", app.root, serveName)
 	status := statusPrefix + "watching for changes, reload on change with " + app.environ[devconfig.PHPEnv] +
-		" artisan octane:reload (serve.reload in laraveld.json without serve.run)\n"
+		" artisan octane:reload (serve.reload in " + devconfig.FileName + " without serve.run)\n"
 
 	testwait.Untilf(t, func() bool { return strings.HasPrefix(live.stderr.String(), status) },
 		"stderr starts with the watching status line %q", status)

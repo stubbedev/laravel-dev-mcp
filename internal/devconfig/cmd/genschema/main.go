@@ -1,4 +1,4 @@
-// Command genschema writes the JSON schema of laraveld.json to
+// Command genschema writes the JSON schema of laraveld.yaml to
 // devconfig.SchemaFile, relative to the working directory.
 package main
 

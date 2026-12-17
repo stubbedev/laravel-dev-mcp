@@ -19,8 +19,12 @@ const (
 	// SchemaFile is where the generated schema is checked in, relative to
 	// the repository root.
 	SchemaFile = "schemas/laraveld.schema.json"
-	// SchemaURL is the $schema value a laraveld.json points editors at.
+	// SchemaURL is where editors find the schema of laraveld.yaml, through
+	// Modeline.
 	SchemaURL = "https://raw.githubusercontent.com/stubbedev/laraveld/master/" + SchemaFile
+	// Modeline is the first line of a laraveld.yaml that points
+	// yaml-language-server, and the editors built on it, at SchemaURL.
+	Modeline = "# yaml-language-server: $schema=" + SchemaURL
 
 	schemaDraft       = "https://json-schema.org/draft/2020-12/schema"
 	schemaKey         = "$schema"
@@ -47,7 +51,7 @@ type compiledSchema struct {
 //nolint:gochecknoglobals // the schema is derived from the types once per process
 var compiled = sync.OnceValues(compileSchema)
 
-// SchemaJSON returns the JSON schema of laraveld.json, generated from Config.
+// SchemaJSON returns the JSON schema of laraveld.yaml, generated from Config.
 func SchemaJSON() ([]byte, error) {
 	schema, err := compiled()
 	if err != nil {
@@ -78,14 +82,14 @@ func compileSchema() (*compiledSchema, error) {
 		for node := range walkSchema(tree) {
 			resolved[node], err = node.Resolve(nil)
 			if err != nil {
-				return nil, fmt.Errorf("resolve laraveld.json schema: %w", err)
+				return nil, fmt.Errorf("resolve laraveld.yaml schema: %w", err)
 			}
 		}
 	}
 
 	encoded, err := json.MarshalIndent(root, "", schemaIndent)
 	if err != nil {
-		return nil, fmt.Errorf("encode laraveld.json schema: %w", err)
+		return nil, fmt.Errorf("encode laraveld.yaml schema: %w", err)
 	}
 
 	return &compiledSchema{root: root, group: group, resolved: resolved, encoded: append(encoded, '\n')}, nil
@@ -94,7 +98,7 @@ func compileSchema() (*compiledSchema, error) {
 func rootSchema(types map[reflect.Type]*jsonschema.Schema) (*jsonschema.Schema, error) {
 	root, err := generate[Config](types, Defaults())
 	if err != nil {
-		return nil, fmt.Errorf("generate laraveld.json schema: %w", err)
+		return nil, fmt.Errorf("generate laraveld.yaml schema: %w", err)
 	}
 
 	root.Schema = schemaDraft

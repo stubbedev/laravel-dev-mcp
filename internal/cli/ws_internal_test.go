@@ -141,7 +141,7 @@ func TestWSUsageErrors(t *testing.T) {
 	t.Parallel()
 
 	app := newFakePHPApp(t, reverbLockJSON)
-	app.touch(t, devconfig.FileName, `{"ws": {"run": ["soketi", "start"]}}`)
+	app.touch(t, devconfig.FileName, "ws:\n  run: [soketi, start]\n")
 
 	for _, args := range [][]string{
 		{wsName, extraArg},

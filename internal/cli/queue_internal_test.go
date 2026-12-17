@@ -66,10 +66,10 @@ func queueAppPolling(t *testing.T, redisPort string, poll time.Duration) string 
 		t.Fatal(err)
 	}
 
-	testfs.Write(t, filepath.Join(root, devconfig.FileName), `{"queue": {"worker": `+string(worker)+`, "groups": {
-		"`+adHocGroup+`": {"max": `+strconv.Itoa(testMaxWorkers)+`, "jobs_per_worker": 10, "poll": "`+
-		poll.String()+`", "cooldown": 2},
-		"mail": {"queues": ["mail"]}}}}`)
+	testfs.Write(t, filepath.Join(root, devconfig.FileName), "queue:\n  worker: "+string(worker)+"\n  groups:\n"+
+		"    "+adHocGroup+":\n      max: "+strconv.Itoa(testMaxWorkers)+"\n      jobs_per_worker: 10\n"+
+		"      poll: "+poll.String()+"\n      cooldown: 2\n"+
+		"    mail:\n      queues: [mail]\n")
 
 	return root
 }

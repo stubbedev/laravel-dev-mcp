@@ -22,7 +22,7 @@ const (
 	frankenPHPAt  = "/usr/bin/frankenphp"
 	noOctane      = "no laravel/octane in composer.lock"
 	octaneInLock  = "laravel/octane in composer.lock, "
-	runFromConfig = "serve.run in laraveld.json"
+	runFromConfig = "serve.run in laraveld.yaml"
 	testPHP       = "php"
 	phpCLI        = "php-cli"
 )
@@ -192,7 +192,7 @@ func configuredCases() []detectCase {
 		{
 			name:    "serve.reload without serve.run",
 			app:     configured(plainLock, "", "", settings(devconfig.ServerCommand, nil, reload)),
-			profile: command, managed: false, reason: "serve.reload in laraveld.json without serve.run", err: nil,
+			profile: command, managed: false, reason: "serve.reload in laraveld.yaml without serve.run", err: nil,
 		},
 		{
 			name:    "command without a command",

@@ -29,7 +29,7 @@ const (
 // DefaultGroupName is the one queue group of an app that configures none.
 const DefaultGroupName = "default"
 
-// ErrUnknownGroup is a queue group name that laraveld.json does not define.
+// ErrUnknownGroup is a queue group name that laraveld.yaml does not define.
 var ErrUnknownGroup = errors.New("unknown queue group")
 
 var (
@@ -123,7 +123,7 @@ func (g *Group) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// Validate reports the first setting of g that laraveld.json does not allow,
+// Validate reports the first setting of g that laraveld.yaml does not allow,
 // with its JSON pointer relative to the group: what the schema rejects, then
 // min above max and a poll of 0s, which the schema cannot express.
 func (g Group) Validate() error {
@@ -137,17 +137,29 @@ func (g Group) Validate() error {
 		return err
 	}
 
-	err = newValidation(schema, "").check(schema.group, doc, "")
+	err = newValidation(schema, source{file: "", positions: nil}).check(schema.group, doc, "")
 	if err != nil {
 		return err
 	}
 
 	if g.Min > g.Max {
-		return &Error{File: "", Pointer: PointerMin, Err: fmt.Errorf("%d: %w %d", g.Min, errMinAboveMax, g.Max)}
+		return &Error{
+			File:    "",
+			Line:    0,
+			Column:  0,
+			Pointer: PointerMin,
+			Err:     fmt.Errorf("%d: %w %d", g.Min, errMinAboveMax, g.Max),
+		}
 	}
 
 	if g.Poll <= 0 {
-		return &Error{File: "", Pointer: groupPollPointer, Err: fmt.Errorf("%s: %w", g.Poll, errNotPositive)}
+		return &Error{
+			File:    "",
+			Line:    0,
+			Column:  0,
+			Pointer: groupPollPointer,
+			Err:     fmt.Errorf("%s: %w", g.Poll, errNotPositive),
+		}
 	}
 
 	return nil

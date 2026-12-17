@@ -15,7 +15,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/ws"
 )
 
-const invalidConfig = `{"queue": {"groups": {"media": {"min": 3, "max": 2}}}}`
+const invalidConfig = "queue:\n  groups:\n    media:\n      min: 3\n      max: 2\n"
 
 func appWithConfig(t *testing.T, content string) string {
 	t.Helper()
@@ -51,7 +51,7 @@ func configOf(t *testing.T, root string) effectiveConfig {
 func TestConfigPrintsDetectionAndFilesRead(t *testing.T) {
 	t.Parallel()
 
-	root := appWithConfig(t, `{"serve": {"server": "artisan"}, "ws": {"run": "node ws.js --port {port}"}}`)
+	root := appWithConfig(t, "serve:\n  server: artisan\nws:\n  run: node ws.js --port {port}\n")
 	path := configFile(root)
 
 	effective := configOf(t, root)
@@ -93,7 +93,7 @@ func TestConfigReportsDetectionErrors(t *testing.T) {
 func TestConfigCheckExitCodes(t *testing.T) {
 	t.Parallel()
 
-	valid := appWithConfig(t, `{"serve": {"workers": 3}}`)
+	valid := appWithConfig(t, "serve:\n  workers: 3\n")
 	invalid := appWithConfig(t, invalidConfig)
 	path := configFile(invalid)
 	none := laraveltest.App(t, nil)

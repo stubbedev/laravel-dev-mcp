@@ -290,7 +290,7 @@
   },
   "$id": "https://raw.githubusercontent.com/stubbedev/laraveld/master/schemas/laraveld.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "laraveld.json",
+  "title": "laraveld.yaml",
   "description": "Optional per-project settings of laraveld; every key has a default.",
   "additionalProperties": false
 }

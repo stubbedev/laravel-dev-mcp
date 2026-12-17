@@ -10,7 +10,7 @@ import (
 )
 
 // PHPEnv is the environment variable whose command, parsed as ParseCommand
-// does, replaces php from laraveld.json.
+// does, replaces php from laraveld.yaml.
 const PHPEnv = "LARAVELD_PHP"
 
 const (
@@ -22,12 +22,12 @@ const (
 var ErrEmptyCommand = errors.New("empty command")
 
 // Command is an argv: the program followed by its arguments. In
-// laraveld.json it is an array of strings, or a string split into words with
+// laraveld.yaml it is an array of strings, or a string split into words with
 // single quotes, double quotes and backslash escapes honoured; no shell is
 // involved either way.
 type Command []string
 
-// ParseCommand splits text into a Command the way laraveld.json reads a
+// ParseCommand splits text into a Command the way laraveld.yaml reads a
 // command given as a string.
 func ParseCommand(text string) (Command, error) {
 	argv, err := splitArgs(text)

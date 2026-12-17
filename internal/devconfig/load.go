@@ -1,7 +1,6 @@
 package devconfig
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +22,7 @@ const (
 	FileName = fileStem + fileExt
 
 	fileStem = version.Name
-	fileExt  = ".json"
+	fileExt  = ".yaml"
 	localEnv = "local"
 )
 
@@ -32,13 +31,18 @@ var (
 	ErrInvalidEnv = errors.New("environment name must not contain a path separator")
 
 	errUnknownKey = errors.New("unknown key")
+	errMisnamed   = errors.New("misnamed configuration file")
 )
 
-// Error is a configuration file that is not valid laraveld.json.
+// Error is a configuration file that is not valid laraveld.yaml.
 type Error struct {
 	// File is the path of the offending file; empty for a value not read
 	// from one.
 	File string
+	// Line and Column locate Pointer in File, counting from 1; 0 when File
+	// does not contain the offending value itself.
+	Line   int
+	Column int
 	// Pointer is the JSON pointer of the offending value; empty for the
 	// whole document.
 	Pointer string
@@ -48,7 +52,7 @@ type Error struct {
 
 // Error says which file, where in it, and what is wrong.
 func (e *Error) Error() string {
-	location := slices.DeleteFunc([]string{e.File, e.Pointer}, func(part string) bool { return part == "" })
+	location := slices.DeleteFunc([]string{e.place(), e.Pointer}, func(part string) bool { return part == "" })
 
 	return strings.Join(append(location, e.Err.Error()), ": ")
 }
@@ -56,14 +60,23 @@ func (e *Error) Error() string {
 // Unwrap returns Err.
 func (e *Error) Unwrap() error { return e.Err }
 
-// Load reads laraveld.json from root, then laraveld.<envName>.json when
-// envName is set, then laraveld.local.json, merging each over the previous
+func (e *Error) place() string {
+	if e.File == "" || e.Line == 0 {
+		return e.File
+	}
+
+	return e.File + ":" + strconv.Itoa(e.Line) + ":" + strconv.Itoa(e.Column)
+}
+
+// Load reads laraveld.yaml from root, then laraveld.<envName>.yaml when
+// envName is set, then laraveld.local.yaml, merging each over the previous
 // one: objects merge key by key, arrays and scalars replace. It returns the
 // result over Defaults and the files it read. Missing files are skipped;
-// without any, Load returns Defaults. Every queue group must be valid after
-// each file, so an error names the file that made it invalid.
+// without any, Load returns Defaults. A .yml or .json file where a .yaml one
+// would be read is an error naming the rename. Every queue group must be
+// valid after each file, so an error names the file that made it invalid.
 func Load(root, envName string) (Config, []string, error) {
-	names, err := fileNames(envName)
+	stems, err := fileStems(envName)
 	if err != nil {
 		return Config{}, nil, err
 	}
@@ -80,18 +93,21 @@ func Load(root, envName string) (Config, []string, error) {
 
 	cfg := Defaults()
 
-	for _, name := range names {
-		var doc any
+	for _, stem := range stems {
+		err = refuseMisnamed(root, stem)
+		if err != nil {
+			return Config{}, nil, err
+		}
 
-		path := filepath.Join(root, name)
+		path := filepath.Join(root, stem+fileExt)
 
-		doc, err = readFile(schema, path)
-		if errors.Is(err, fs.ErrNotExist) {
+		doc, src, readErr := readFile(schema, path)
+		if errors.Is(readErr, fs.ErrNotExist) {
 			continue
 		}
 
-		if err != nil {
-			return Config{}, nil, err
+		if readErr != nil {
+			return Config{}, nil, readErr
 		}
 
 		merged = merge(merged, doc)
@@ -103,7 +119,7 @@ func Load(root, envName string) (Config, []string, error) {
 			return Config{}, nil, fmt.Errorf("decode %s: %w", strings.Join(read, ", "), err)
 		}
 
-		err = validateGroups(cfg.Queue.Groups, path)
+		err = validateGroups(cfg.Queue.Groups, src)
 		if err != nil {
 			return Config{}, nil, err
 		}
@@ -112,13 +128,13 @@ func Load(root, envName string) (Config, []string, error) {
 	return cfg, read, nil
 }
 
-func validateGroups(groups map[string]Group, file string) error {
+func validateGroups(groups map[string]Group, src source) error {
 	for _, name := range slices.Sorted(maps.Keys(groups)) {
 		err := groups[name].Validate()
 
 		groupErr, invalid := errors.AsType[*Error](err)
 		if invalid {
-			return &Error{File: file, Pointer: pointerChild(groupsPointer, name) + groupErr.Pointer, Err: groupErr.Err}
+			return src.fail(pointerChild(groupsPointer, name)+groupErr.Pointer, groupErr.Err)
 		}
 
 		if err != nil {
@@ -129,11 +145,40 @@ func validateGroups(groups map[string]Group, file string) error {
 	return nil
 }
 
-func fileNames(envName string) ([]string, error) {
-	local := envFileName(localEnv)
+func misnamedExts() []string {
+	return []string{".yml", ".json"}
+}
+
+func refuseMisnamed(root, stem string) error {
+	for _, ext := range misnamedExts() {
+		path := filepath.Join(root, stem+ext)
+
+		_, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
+		if err != nil {
+			return fmt.Errorf("look for a misnamed configuration file: %w", err)
+		}
+
+		return &Error{
+			File:    path,
+			Line:    0,
+			Column:  0,
+			Pointer: "",
+			Err:     fmt.Errorf("%w: rename it to %s", errMisnamed, stem+fileExt),
+		}
+	}
+
+	return nil
+}
+
+func fileStems(envName string) ([]string, error) {
+	local := envFileStem(localEnv)
 
 	if envName == "" || envName == localEnv {
-		return []string{FileName, local}, nil
+		return []string{fileStem, local}, nil
 	}
 
 	err := CheckEnvName(envName)
@@ -141,7 +186,7 @@ func fileNames(envName string) ([]string, error) {
 		return nil, err
 	}
 
-	return []string{FileName, envFileName(envName), local}, nil
+	return []string{fileStem, envFileStem(envName), local}, nil
 }
 
 // CheckEnvName returns an error wrapping ErrInvalidEnv unless envName is empty
@@ -154,42 +199,27 @@ func CheckEnvName(envName string) error {
 	return nil
 }
 
-func envFileName(envName string) string {
-	return fileStem + "." + envName + fileExt
+func envFileStem(envName string) string {
+	return fileStem + "." + envName
 }
 
-func readFile(schema *compiledSchema, path string) (any, error) {
+func readFile(schema *compiledSchema, path string) (any, source, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: reading the project's own config file is the point
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, source{}, fmt.Errorf("read %s: %w", path, err)
 	}
 
-	var doc any
-
-	err = json.Unmarshal(raw, &doc)
+	doc, src, err := parseYAML(path, raw)
 	if err != nil {
-		return nil, &Error{File: path, Pointer: "", Err: syntaxError(raw, err)}
+		return nil, source{}, err
 	}
 
-	err = newValidation(schema, path).check(schema.root, doc, "")
+	err = newValidation(schema, src).check(schema.root, doc, "")
 	if err != nil {
-		return nil, err
+		return nil, source{}, err
 	}
 
-	return doc, nil
-}
-
-func syntaxError(raw []byte, err error) error {
-	syntax, ok := errors.AsType[*json.SyntaxError](err)
-	if !ok {
-		return err
-	}
-
-	before := raw[:max(syntax.Offset-1, 0)]
-	line := bytes.Count(before, []byte{'\n'}) + 1
-	column := len(before) - bytes.LastIndexByte(before, '\n')
-
-	return fmt.Errorf("line %d, column %d: %w", line, column, err)
+	return doc, src, nil
 }
 
 func merge(base, over any) any {
@@ -227,11 +257,11 @@ func decode(merged any) (Config, error) {
 type validation struct {
 	schema  *compiledSchema
 	formats map[string]func(string) error
-	file    string
+	src     source
 }
 
-func newValidation(schema *compiledSchema, file string) validation {
-	return validation{schema: schema, formats: stringFormats(), file: file}
+func newValidation(schema *compiledSchema, src source) validation {
+	return validation{schema: schema, formats: stringFormats(), src: src}
 }
 
 func (v validation) check(schema *jsonschema.Schema, value any, pointer string) error {
@@ -317,7 +347,7 @@ func propertySchema(schema *jsonschema.Schema, key string) (*jsonschema.Schema, 
 }
 
 func (v validation) fail(pointer string, err error) error {
-	return &Error{File: v.file, Pointer: pointer, Err: err}
+	return v.src.fail(pointer, err)
 }
 
 func innermost(err error) error {

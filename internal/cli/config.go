@@ -66,8 +66,10 @@ func newConfigCmd(env *Env) *cobra.Command {
 	cmd.Long = "Print the configuration every command runs with, as JSON: " + devconfig.FileName + ", the --env " +
 		"overlay and the local overlay merged over the defaults, the server serve and ws would pick and what " +
 		"decided it, and the files read. Nothing is started.\n\n" +
-		"--" + checkFlag + " only validates the files and exits 0, or 2 with the file and JSON pointer of the " +
-		"first error. --" + schemaFlag + " prints the JSON schema the files are validated against."
+		"--" + checkFlag + " only validates the files and exits 0, or 2 with the file, line, column and JSON " +
+		"pointer of the first error. --" + schemaFlag + " prints the JSON schema the files are validated against; editors " +
+		"validate " + devconfig.FileName + " against it when its first line is the yaml-language-server " +
+		"modeline " + codeSpan + devconfig.Modeline + codeSpan + "."
 	cmd.Example = "  " + version.Name + " " + configName + "\n" +
 		"  " + version.Name + " " + configName + " --env testing\n" +
 		"  " + version.Name + " " + configName + " --" + checkFlag + "\n" +

@@ -34,10 +34,10 @@ func stackApp(t *testing.T, composerLock string) fakeApp {
 			t.Fatal(err)
 		}
 
-		return `"` + name + `": {"run": ` + string(command) + `}`
+		return "  " + name + ":\n    run: " + string(command) + "\n"
 	}
 
-	app.touch(t, devconfig.FileName, `{"processes": {`+part(partA)+`, `+part(partB)+`}}`)
+	app.touch(t, devconfig.FileName, "processes:\n"+part(partA)+part(partB))
 	app.environ[rundir.StateHomeEnv] = testfs.ShortTempDir(t)
 	app.environ[serve.PortVar] = strconv.Itoa(testPort(t))
 

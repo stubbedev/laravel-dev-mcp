@@ -19,8 +19,8 @@ func TestConfigFileCheck(t *testing.T) {
 		detail  string
 	}{
 		{name: "no file", content: "", status: statusOK, detail: "no " + devconfig.FileName},
-		{name: "valid", content: `{"serve": {"workers": 3}}`, status: statusOK, detail: devconfig.FileName},
-		{name: "invalid", content: `{"serve": {"wrokers": 3}}`, status: statusError, detail: "/serve/wrokers"},
+		{name: "valid", content: "serve:\n  workers: 3\n", status: statusOK, detail: devconfig.FileName},
+		{name: "invalid", content: "serve:\n  wrokers: 3\n", status: statusError, detail: "/serve/wrokers"},
 	}
 
 	for _, testCase := range cases {
