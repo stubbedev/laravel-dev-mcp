@@ -120,7 +120,7 @@ func (g *Group) Err() error {
 func (g *Group) Signal(sig syscall.Signal) error {
 	err := syscall.Kill(-g.pid, sig)
 	if err != nil {
-		return fmt.Errorf("send %v to process group %d of %q: %w", sig, g.pid, g.argv, err)
+		return fmt.Errorf("%q: %w", g.argv, signalError(g.pid, sig, err))
 	}
 
 	return nil
@@ -171,20 +171,36 @@ func (g *Group) terminate(ctx context.Context, grace time.Duration) error {
 }
 
 func (g *Group) signalLive(sig syscall.Signal) error {
-	err := g.Signal(sig)
+	err := SignalLive(g.pid, sig)
+	if err != nil {
+		return fmt.Errorf("stop %q: %w", g.argv, err)
+	}
+
+	return nil
+}
+
+// SignalLive sends sig to every process in the process group pgid. A group
+// that is gone, including one whose members have all exited but are not yet
+// reaped, is not an error.
+func SignalLive(pgid int, sig syscall.Signal) error {
+	err := syscall.Kill(-pgid, sig)
 
 	switch {
-	case errors.Is(err, syscall.ESRCH):
+	case err == nil, errors.Is(err, syscall.ESRCH):
 		return nil
 	case errors.Is(err, syscall.EPERM):
-		return g.unlessAllExited(err)
+		return unlessAllExited(pgid, signalError(pgid, sig, err))
 	default:
-		return err
+		return signalError(pgid, sig, err)
 	}
 }
 
-func (g *Group) unlessAllExited(signalErr error) error {
-	live, err := procstate.Live(-g.pid)
+func signalError(pgid int, sig syscall.Signal, err error) error {
+	return fmt.Errorf("send %v to process group %d: %w", sig, pgid, err)
+}
+
+func unlessAllExited(pgid int, signalErr error) error {
+	live, err := procstate.Live(-pgid)
 	if err != nil {
 		return errors.Join(signalErr, err)
 	}

@@ -32,6 +32,12 @@ SIGTERM and exits 0, and gives every child `LARAVELD=1` in its environment.
 hand it to a `serve.run` or `ws.run` command in `$PORT` too. Give `queue` a stop timeout above its `--grace`
 (30s by default), since a worker may be mid-job.
 
+When laraveld dies without stopping its children (SIGKILL, a crash), they do
+not outlive it: before its first child it starts a copy of itself in a session
+of its own that holds a pipe to it, and when the pipe closes that copy sends
+SIGTERM to every process group laraveld left running, waits 5s and kills what
+is left. Failing to start it is an error; no child runs unguarded.
+
 A Procfile (foreman, honcho, overmind), one line per part instead of `up`:
 
 ```procfile

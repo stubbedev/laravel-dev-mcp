@@ -16,6 +16,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/app"
 	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/procgroup"
+	"github.com/stubbedev/laraveld/internal/reaper"
 )
 
 const signalBuffer = 2
@@ -40,14 +41,18 @@ type host struct {
 // given standard streams and returns the process exit code. The first SIGINT,
 // SIGTERM or SIGHUP cancels the context every command runs under, so it stops
 // its processes gracefully; a second one kills every process group still
-// running and makes the exit code 130.
+// running and makes the exit code 130. Before the first child process starts,
+// a reaper process is started that stops every process group still running
+// once laraveld ends, however it ends.
 func Main(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 	signals := make(chan os.Signal, signalBuffer)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 
 	defer signal.Stop(signals)
 
-	return runSignalled(context.Background(), args, host{
+	groups := newGuardedGroupSet(reaper.NewGuard(spawnReaper))
+
+	exit := runSignalled(context.Background(), args, host{
 		stdin:          stdin,
 		stdout:         stdout,
 		stderr:         stderr,
@@ -57,9 +62,18 @@ func Main(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 		getenv:         os.Getenv,
 		environ:        os.Environ,
 		serveMCP:       app.RunMCP,
-		groups:         newGroupSet(),
+		groups:         groups,
 		clock:          clock.System{},
 	}, signals)
+
+	err := groups.close()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, statusPrefix+"%v\n", err)
+
+		return max(exit, exitFailure)
+	}
+
+	return exit
 }
 
 // runSignalled runs args on process until it is done: the first of signals
@@ -135,14 +149,24 @@ func isTerminal(stream any) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
+// groupGuard has the process groups a groupSet starts stopped should
+// laraveld end without stopping them.
+type groupGuard interface {
+	Ready() error
+	Watch(pgid int) error
+	Release(pgid int)
+	Close() error
+}
+
 type groupSet struct {
 	mu      sync.Mutex
+	guard   groupGuard
 	live    map[*procgroup.Group]struct{}
 	stopped bool
 }
 
-func newGroupSet() *groupSet {
-	return &groupSet{mu: sync.Mutex{}, live: map[*procgroup.Group]struct{}{}, stopped: false}
+func newGuardedGroupSet(guard groupGuard) *groupSet {
+	return &groupSet{mu: sync.Mutex{}, guard: guard, live: map[*procgroup.Group]struct{}{}, stopped: false}
 }
 
 func (s *groupSet) start(spec procgroup.Spec) (*procgroup.Group, error) {
@@ -153,21 +177,44 @@ func (s *groupSet) start(spec procgroup.Spec) (*procgroup.Group, error) {
 		return nil, fmt.Errorf("start %q: %w", spec.Argv, errStopping)
 	}
 
+	err := s.guard.Ready()
+	if err != nil {
+		return nil, fmt.Errorf("run %q: %w", spec.Argv, err)
+	}
+
 	group, err := procgroup.Start(spec)
 	if err != nil {
 		return nil, fmt.Errorf("run a child process: %w", err)
+	}
+
+	err = s.guard.Watch(group.PID())
+	if err != nil {
+		killErr := group.Kill()
+		<-group.Done()
+
+		return nil, errors.Join(fmt.Errorf("run %q: %w", spec.Argv, err), killErr)
 	}
 
 	s.live[group] = struct{}{}
 
 	go func() {
 		<-group.Done()
+		s.guard.Release(group.PID())
 		s.mu.Lock()
 		delete(s.live, group)
 		s.mu.Unlock()
 	}()
 
 	return group, nil
+}
+
+func (s *groupSet) close() error {
+	err := s.guard.Close()
+	if err != nil {
+		return fmt.Errorf("stop the reaper: %w", err)
+	}
+
+	return nil
 }
 
 func (s *groupSet) kill() error {
