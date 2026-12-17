@@ -1055,11 +1055,11 @@ func (e *evaluator) evalConversion(node ast.Vertex) (any, bool) {
 	case *ast.ExprUnaryMinus:
 		return phpNegate(e.evalPHP(expr.Expr)), true
 	case *ast.ExprBinaryConcat:
-		return phpString(e.evalPHP(expr.Left)) + phpString(e.evalPHP(expr.Right)), true
+		return PHPString(e.evalPHP(expr.Left)) + PHPString(e.evalPHP(expr.Right)), true
 	case *ast.ExprCastString:
-		return phpString(e.evalPHP(expr.Expr)), true
+		return PHPString(e.evalPHP(expr.Expr)), true
 	case *ast.ExprCastBool:
-		return phpTruthy(e.evalPHP(expr.Expr)), true
+		return PHPTruthy(e.evalPHP(expr.Expr)), true
 	case *ast.ExprCastInt:
 		return int64(phpFloat(e.evalPHP(expr.Expr))), true
 	case *ast.ExprCastDouble:
@@ -1095,7 +1095,7 @@ func (e *evaluator) evalControl(node ast.Vertex) (any, bool) {
 	case *ast.ExprTernary:
 		return e.evalTernary(expr), true
 	case *ast.ExprBooleanNot:
-		return !phpTruthy(e.evalPHP(expr.Expr)), true
+		return !PHPTruthy(e.evalPHP(expr.Expr)), true
 	default:
 		return nil, false
 	}
@@ -1104,7 +1104,7 @@ func (e *evaluator) evalControl(node ast.Vertex) (any, bool) {
 // evalTernary evaluates `a ? b : c` and the short `a ?: c` form.
 func (e *evaluator) evalTernary(expr *ast.ExprTernary) any {
 	cond := e.evalPHP(expr.Cond)
-	if !phpTruthy(cond) {
+	if !PHPTruthy(cond) {
 		return e.evalPHP(expr.IfFalse)
 	}
 
@@ -1115,9 +1115,9 @@ func (e *evaluator) evalTernary(expr *ast.ExprTernary) any {
 	return cond
 }
 
-// phpString converts a value the way PHP's string conversion does: null and
+// PHPString converts a value the way PHP's string conversion does: null and
 // false are "", true is "1", arrays are "Array".
-func phpString(val any) string {
+func PHPString(val any) string {
 	switch typed := val.(type) {
 	case nil:
 		return ""
@@ -1140,9 +1140,9 @@ func phpString(val any) string {
 	}
 }
 
-// phpTruthy reports PHP truthiness: null, false, 0, 0.0, "", "0" and empty
+// PHPTruthy reports PHP truthiness: null, false, 0, 0.0, "", "0" and empty
 // arrays are false; everything else is true.
-func phpTruthy(val any) bool {
+func PHPTruthy(val any) bool {
 	switch typed := val.(type) {
 	case nil:
 		return false
@@ -1197,7 +1197,7 @@ func (e *evaluator) evalStaticCall(class, method string, args []ast.Vertex) any 
 	if class == "Str" || class == "Illuminate\\Support\\Str" {
 		arg := func(i int, def string) string {
 			if i < len(vals) {
-				return phpString(vals[i])
+				return PHPString(vals[i])
 			}
 
 			return def
@@ -1296,7 +1296,7 @@ func (e *evaluator) evalKeyedArray(arr *ast.ExprArray) map[string]any {
 
 		var key string
 		if elem.Key != nil {
-			key = phpString(e.evalPHP(elem.Key))
+			key = PHPString(e.evalPHP(elem.Key))
 		} else {
 			key = strconv.Itoa(idx)
 			idx++
@@ -1360,7 +1360,7 @@ func evalTrimCall(trimFn string, vals []any) (any, bool) {
 		return nil, false
 	}
 
-	return phpTrim(trimFn, phpString(vals[0]), vals[1:]), true
+	return phpTrim(trimFn, PHPString(vals[0]), vals[1:]), true
 }
 
 // evalArrayFilter models only the callback-less form, which drops falsy
@@ -1380,7 +1380,7 @@ func evalParseURL(vals []any) (any, bool) {
 		return nil, false
 	}
 
-	return parseURLComponent(phpString(vals[0]), phpString(vals[1]))
+	return parseURLComponent(PHPString(vals[0]), PHPString(vals[1]))
 }
 
 // phpArgPair is the argument count of the two-argument call forms modeled.
@@ -1393,7 +1393,7 @@ func (e *evaluator) evalEnvCall(vals []any) any {
 		return nil
 	}
 
-	if value, found := lookupEnv(e.env, phpString(vals[0])); found {
+	if value, found := lookupEnv(e.env, PHPString(vals[0])); found {
 		return value
 	}
 
@@ -1435,7 +1435,7 @@ func (e *evaluator) evalPathHelper(dir string, vals []any) string {
 	}
 
 	if len(vals) > 0 {
-		parts = append(parts, phpString(vals[0]))
+		parts = append(parts, PHPString(vals[0]))
 	}
 
 	return filepath.Join(parts...)
@@ -1443,11 +1443,11 @@ func (e *evaluator) evalPathHelper(dir string, vals []any) string {
 
 // evalExplode is explode($sep, $str) with a non-empty separator.
 func evalExplode(vals []any) (any, bool) {
-	if len(vals) != phpArgPair || phpString(vals[0]) == "" {
+	if len(vals) != phpArgPair || PHPString(vals[0]) == "" {
 		return nil, false
 	}
 
-	parts := strings.Split(phpString(vals[1]), phpString(vals[0]))
+	parts := strings.Split(PHPString(vals[1]), PHPString(vals[0]))
 
 	out := make([]any, len(parts))
 	for i, part := range parts {
@@ -1473,7 +1473,7 @@ const phpTrimChars = " \t\n\r\x00\x0B"
 func phpTrim(trimFn, str string, chars []any) string {
 	cut := phpTrimChars
 	if len(chars) == 1 {
-		cut = phpString(chars[0])
+		cut = PHPString(chars[0])
 	}
 
 	switch trimFn {
@@ -1493,7 +1493,7 @@ func filterTruthy(val any) any {
 	case map[string]any:
 		out := make(map[string]any, len(typed))
 		for k, elem := range typed {
-			if phpTruthy(elem) {
+			if PHPTruthy(elem) {
 				out[k] = elem
 			}
 		}
@@ -1502,7 +1502,7 @@ func filterTruthy(val any) any {
 	case []any:
 		out := make([]any, 0, len(typed))
 		for _, val := range typed {
-			if phpTruthy(val) {
+			if PHPTruthy(val) {
 				out = append(out, val)
 			}
 		}

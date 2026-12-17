@@ -384,8 +384,8 @@ func SelectEnvFile(root, envName string, processEnv func(string) (string, bool))
 	}
 
 	appEnv, _ := lookupEnv(environment{process: processEnv, files: nil}, appEnvKey)
-	if phpTruthy(appEnv) && isFile(filepath.Join(root, SpecificEnvFile(phpString(appEnv)))) {
-		return SpecificEnvFile(phpString(appEnv))
+	if PHPTruthy(appEnv) && isFile(filepath.Join(root, SpecificEnvFile(PHPString(appEnv)))) {
+		return SpecificEnvFile(PHPString(appEnv))
 	}
 
 	return DotEnv

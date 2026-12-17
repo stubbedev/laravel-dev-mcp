@@ -78,7 +78,10 @@ func OpenRedis(proj *laravel.Project, connection string) (Redis, error) {
 		return Redis{}, fmt.Errorf("redis cluster %q: %w", connection, err)
 	}
 
-	return Redis{Store: resp.NewCluster(seeds), Prefix: laravel.ScalarString(cluster.options[laravel.PrefixKey])}, nil
+	return Redis{
+		Store:  resp.NewCluster(seeds),
+		Prefix: clientPrefix(client, cluster.options[laravel.PrefixKey]),
+	}, nil
 }
 
 // optionalConfig is the value of a config key that is set and not null, as
@@ -115,7 +118,7 @@ func openServer(client string, options map[string]any, value any) (Redis, error)
 		return Redis{}, err
 	}
 
-	prefix, err := serverPrefix(options, settings)
+	prefix, err := serverPrefix(client, options, settings)
 	if err != nil {
 		return Redis{}, err
 	}
@@ -315,7 +318,7 @@ type credential struct {
 // serverPrefix is the prefix of one server's connection, as PhpRedis's and
 // Predis's connectors merge it: database.redis.options, then the
 // connection's own options, then its prefix when that is not null.
-func serverPrefix(options, settings map[string]any) (string, error) {
+func serverPrefix(client string, options, settings map[string]any) (string, error) {
 	own, err := optionalMap(settings[optionsKey], optionsKey)
 	if err != nil {
 		return "", err
@@ -332,5 +335,16 @@ func serverPrefix(options, settings map[string]any) (string, error) {
 		merged[laravel.PrefixKey] = prefix
 	}
 
-	return laravel.ScalarString(merged[laravel.PrefixKey]), nil
+	return clientPrefix(client, merged[laravel.PrefixKey]), nil
+}
+
+// clientPrefix is the key prefix client puts in front of every key for the
+// prefix option it is given: PhpRedis sets one only when the option is not
+// empty(), so not for "0", and Predis whenever it is set, as a string.
+func clientPrefix(client string, prefix any) string {
+	if client == clientPhpRedis && !laravel.PHPTruthy(prefix) {
+		return ""
+	}
+
+	return laravel.PHPString(prefix)
 }

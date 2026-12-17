@@ -182,6 +182,47 @@ func TestOpenRedisTakesThePrefixFromTheURL(t *testing.T) {
 	}
 }
 
+func TestOpenRedisTakesAPrefixAsItsClientDoes(t *testing.T) {
+	t.Parallel()
+
+	const predisCluster = `'options' => ['cluster' => 'redis'], `
+
+	cases := map[string]struct {
+		redis string
+		want  string
+	}{
+		"phpredis '0'": {redis: `['default' => ['host' => 'a', 'prefix' => '0']]`, want: ""},
+		"phpredis 0":   {redis: `['default' => ['host' => 'a', 'prefix' => 0]]`, want: ""},
+		"phpredis cluster '0'": {
+			redis: `['clusters' => ['default' => [` + clusterNode + `, 'options' => ['prefix' => '0']]]]`,
+			want:  "",
+		},
+		"predis '0'": {
+			redis: `['client' => 'predis', 'default' => ['host' => 'a', 'prefix' => '0']]`,
+			want:  "0",
+		},
+		"predis false": {
+			redis: `['client' => 'predis', 'default' => ['host' => 'a', 'prefix' => false]]`,
+			want:  "",
+		},
+		"predis cluster '0'": {
+			redis: `['client' => 'predis', ` + predisCluster + `'clusters' => ['default' => [` + clusterNode +
+				`, 'options' => ['prefix' => '0']]]]`,
+			want: "0",
+		},
+	}
+
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := mustOpenRedis(t, redisProject(t, test.redis)).Prefix; got != test.want {
+				t.Errorf("prefix = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestOpenRedisRefusesServersItCannotConnectTo(t *testing.T) {
 	t.Parallel()
 
