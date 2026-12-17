@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
@@ -72,7 +73,7 @@ const (
 	// databaseMaxTime recycles database workers, so a worker started with
 	// the queues that had jobs then is replaced by one that sees the queues
 	// that have jobs now.
-	databaseMaxTime Seconds = 60
+	databaseMaxTime = devconfig.Seconds(60 * time.Second)
 )
 
 var (
@@ -85,7 +86,7 @@ type driverSpec struct {
 	open func(ctx context.Context, p *laravel.Project, conn Connection) (Probe, error)
 	// defaultMaxTime is queue:work --max-time when a group sets none; zero
 	// means no limit.
-	defaultMaxTime Seconds
+	defaultMaxTime devconfig.Seconds
 	// workerQueues picks the queues a new worker listens on from a group's
 	// queues and their depths.
 	workerQueues func(queues []string, depths []Depth) []string

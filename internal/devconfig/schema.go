@@ -31,11 +31,13 @@ const (
 	schemaIndent      = "  "
 	formatCommand     = version.Name + "-command"
 	formatDuration    = "go-duration"
+	formatSeconds     = "go-duration-seconds"
 	jsonTypeString    = "string"
 	jsonTypeArray     = "array"
 	jsonTypeNull      = "null"
 	jsonTag           = "json"
 	minimumTag        = "minimum"
+	descriptionTag    = "jsonschema"
 	commandMinItems   = 1
 	schemaTitle       = FileName
 	schemaDescription = "Optional per-project settings of laraveld; every key has a default."
@@ -149,9 +151,7 @@ func forbidNull(schema *jsonschema.Schema) {
 
 func applyMinimums(schema *jsonschema.Schema, fields reflect.Type) error {
 	for _, field := range reflect.VisibleFields(fields) {
-		name, _, _ := strings.Cut(field.Tag.Get(jsonTag), ",")
-
-		property, found := schema.Properties[name]
+		property, found := schema.Properties[jsonName(field)]
 		if !found {
 			continue
 		}
@@ -179,9 +179,18 @@ func applyMinimums(schema *jsonschema.Schema, fields reflect.Type) error {
 	return nil
 }
 
+func jsonName(field reflect.StructField) string {
+	name, _, _ := strings.Cut(field.Tag.Get(jsonTag), ",")
+
+	return name
+}
+
 func leafSchemas() map[reflect.Type]*jsonschema.Schema {
 	duration := stringSchema()
 	duration.Format = formatDuration
+
+	seconds := stringSchema()
+	seconds.Format = formatSeconds
 
 	command := new(jsonschema.Schema)
 	command.Types = []string{jsonTypeString, jsonTypeArray}
@@ -193,6 +202,7 @@ func leafSchemas() map[reflect.Type]*jsonschema.Schema {
 		reflect.TypeFor[Server]():   enumSchema(Servers()),
 		reflect.TypeFor[OnChange](): enumSchema(OnChanges()),
 		reflect.TypeFor[Duration](): duration,
+		reflect.TypeFor[Seconds]():  seconds,
 		reflect.TypeFor[Command]():  command,
 	}
 }
@@ -224,6 +234,11 @@ func stringFormats() map[string]func(string) error {
 		},
 		formatDuration: func(text string) error {
 			_, err := parseDuration(text)
+
+			return err
+		},
+		formatSeconds: func(text string) error {
+			_, err := parseSeconds(text)
 
 			return err
 		},

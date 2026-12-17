@@ -6,11 +6,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/pflag"
 
 	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/clock/clocktest"
@@ -200,6 +203,85 @@ func TestQueueUsageErrors(t *testing.T) {
 		got := runFake(t, append([]string{"-C", root}, args...)...)
 		if got.exit != exitUsage {
 			t.Errorf("%v: exit = %d, want %d; stderr = %s", args, got.exit, exitUsage, got.stderr)
+		}
+	}
+}
+
+func TestQueueAdHocFlagsSetEveryGroupSetting(t *testing.T) {
+	t.Parallel()
+
+	flags := newQueueFlags()
+	set := pflag.NewFlagSet(queueName, pflag.ContinueOnError)
+	flags.register(set)
+
+	err := set.Parse([]string{
+		"--queues", "a,b", "--min", "1", "--max", "4", "--jobs-per-worker", "2", "--poll", "1s",
+		"--cooldown", "4", "--memory", "512", "--timeout", "1h", "--tries", "3", "--sleep", "2s", "--max-time", "2m",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	maxTime := devconfig.Seconds(2 * time.Minute)
+	want := devconfig.Group{
+		Queues:        []string{"a", "b"},
+		Min:           1,
+		Max:           4,
+		JobsPerWorker: 2,
+		Poll:          devconfig.Duration(time.Second),
+		Cooldown:      4,
+		Memory:        512,
+		Timeout:       devconfig.Seconds(time.Hour),
+		Tries:         3,
+		Sleep:         devconfig.Seconds(2 * time.Second),
+		MaxTime:       &maxTime,
+	}
+
+	if !reflect.DeepEqual(flags.group, want) {
+		t.Errorf("ad-hoc group = %+v, want %+v", flags.group, want)
+	}
+
+	if len(flags.adHocGiven(set)) != len(devconfig.GroupSettings(&want)) {
+		t.Errorf("given %v, want every group setting", flagList(flags.adHocGiven(set)))
+	}
+}
+
+func TestQueueAdHocErrorsNameTheFlag(t *testing.T) {
+	t.Parallel()
+
+	root := queueApp(t, "1")
+
+	cases := []struct {
+		flag, value string
+		groups      []string
+	}{
+		{flag: "memory", value: "0", groups: nil},
+		{flag: "sleep", value: "1500ms", groups: nil},
+		{flag: "max-time", value: "-1s", groups: nil},
+		{flag: "poll", value: "0s", groups: nil},
+		{flag: queuesFlag, value: "a,,b", groups: nil},
+		{flag: minFlag, value: "2", groups: nil},
+		{flag: "tries", value: "2", groups: []string{adHocGroup}},
+	}
+
+	for _, misuse := range cases {
+		args := slices.Concat(
+			[]string{"-C", root, queueName},
+			misuse.groups,
+			[]string{"--" + misuse.flag, misuse.value},
+		)
+
+		got := runFake(t, args...)
+		if got.exit != exitUsage || !strings.Contains(got.stderr, "--"+misuse.flag) ||
+			strings.Contains(got.stderr, devconfig.FileName) {
+			t.Errorf(
+				"%v: exit = %d, stderr = %q; want %d naming --%s",
+				args,
+				got.exit,
+				got.stderr,
+				exitUsage,
+				misuse.flag,
+			)
 		}
 	}
 }

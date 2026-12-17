@@ -3,17 +3,13 @@
 package queue
 
 import (
-	"errors"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
-)
 
-// Seconds is a whole number of seconds, the unit queue:work takes.
-type Seconds int
+	"github.com/stubbedev/laraveld/internal/devconfig"
+)
 
 const (
 	workCommand            = "queue:work"
@@ -22,18 +18,7 @@ const (
 	godebugSeparator       = ","
 	asyncPreemptOff        = "asyncpreemptoff"
 	asyncPreemptOffSetting = asyncPreemptOff + "=1"
-	queueSeparator         = ","
 )
-
-var errFractionalSeconds = errors.New("not a whole number of seconds")
-
-func wholeSeconds(d time.Duration) (Seconds, error) {
-	if d%time.Second != 0 {
-		return 0, fmt.Errorf("%v: %w", d, errFractionalSeconds)
-	}
-
-	return Seconds(d / time.Second), nil
-}
 
 // Workers is how every group's workers are started: Command followed by
 // queue:work on Connection, in the app environment EnvName (empty: the app's
@@ -88,15 +73,15 @@ func (w Workers) argv(group Group, depths []Depth) []string {
 	argv := slices.Concat(w.Command, []string{
 		workCommand,
 		w.Connection.name,
-		option("queue", strings.Join(queues, queueSeparator)),
-		option("sleep", strconv.Itoa(int(group.sleep))),
+		option("queue", strings.Join(queues, devconfig.QueueSeparator)),
+		option("sleep", strconv.Itoa(group.sleep.Whole())),
 		option("tries", strconv.Itoa(group.tries)),
-		option("timeout", strconv.Itoa(int(group.timeout))),
+		option("timeout", strconv.Itoa(group.timeout.Whole())),
 		option("memory", strconv.Itoa(group.memory)),
 	})
 
 	if group.maxTime > 0 {
-		argv = append(argv, option("max-time", strconv.Itoa(int(group.maxTime))))
+		argv = append(argv, option("max-time", strconv.Itoa(group.maxTime.Whole())))
 	}
 
 	if w.EnvName != "" {

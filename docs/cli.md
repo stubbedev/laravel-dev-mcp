@@ -165,7 +165,7 @@ Flags:
 Run queue:work workers per queue group, as many as the backlog needs and none while idle.
 
 With group names, run those groups of laraveld.yaml; without, all of its groups, or with none configured one group "default" on the connection's default queue.
---queue, --min, --max and --jobs-per-worker define one ad-hoc group "default" instead.
+Every group setting is a flag too (--queues, --min, --max, --jobs-per-worker, --poll, --cooldown, --memory, --timeout, --tries, --sleep, --max-time); any of them defines one ad-hoc group "default" instead, the settings it does not give at their defaults.
 
 With the redis driver, a push to a watched queue starts the first worker at once and idle groups read their backlog every 30s, unless --no-wake or queue.wake is false.
 A code change drains every worker (it finishes its current job) unless --no-watch. Workers get LARAVELD=1.
@@ -182,20 +182,27 @@ Examples:
 ```sh
 laraveld queue
 laraveld queue default mail
-laraveld queue --queue default,mail --max 3
+laraveld queue --queues default,mail --max 3
 ```
 
 Flags:
 
 ```text
       --connection string     the queue connection; default: queue.connection of laraveld.yaml, else the app's queue.default
+      --cooldown int          ad-hoc group: consecutive polls below the current size before scaling down (default 3)
       --grace duration        how long shutdown waits after SIGTERM before SIGKILL (default 30s)
       --jobs-per-worker int   ad-hoc group: pending jobs that justify one worker (default 10)
       --max int               ad-hoc group: upper bound on workers (default 1)
+      --max-time duration     ad-hoc group: queue:work --max-time; unset: none, or 60s for database queues
+      --memory int            ad-hoc group: queue:work --memory, in megabytes (default 256)
       --min int               ad-hoc group: workers kept while idle
       --no-wake               poll on the group's interval instead of starting workers as Redis announces pushes
       --no-watch              do not drain workers on code changes
-      --queue strings         ad-hoc group: comma-separated queues in priority order; default: the connection's queue
+      --poll duration         ad-hoc group: how often the backlog is read (default 5s)
+      --queues strings        ad-hoc group: queues in priority order; unset means the connection's default
+      --sleep duration        ad-hoc group: queue:work --sleep (default 1s)
+      --timeout duration      ad-hoc group: queue:work --timeout (default 1m)
+      --tries int             ad-hoc group: queue:work --tries (default 1)
 ```
 
 ## laraveld restart
@@ -425,13 +432,13 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `queue.groups.<name>.cooldown` | integer, at least 1 | `3` | Consecutive polls below the current size before scaling down. |
 | `queue.groups.<name>.jobs_per_worker` | integer, at least 1 | `10` | Pending jobs that justify one worker. |
 | `queue.groups.<name>.max` | integer, at least 1 | `1` | Upper bound on workers. |
-| `queue.groups.<name>.max_time` | string (`go-duration`) |  | queue:work --max-time; unset: none, or 60s for database queues. |
+| `queue.groups.<name>.max_time` | string (`go-duration-seconds`) |  | queue:work --max-time; unset: none, or 60s for database queues. |
 | `queue.groups.<name>.memory` | integer, at least 1 | `256` | queue:work --memory, in megabytes. |
 | `queue.groups.<name>.min` | integer, at least 0 | `0` | Workers kept while idle. |
 | `queue.groups.<name>.poll` | string (`go-duration`) | `"5s"` | How often the backlog is read. |
 | `queue.groups.<name>.queues` | array of string |  | Queues in priority order; unset means the connection's default. |
-| `queue.groups.<name>.sleep` | string (`go-duration`) | `"1s"` | queue:work --sleep. |
-| `queue.groups.<name>.timeout` | string (`go-duration`) | `"1m"` | queue:work --timeout. |
+| `queue.groups.<name>.sleep` | string (`go-duration-seconds`) | `"1s"` | queue:work --sleep. |
+| `queue.groups.<name>.timeout` | string (`go-duration-seconds`) | `"1m"` | queue:work --timeout. |
 | `queue.groups.<name>.tries` | integer, at least 0 | `1` | queue:work --tries. |
 | `queue.wake` | boolean | `true` | Start the first worker on a Redis keyspace event. |
 | `queue.worker` | string or array of string (`laraveld-command`) |  | The command queue:work is run with; unset means php artisan. |

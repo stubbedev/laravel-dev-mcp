@@ -166,7 +166,7 @@ func TestLoadIssueExample(t *testing.T) {
 	media.Max = 4
 	media.JobsPerWorker = 1
 	media.Memory = 512
-	media.Timeout = Duration(time.Hour)
+	media.Timeout = Seconds(time.Hour)
 
 	want.Queue.Groups = map[string]Group{DefaultGroupName: defaultGroup, mediaGroup: media}
 	want.Processes = map[string]Process{
@@ -410,6 +410,10 @@ func invalidGroups() []invalidFile {
 		invalidGroup("negative tries", "tries", "-1", minimumTag),
 		invalidGroup("min above the default max", "min", "2", errMinAboveMax.Error()),
 		invalidGroup("zero poll", "poll", "0s", errNotPositive.Error()),
+		invalidGroup("fractional timeout", "timeout", "1500ms", errFractionalSeconds.Error()),
+		invalidGroup("fractional max_time", "max_time", "1.5s", errFractionalSeconds.Error()),
+		invalidGroup("queue name with the separator", "queues", `["a,b"]`, `"a,b"`, errQueueName.Error()),
+		invalidGroup("empty queue name", "queues", `[a, ""]`, `""`, errQueueName.Error()),
 		invalid("min above max", "queue:\n  groups:\n    a~b:\n      min: 3\n      max: 2\n",
 			"/queue/groups/a~0b/min", "3: "+errMinAboveMax.Error()+" 2"),
 	}
@@ -566,6 +570,12 @@ func TestGroupValidate(t *testing.T) {
 	minAboveMax := DefaultGroup()
 	minAboveMax.Min = 2
 
+	fractional := DefaultGroup()
+	fractional.Sleep = Seconds(1500 * time.Millisecond)
+
+	separator := DefaultGroup()
+	separator.Queues = []string{"a" + QueueSeparator + "b"}
+
 	cases := map[string]struct {
 		group   Group
 		pointer string
@@ -573,6 +583,8 @@ func TestGroupValidate(t *testing.T) {
 		DefaultGroupName:       {group: DefaultGroup(), pointer: ""},
 		"jobs_per_worker of 0": {group: jobs, pointer: "/jobs_per_worker"},
 		"min above max":        {group: minAboveMax, pointer: PointerMin},
+		"fractional sleep":     {group: fractional, pointer: "/sleep"},
+		"queue separator":      {group: separator, pointer: PointerQueues},
 	}
 
 	for name, test := range cases {

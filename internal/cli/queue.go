@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,32 +28,37 @@ import (
 )
 
 const (
-	queueName         = stack.QueueName
-	adHocGroup        = devconfig.DefaultGroupName
-	queueGrace        = 30 * time.Second
-	queuesFlag        = "queue"
-	minFlag           = "min"
-	maxFlag           = "max"
-	jobsPerWorkerFlag = "jobs-per-worker"
-	connectionFlag    = "connection"
-	noWakeFlag        = "no-wake"
+	queueName      = stack.QueueName
+	adHocGroup     = devconfig.DefaultGroupName
+	queueGrace     = 30 * time.Second
+	queuesFlag     = "queues"
+	minFlag        = "min"
+	maxFlag        = "max"
+	connectionFlag = "connection"
+	noWakeFlag     = "no-wake"
+	settingWordSep = "_"
+	flagWordSep    = "-"
+	adHocUsage     = "ad-hoc group: "
 )
 
 var (
-	errGroupsAndAdHoc = errors.New("group names and the ad-hoc group flags (--" + queuesFlag + ", --" + minFlag +
-		", --" + maxFlag + ", --" + jobsPerWorkerFlag + ") cannot be combined")
-	errNoConnection = errors.New("no queue connection: " + queue.DefaultConnectionKey + " is empty")
+	errGroupsAndAdHoc = errors.New("group names and the ad-hoc group flags cannot be combined")
+	errNoConnection   = errors.New("no queue connection: " + queue.DefaultConnectionKey + " is empty")
 )
 
 type queueFlags struct {
-	queues        []string
-	min           int
-	max           int
-	jobsPerWorker int
-	connection    string
-	noWatch       watchSwitch
-	noWake        bool
-	grace         time.Duration
+	group      devconfig.Group
+	adHoc      []groupFlag
+	connection string
+	noWatch    watchSwitch
+	noWake     bool
+	grace      time.Duration
+}
+
+type groupFlag struct {
+	devconfig.GroupSetting
+
+	name string
 }
 
 type namedGroup struct {
@@ -85,9 +91,7 @@ type groupEvent struct {
 }
 
 func newQueueCmd(env *Env) *cobra.Command {
-	var flags queueFlags
-
-	defaults := devconfig.DefaultGroup()
+	flags := newQueueFlags()
 
 	cmd := new(cobra.Command)
 	cmd.Use = queueName + " [group...]"
@@ -95,8 +99,8 @@ func newQueueCmd(env *Env) *cobra.Command {
 	cmd.Long = "Run queue:work workers per queue group, as many as the backlog needs and none while idle.\n\n" +
 		"With group names, run those groups of " + devconfig.FileName + "; without, all of its groups, or with none " +
 		"configured one group " + strconv.Quote(adHocGroup) + " on the connection's default queue.\n" +
-		"--" + queuesFlag + ", --" + minFlag + ", --" + maxFlag + " and --" + jobsPerWorkerFlag +
-		" define one ad-hoc group " + strconv.Quote(adHocGroup) + " instead.\n\n" +
+		"Every group setting is a flag too (" + flagList(flags.adHoc) + "); any of them defines one ad-hoc group " +
+		strconv.Quote(adHocGroup) + " instead, the settings it does not give at their defaults.\n\n" +
 		"With the redis driver, a push to a watched queue starts the first worker at once and idle groups read " +
 		"their backlog every " + queue.WakeIdlePoll.String() + ", unless --" + noWakeFlag + " or queue.wake is false.\n" +
 		"A code change drains every worker (it finishes its current job) unless --" + noWatchFlag + ". " +
@@ -108,18 +112,44 @@ func newQueueCmd(env *Env) *cobra.Command {
 	cmd.Args = cobra.ArbitraryArgs
 	cmd.RunE = func(cmd *cobra.Command, args []string) error { return flags.run(cmd, env, args) }
 
-	flags.register(cmd.Flags(), defaults)
+	flags.register(cmd.Flags())
 
 	return cmd
 }
 
-func (f *queueFlags) register(flags *pflag.FlagSet, defaults devconfig.Group) {
-	flags.StringSliceVar(&f.queues, queuesFlag, nil,
-		"ad-hoc group: comma-separated queues in priority order; default: the connection's queue")
-	flags.IntVar(&f.min, minFlag, defaults.Min, "ad-hoc group: workers kept while idle")
-	flags.IntVar(&f.max, maxFlag, defaults.Max, "ad-hoc group: upper bound on workers")
-	flags.IntVar(&f.jobsPerWorker, jobsPerWorkerFlag, defaults.JobsPerWorker,
-		"ad-hoc group: pending jobs that justify one worker")
+func newQueueFlags() *queueFlags {
+	flags := new(queueFlags)
+	flags.group = devconfig.DefaultGroup()
+	flags.adHoc = groupFlags(&flags.group)
+
+	return flags
+}
+
+func groupFlags(group *devconfig.Group) []groupFlag {
+	settings := devconfig.GroupSettings(group)
+
+	flags := make([]groupFlag, len(settings))
+	for i, setting := range settings {
+		flags[i] = groupFlag{GroupSetting: setting, name: strings.ReplaceAll(setting.Key, settingWordSep, flagWordSep)}
+	}
+
+	return flags
+}
+
+func flagList(flags []groupFlag) string {
+	names := make([]string, len(flags))
+	for i, flag := range flags {
+		names[i] = "--" + flag.name
+	}
+
+	return strings.Join(names, ", ")
+}
+
+func (f *queueFlags) register(flags *pflag.FlagSet) {
+	for _, flag := range f.adHoc {
+		flags.Var(flag.Value, flag.name, adHocUsage+flagUsage(flag.Description))
+	}
+
 	flags.StringVar(
 		&f.connection,
 		connectionFlag,
@@ -133,13 +163,20 @@ func (f *queueFlags) register(flags *pflag.FlagSet, defaults devconfig.Group) {
 	flags.DurationVar(&f.grace, graceFlag, queueGrace, "how long shutdown waits after SIGTERM before SIGKILL")
 }
 
+func flagUsage(description string) string {
+	sentence := strings.TrimSuffix(description, ".")
+
+	return strings.ToLower(sentence[:1]) + sentence[1:]
+}
+
 func (f *queueFlags) run(cmd *cobra.Command, env *Env, args []string) error {
 	if f.grace < 0 {
 		return usageError(cmd, errNegativeGrace)
 	}
 
-	if adHocGiven(cmd.Flags()) && len(args) > 0 {
-		return usageError(cmd, errGroupsAndAdHoc)
+	given := f.adHocGiven(cmd.Flags())
+	if len(given) > 0 && len(args) > 0 {
+		return usageError(cmd, fmt.Errorf("%w: %s", errGroupsAndAdHoc, flagList(given)))
 	}
 
 	app, err := env.loadApp()
@@ -159,12 +196,12 @@ func (f *queueFlags) run(cmd *cobra.Command, env *Env, args []string) error {
 	)
 }
 
-func adHocGiven(flags *pflag.FlagSet) bool {
-	return slices.ContainsFunc([]string{queuesFlag, minFlag, maxFlag, jobsPerWorkerFlag}, flags.Changed)
+func (f *queueFlags) adHocGiven(flags *pflag.FlagSet) []groupFlag {
+	return slices.DeleteFunc(slices.Clone(f.adHoc), func(flag groupFlag) bool { return !flags.Changed(flag.name) })
 }
 
 func (f *queueFlags) plan(cmd *cobra.Command, env *Env, app loadedApp, args []string) (queuePlan, error) {
-	if adHocGiven(cmd.Flags()) {
+	if len(f.adHocGiven(cmd.Flags())) > 0 {
 		return f.planAdHoc(cmd, env, app)
 	}
 
@@ -181,11 +218,11 @@ func (f *queueFlags) planGroups(env *Env, app loadedApp, args []string) (queuePl
 }
 
 func (f *queueFlags) planAdHoc(cmd *cobra.Command, env *Env, app loadedApp) (queuePlan, error) {
-	named := []namedGroup{{name: adHocGroup, cfg: f.adHoc(cmd.Flags())}}
+	named := []namedGroup{{name: adHocGroup, cfg: f.group}}
 
 	plan, err := planQueue(env, app, f.request(app, named))
 	if err != nil {
-		return queuePlan{}, flagError(cmd, err, adHocFlagPointers())
+		return queuePlan{}, flagError(cmd, err, f.adHocPointers())
 	}
 
 	return plan, nil
@@ -200,13 +237,13 @@ func (f *queueFlags) request(app loadedApp, named []namedGroup) queueRequest {
 	}
 }
 
-func adHocFlagPointers() map[string]string {
-	return map[string]string{
-		devconfig.PointerQueues:        queuesFlag,
-		devconfig.PointerMin:           minFlag,
-		devconfig.PointerMax:           maxFlag,
-		devconfig.PointerJobsPerWorker: jobsPerWorkerFlag,
+func (f *queueFlags) adHocPointers() map[string]string {
+	pointers := make(map[string]string, len(f.adHoc))
+	for _, flag := range f.adHoc {
+		pointers[flag.Pointer()] = flag.name
 	}
+
+	return pointers
 }
 
 func planQueue(env *Env, app loadedApp, req queueRequest) (queuePlan, error) {
@@ -274,18 +311,6 @@ func selectGroups(args []string, cfg devconfig.Queue) ([]namedGroup, error) {
 	}
 
 	return groups, nil
-}
-
-func (f *queueFlags) adHoc(flags *pflag.FlagSet) devconfig.Group {
-	group := devconfig.DefaultGroup()
-
-	if flags.Changed(queuesFlag) {
-		group.Queues = f.queues
-	}
-
-	group.Min, group.Max, group.JobsPerWorker = f.min, f.max, f.jobsPerWorker
-
-	return group
 }
 
 type repeatedError struct {

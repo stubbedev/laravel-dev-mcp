@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,12 +30,17 @@ const (
 // DefaultGroupName is the one queue group of an app that configures none.
 const DefaultGroupName = "default"
 
+// QueueSeparator joins a group's queues in queue:work --queue, so no queue
+// name contains it.
+const QueueSeparator = ","
+
 // ErrUnknownGroup is a queue group name that laraveld.yaml does not define.
 var ErrUnknownGroup = errors.New("unknown queue group")
 
 var (
 	errMinAboveMax = errors.New("above max")
 	errNotPositive = errors.New("must be more than 0s")
+	errQueueName   = errors.New("must be non-empty and free of " + strconv.Quote(QueueSeparator))
 )
 
 // Queue configures the queue workers.
@@ -51,17 +57,17 @@ type Queue struct {
 //
 //nolint:lll // struct tags cannot be wrapped
 type Group struct {
-	Queues        []string  `json:"queues,omitzero"   jsonschema:"Queues in priority order; unset means the connection's default."`
-	Min           int       `json:"min"               jsonschema:"Workers kept while idle."                                        minimum:"0"`
-	Max           int       `json:"max"               jsonschema:"Upper bound on workers."                                         minimum:"1"`
-	JobsPerWorker int       `json:"jobs_per_worker"   jsonschema:"Pending jobs that justify one worker."                           minimum:"1"`
-	Poll          Duration  `json:"poll"              jsonschema:"How often the backlog is read."`
-	Cooldown      int       `json:"cooldown"          jsonschema:"Consecutive polls below the current size before scaling down."   minimum:"1"`
-	Memory        int       `json:"memory"            jsonschema:"queue:work --memory, in megabytes."                              minimum:"1"`
-	Timeout       Duration  `json:"timeout"           jsonschema:"queue:work --timeout."`
-	Tries         int       `json:"tries"             jsonschema:"queue:work --tries."                                             minimum:"0"`
-	Sleep         Duration  `json:"sleep"             jsonschema:"queue:work --sleep."`
-	MaxTime       *Duration `json:"max_time,omitzero" jsonschema:"queue:work --max-time; unset: none, or 60s for database queues."`
+	Queues        []string `json:"queues,omitzero"   jsonschema:"Queues in priority order; unset means the connection's default."`
+	Min           int      `json:"min"               jsonschema:"Workers kept while idle."                                        minimum:"0"`
+	Max           int      `json:"max"               jsonschema:"Upper bound on workers."                                         minimum:"1"`
+	JobsPerWorker int      `json:"jobs_per_worker"   jsonschema:"Pending jobs that justify one worker."                           minimum:"1"`
+	Poll          Duration `json:"poll"              jsonschema:"How often the backlog is read."`
+	Cooldown      int      `json:"cooldown"          jsonschema:"Consecutive polls below the current size before scaling down."   minimum:"1"`
+	Memory        int      `json:"memory"            jsonschema:"queue:work --memory, in megabytes."                              minimum:"1"`
+	Timeout       Seconds  `json:"timeout"           jsonschema:"queue:work --timeout."`
+	Tries         int      `json:"tries"             jsonschema:"queue:work --tries."                                             minimum:"0"`
+	Sleep         Seconds  `json:"sleep"             jsonschema:"queue:work --sleep."`
+	MaxTime       *Seconds `json:"max_time,omitzero" jsonschema:"queue:work --max-time; unset: none, or 60s for database queues."`
 }
 
 // DefaultGroup is the configuration of a queue group that sets no keys.
@@ -74,9 +80,9 @@ func DefaultGroup() Group {
 		Poll:          Duration(defaultPoll),
 		Cooldown:      defaultCooldown,
 		Memory:        defaultMemoryMB,
-		Timeout:       Duration(defaultTimeout),
+		Timeout:       Seconds(defaultTimeout),
 		Tries:         defaultTries,
-		Sleep:         Duration(defaultSleep),
+		Sleep:         Seconds(defaultSleep),
 		MaxTime:       nil,
 	}
 }
@@ -125,7 +131,8 @@ func (g *Group) UnmarshalJSON(raw []byte) error {
 
 // Validate reports the first setting of g that laraveld.yaml does not allow,
 // with its JSON pointer relative to the group: what the schema rejects, then
-// min above max and a poll of 0s, which the schema cannot express.
+// a queue name queue:work --queue cannot take, min above max and a poll of
+// 0s, which the schema cannot express.
 func (g Group) Validate() error {
 	schema, err := compiled()
 	if err != nil {
@@ -137,29 +144,25 @@ func (g Group) Validate() error {
 		return err
 	}
 
-	err = newValidation(schema, source{file: "", positions: nil}).check(schema.group, doc, "")
+	unread := source{file: "", positions: nil}
+
+	err = newValidation(schema, unread).check(schema.group, doc, "")
 	if err != nil {
 		return err
 	}
 
-	if g.Min > g.Max {
-		return &Error{
-			File:    "",
-			Line:    0,
-			Column:  0,
-			Pointer: PointerMin,
-			Err:     fmt.Errorf("%d: %w %d", g.Min, errMinAboveMax, g.Max),
+	for _, name := range g.Queues {
+		if name == "" || strings.Contains(name, QueueSeparator) {
+			return unread.fail(PointerQueues, fmt.Errorf("queue name %q: %w", name, errQueueName))
 		}
 	}
 
+	if g.Min > g.Max {
+		return unread.fail(PointerMin, fmt.Errorf("%d: %w %d", g.Min, errMinAboveMax, g.Max))
+	}
+
 	if g.Poll <= 0 {
-		return &Error{
-			File:    "",
-			Line:    0,
-			Column:  0,
-			Pointer: groupPollPointer,
-			Err:     fmt.Errorf("%s: %w", g.Poll, errNotPositive),
-		}
+		return unread.fail(groupPollPointer, fmt.Errorf("%s: %w", g.Poll, errNotPositive))
 	}
 
 	return nil

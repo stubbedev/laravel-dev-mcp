@@ -148,15 +148,19 @@ backlog is read from the queue's store directly; the `redis` and `database`
 drivers are supported.
 
 Without group names it runs every group of `laraveld.yaml`, or one group
-`default` on the connection's default queue. `--queue`, `--min`, `--max` and
-`--jobs-per-worker` define one ad-hoc group instead. A code change drains every
+`default` on the connection's default queue. Every group setting is a flag
+too, its key with `-` for `_` (`--queues`, `--jobs-per-worker`, `--max-time`,
+…); any of them defines one ad-hoc group instead, with the settings it does
+not give at their defaults, so a one-off run needs no `laraveld.yaml`. A code
+change drains every
 worker: each finishes its current job and a fresh one takes over. SIGTERM sends
 SIGTERM to every worker, waits `--grace` (30s) and kills what is left.
 
 ```sh
 laraveld queue
 laraveld queue default mail
-laraveld queue --queue high,default --max 3
+laraveld queue --queues high,default --max 3
+laraveld queue --queues transcode --timeout 1h --memory 512
 ```
 
 **Redis wakes idle groups at once.** With the `redis` driver, `queue` subscribes

@@ -201,7 +201,7 @@
                 "type": "string",
                 "description": "queue:work --timeout.",
                 "default": "1m",
-                "format": "go-duration"
+                "format": "go-duration-seconds"
               },
               "tries": {
                 "type": "integer",
@@ -213,12 +213,12 @@
                 "type": "string",
                 "description": "queue:work --sleep.",
                 "default": "1s",
-                "format": "go-duration"
+                "format": "go-duration-seconds"
               },
               "max_time": {
                 "type": "string",
                 "description": "queue:work --max-time; unset: none, or 60s for database queues.",
-                "format": "go-duration"
+                "format": "go-duration-seconds"
               }
             },
             "additionalProperties": false

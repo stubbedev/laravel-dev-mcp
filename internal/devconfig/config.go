@@ -5,12 +5,7 @@
 package devconfig
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"slices"
-	"strings"
-	"time"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/watch"
@@ -62,15 +57,7 @@ const (
 	PointerJobsPerWorker = "/jobs_per_worker"
 )
 
-const (
-	serveKey    = "serve"
-	minuteUnit  = "m"
-	hourUnit    = "h"
-	zeroSeconds = "0s"
-	zeroMinutes = "0m"
-)
-
-var errNegativeDuration = errors.New("negative duration")
+const serveKey = "serve"
 
 // Config is laraveld.yaml with every default applied.
 //
@@ -114,10 +101,6 @@ type Process struct {
 	Env   map[string]string `json:"env,omitzero"   jsonschema:"Extra environment variables."`
 }
 
-// Duration is a time.Duration written in laraveld.yaml as a Go duration
-// string such as "5s" or "1m30s".
-type Duration time.Duration
-
 // Defaults is the configuration of a project without laraveld.yaml.
 func Defaults() Config {
 	return Config{
@@ -153,60 +136,4 @@ func (s Serve) Validate() error {
 	}
 
 	return newValidation(schema, source{file: "", positions: nil}).check(schema.root.Properties[serveKey], doc, "")
-}
-
-// String is d as a Go duration string without trailing zero units: "1m"
-// rather than "1m0s", "1h" rather than "1h0m0s".
-func (d Duration) String() string {
-	return trimZero(trimZero(time.Duration(d).String(), minuteUnit, zeroSeconds), hourUnit, zeroMinutes)
-}
-
-func trimZero(text, unit, zero string) string {
-	if strings.HasSuffix(text, unit+zero) {
-		return strings.TrimSuffix(text, zero)
-	}
-
-	return text
-}
-
-// MarshalJSON writes the duration as its String form.
-func (d Duration) MarshalJSON() ([]byte, error) {
-	out, err := json.Marshal(d.String())
-	if err != nil {
-		return nil, fmt.Errorf("duration %d: %w", int64(d), err)
-	}
-
-	return out, nil
-}
-
-// UnmarshalJSON reads a Go duration string.
-func (d *Duration) UnmarshalJSON(raw []byte) error {
-	var text string
-
-	err := json.Unmarshal(raw, &text)
-	if err != nil {
-		return fmt.Errorf("duration: %w", err)
-	}
-
-	parsed, err := parseDuration(text)
-	if err != nil {
-		return err
-	}
-
-	*d = parsed
-
-	return nil
-}
-
-func parseDuration(text string) (Duration, error) {
-	parsed, err := time.ParseDuration(text)
-	if err != nil {
-		return 0, fmt.Errorf("duration: %w", err)
-	}
-
-	if parsed < 0 {
-		return 0, fmt.Errorf("duration %q: %w", text, errNegativeDuration)
-	}
-
-	return Duration(parsed), nil
 }

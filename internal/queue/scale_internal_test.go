@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -99,26 +100,18 @@ func TestTarget(t *testing.T) {
 	}
 }
 
-func TestNewGroupRejectsInvalidSettings(t *testing.T) {
+func TestNewGroupRejectsWhatValidateRejects(t *testing.T) {
 	t.Parallel()
 
-	half := devconfig.Duration(1500 * time.Millisecond)
 	cfg := devconfig.DefaultGroup()
-	cfg.Min, cfg.Max, cfg.JobsPerWorker, cfg.Sleep = 2, 1, 0, half
-	cfg.Queues = []string{"a,b"}
+	cfg.JobsPerWorker = 0
 
 	_, err := NewGroup(testGroupName, cfg, testConnection(DriverRedis))
 
-	var cfgErr *devconfig.Error
-	if !errors.Is(err, errInvalidGroup) || !errors.As(err, &cfgErr) || !errors.Is(err, errFractionalSeconds) ||
-		!errors.Is(err, errQueueName) {
-		t.Fatalf("NewGroup = %v, want every problem reported", err)
-	}
-
-	for _, key := range []string{"/jobs_per_worker", "sleep", `"a,b"`, `"` + testGroupName + `"`} {
-		if !strings.Contains(err.Error(), key) {
-			t.Errorf("error %q does not name %s", err, key)
-		}
+	cfgErr, ok := errors.AsType[*devconfig.Error](err)
+	if !errors.Is(err, errInvalidGroup) || !ok || cfgErr.Pointer != devconfig.PointerJobsPerWorker ||
+		!strings.Contains(err.Error(), strconv.Quote(testGroupName)) {
+		t.Fatalf("NewGroup = %v, want the group named and Validate's error at %s", err, devconfig.PointerJobsPerWorker)
 	}
 }
 
@@ -139,7 +132,7 @@ func TestNewGroupDefaults(t *testing.T) {
 		t.Errorf("database group max time %d, want %d", database.maxTime, databaseMaxTime)
 	}
 
-	explicit := devconfig.Duration(0)
+	explicit := devconfig.Seconds(0)
 	none := newTestGroup(t, testConnection(DriverDatabase), func(g *devconfig.Group) { g.MaxTime = &explicit })
 
 	if none.maxTime != 0 {

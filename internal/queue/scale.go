@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -23,10 +22,7 @@ const (
 	crashPause = 30 * time.Second
 )
 
-var (
-	errInvalidGroup = errors.New("invalid queue group")
-	errQueueName    = errors.New("must be non-empty and free of commas")
-)
+var errInvalidGroup = errors.New("invalid queue group")
 
 // Group is one autoscaled set of workers sharing a list of queues, with every
 // setting checked and in the unit queue:work takes.
@@ -39,17 +35,21 @@ type Group struct {
 	poll          time.Duration
 	cooldown      int
 	memory        int
-	timeout       Seconds
+	timeout       devconfig.Seconds
 	tries         int
-	sleep         Seconds
-	maxTime       Seconds
+	sleep         devconfig.Seconds
+	maxTime       devconfig.Seconds
 }
 
-// NewGroup checks cfg with devconfig.Group.Validate and against what
-// queue:work takes, and resolves its defaults against conn: the connection's
-// own queue when cfg names none, and the driver's --max-time when cfg sets
-// none.
+// NewGroup checks cfg with devconfig.Group.Validate and resolves its
+// defaults against conn: the connection's own queue when cfg names none, and
+// the driver's --max-time when cfg sets none.
 func NewGroup(name string, cfg devconfig.Group, conn Connection) (Group, error) {
+	err := cfg.Validate()
+	if err != nil {
+		return Group{}, fmt.Errorf("%w %q: %w", errInvalidGroup, name, err)
+	}
+
 	group := Group{
 		name:          name,
 		queues:        cfg.Queues,
@@ -59,9 +59,9 @@ func NewGroup(name string, cfg devconfig.Group, conn Connection) (Group, error) 
 		poll:          time.Duration(cfg.Poll),
 		cooldown:      cfg.Cooldown,
 		memory:        cfg.Memory,
-		timeout:       0,
+		timeout:       cfg.Timeout,
 		tries:         cfg.Tries,
-		sleep:         0,
+		sleep:         cfg.Sleep,
 		maxTime:       conn.spec.defaultMaxTime,
 	}
 
@@ -69,29 +69,8 @@ func NewGroup(name string, cfg devconfig.Group, conn Connection) (Group, error) 
 		group.queues = []string{conn.queue}
 	}
 
-	errs := []error{cfg.Validate()}
-
-	seconds := func(key string, d devconfig.Duration) Seconds {
-		s, err := wholeSeconds(time.Duration(d))
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s %w", key, err))
-		}
-
-		return s
-	}
-
-	group.timeout = seconds("timeout", cfg.Timeout)
-	group.sleep = seconds("sleep", cfg.Sleep)
-
 	if cfg.MaxTime != nil {
-		group.maxTime = seconds("max_time", *cfg.MaxTime)
-	}
-
-	errs = append(errs, group.check()...)
-
-	err := errors.Join(errs...)
-	if err != nil {
-		return Group{}, fmt.Errorf("%w %q: %w", errInvalidGroup, name, err)
+		group.maxTime = *cfg.MaxTime
 	}
 
 	return group, nil
@@ -105,18 +84,6 @@ func (g Group) Queues() []string { return g.queues }
 
 // Poll is how often the group wants its backlog read.
 func (g Group) Poll() time.Duration { return g.poll }
-
-func (g Group) check() []error {
-	var errs []error
-
-	for _, queue := range g.queues {
-		if queue == "" || strings.Contains(queue, queueSeparator) {
-			errs = append(errs, fmt.Errorf("queue name %q: %w", queue, errQueueName))
-		}
-	}
-
-	return errs
-}
 
 // QueuesOf is every queue of groups once, in the order the groups list them.
 func QueuesOf(groups []Group) []string {
