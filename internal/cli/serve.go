@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -290,12 +291,11 @@ func (p servePlan) serve(ctx context.Context, out Output, feed stack.Feed) error
 	out.Statusf("serving with %s on %s%s%s, %s (%s)", p.profile.Name, httpScheme, p.options.Address(), workers,
 		changePhrase(p.profile.OnChange(watch.Code)), p.reason)
 
+	events := newEventSink(out)
 	command := p.command
-	command.onChange = serve.OnChange(p.reloader(out, func(err error) {
-		out.Statusf("%s: reload failed, restarting instead: %v", serveName, err)
-	}))
+	command.onChange = serve.OnChange(p.reloader(out, events.emit))
 
-	return command.run(ctx, out, feed)
+	return command.runEmitting(ctx, out, feed, events)
 }
 
 func (p servePlan) reloadOnChange(ctx context.Context, out Output, feed stack.Feed) error {
@@ -310,15 +310,15 @@ func (p servePlan) reloadOnChange(ctx context.Context, out Output, feed stack.Fe
 		answering.Wait()
 	}()
 
-	startErr := out.Event(partEvent(supervise.Started, serveName))
-	err := serve.WatchReload(ctx, feed.Changes, restarts, p.reloader(out, func(err error) {
-		out.Statusf("%s: reload failed: %v", serveName, err)
-	}))
+	events := newEventSink(out)
+	events.emit(partEvent(supervise.Started, serveName))
+	err := serve.WatchReload(ctx, feed.Changes, restarts, p.reloader(out, events.emit))
+	events.emit(partEvent(supervise.Stopped, serveName))
 
-	return errors.Join(startErr, err, out.Event(partEvent(supervise.Stopped, serveName)))
+	return errors.Join(err, events.err)
 }
 
-func (p servePlan) reloader(out Output, failed func(error)) serve.Reloader {
+func (p servePlan) reloader(out Output, events func(supervise.Event)) serve.Reloader {
 	var argv []string
 	if p.profile.Reload != nil {
 		argv = p.profile.Reload(p.options)
@@ -330,18 +330,12 @@ func (p servePlan) reloader(out Output, failed func(error)) serve.Reloader {
 	spec.Stderr = out.ChildStderr()
 
 	return serve.Reloader{
-		React: p.profile.OnChange,
-		Argv:  argv,
-		Run:   serve.GroupRunner(p.command.groups.start, spec, p.command.grace),
-		Report: func(paths []string, err error) {
-			if err != nil {
-				failed(err)
-
-				return
-			}
-
-			out.Statusf("%s: reloaded changed=%d", serveName, len(paths))
-		},
+		React:  p.profile.OnChange,
+		Argv:   argv,
+		Run:    serve.GroupRunner(p.command.groups.start, spec, p.command.grace),
+		Name:   p.command.name,
+		Now:    time.Now,
+		Events: events,
 	}
 }
 

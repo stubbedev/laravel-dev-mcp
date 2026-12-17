@@ -29,9 +29,13 @@ type Reloader struct {
 	// Run runs a command to completion and returns an error unless it
 	// succeeded.
 	Run func(ctx context.Context, argv []string) error
-	// Report is told the outcome of every reload: the changed paths that
-	// caused it and its error, nil on success.
-	Report func(paths []string, err error)
+	// Name names the server in events.
+	Name string
+	// Now is the time events are stamped with.
+	Now func() time.Time
+	// Events receives the outcome of every reload: a supervise.Reloaded or
+	// supervise.ReloadFailed event with its cause.
+	Events func(supervise.Event)
 }
 
 // OnChange is the supervise.Process OnChange of a server reloaded by
@@ -44,7 +48,7 @@ func OnChange(reloader Reloader) func(context.Context, watch.Batch, *procgroup.G
 		case Nothing:
 			return supervise.Ignore
 		case Reload:
-			if reloader.reload(ctx, batch.Paths) != nil {
+			if reloader.reload(ctx, supervise.ReasonChange, batch.Paths) != nil {
 				return supervise.Restart
 			}
 
@@ -70,7 +74,7 @@ func WatchReload(
 		case <-ctx.Done():
 			return nil
 		case done := <-restarts:
-			_ = reloader.reload(ctx, nil)
+			_ = reloader.reload(ctx, supervise.ReasonRequest, nil)
 
 			close(done)
 		case batch, open := <-changes:
@@ -100,17 +104,25 @@ func (r Reloader) onBatch(ctx context.Context, batch watch.Batch) error {
 	}
 
 	if r.React(watch.Classify(batch.Paths)) != Nothing {
-		_ = r.reload(ctx, batch.Paths)
+		_ = r.reload(ctx, supervise.ReasonChange, batch.Paths)
 	}
 
 	return nil
 }
 
-func (r Reloader) reload(ctx context.Context, paths []string) error {
+func (r Reloader) reload(ctx context.Context, reason supervise.Reason, paths []string) error {
 	err := r.run(ctx)
-	r.Report(paths, err)
+	if err != nil {
+		failed := supervise.NewEvent(r.Now(), supervise.ReloadFailed, r.Name).Because(reason, paths)
+		failed.ReloadError = err.Error()
+		r.Events(failed)
 
-	return err
+		return err
+	}
+
+	r.Events(supervise.NewEvent(r.Now(), supervise.Reloaded, r.Name).Because(reason, paths))
+
+	return nil
 }
 
 func (r Reloader) run(ctx context.Context) error {

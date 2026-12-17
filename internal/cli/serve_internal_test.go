@@ -134,11 +134,12 @@ func (a fakeApp) touch(t *testing.T, rel, content string) {
 }
 
 type eventLine struct {
-	Event supervise.Kind   `json:"event"`
-	Name  string           `json:"name"`
-	PID   int              `json:"pid"`
-	Paths []string         `json:"paths"`
-	Why   supervise.Reason `json:"reason"`
+	Event       supervise.Kind   `json:"event"`
+	Name        string           `json:"name"`
+	PID         int              `json:"pid"`
+	Paths       []string         `json:"paths"`
+	Why         supervise.Reason `json:"reason"`
+	ReloadError string           `json:"reload_error"`
 }
 
 func nextEvent(t *testing.T, live *liveRun) eventLine {
@@ -168,6 +169,34 @@ func requireRestartFor(t *testing.T, live *liveRun, path string) eventLine {
 	return event
 }
 
+func requireReloadFor(t *testing.T, live *liveRun, kind supervise.Kind, path string) {
+	t.Helper()
+
+	event := nextEvent(t, live)
+	if event.Event != kind || event.Name != serveName || event.Why != supervise.ReasonChange ||
+		!slices.Equal(event.Paths, []string{path}) || (event.ReloadError != "") != (kind == supervise.ReloadFailed) {
+		t.Fatalf("event %+v, want %s for %s; stderr: %s", event, kind, path, live.stderr)
+	}
+}
+
+func (a fakeApp) status(t *testing.T) []rundir.Part {
+	t.Helper()
+
+	got := a.run(t, jsonArg, statusName)
+	if got.exit != exitOK {
+		t.Fatalf("status exit = %d, want %d; stderr: %s", got.exit, exitOK, got.stderr)
+	}
+
+	var status rundir.Status
+
+	err := json.Unmarshal([]byte(got.stdout), &status)
+	if err != nil {
+		t.Fatalf("decode the status %q: %v", got.stdout, err)
+	}
+
+	return status.Parts()
+}
+
 func requireStarted(t *testing.T, live *liveRun, name string) eventLine {
 	t.Helper()
 
@@ -187,11 +216,11 @@ func TestServeSwooleReloadsCodeAndRestartsOnEnv(t *testing.T) {
 	requireStarted(t, live, serveName)
 
 	address := defaultHost + ":" + strconv.Itoa(port)
-	status := statusPrefix + "serving with octane (swoole) on http://" + address +
+	serving := statusPrefix + "serving with octane (swoole) on http://" + address +
 		", 2 workers, reload on change (laravel/octane in composer.lock, OCTANE_SERVER=swoole)\n"
 
-	if !strings.HasPrefix(live.stderr.String(), status) {
-		t.Fatalf("stderr %q does not start with the status line %q", live.stderr, status)
+	if !strings.HasPrefix(live.stderr.String(), serving) {
+		t.Fatalf("stderr %q does not start with the status line %q", live.stderr, serving)
 	}
 
 	app.awaitLog(t, fakeStarted, 1)
@@ -203,7 +232,13 @@ func TestServeSwooleReloadsCodeAndRestartsOnEnv(t *testing.T) {
 	}
 
 	app.touch(t, changedPath, "<?php\n")
-	app.awaitLog(t, fakeReloaded, 1)
+	requireReloadFor(t, live, supervise.Reloaded, changedPath)
+
+	status := app.status(t)
+	if len(status) != 1 || status[0].Reloads != 1 || status[0].Restarts != 0 ||
+		status[0].LastReloadReason != changedPath || status[0].LastReloadError != "" {
+		t.Fatalf("status parts %+v, want serve with one reload for %s and no restart", status, changedPath)
+	}
 
 	app.touch(t, laravel.DotEnv, "OCTANE_SERVER=swoole\nAPP_DEBUG=true\n")
 	requireRestartFor(t, live, laravel.DotEnv)
@@ -214,10 +249,6 @@ func TestServeSwooleReloadsCodeAndRestartsOnEnv(t *testing.T) {
 
 	if got := app.count(t, fakeReloaded); got != 1 {
 		t.Fatalf("%d reloads, want 1", got)
-	}
-
-	if !strings.Contains(live.stderr.String(), statusPrefix+serveName+": reloaded changed=1\n") {
-		t.Fatalf("stderr %q does not report the reload", live.stderr)
 	}
 }
 
@@ -252,7 +283,13 @@ func TestServeFailedReloadFallsBackToRestart(t *testing.T) {
 	requireStarted(t, live, serveName)
 
 	app.touch(t, changedPath, "<?php\n")
+	requireReloadFor(t, live, supervise.ReloadFailed, changedPath)
 	requireRestartFor(t, live, changedPath)
+
+	status := app.status(t)
+	if len(status) != 1 || status[0].Reloads != 0 || status[0].Restarts != 1 || status[0].LastReloadError == "" {
+		t.Fatalf("status parts %+v, want serve restarted after a failed reload", status)
+	}
 
 	if exit := live.stop(); exit != exitOK {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
@@ -260,10 +297,6 @@ func TestServeFailedReloadFallsBackToRestart(t *testing.T) {
 
 	if got := app.count(t, fakeReloaded); got != 1 {
 		t.Fatalf("%d reloads, want 1", got)
-	}
-
-	if !strings.Contains(live.stderr.String(), statusPrefix+serveName+": reload failed, restarting instead: ") {
-		t.Fatalf("stderr %q does not say the reload failed", live.stderr)
 	}
 }
 

@@ -48,8 +48,8 @@ func newStatusCmd(env *Env) *cobra.Command {
 	cmd.Use = statusName + " [--" + waitFlag + " [--" + timeoutFlag + " 60s]]"
 	cmd.Short = "Show what runs for the app and in which state"
 	cmd.Long = "Show every part that " + upName + ", " + serveName + ", " + queueName + ", " + wsName + " or " +
-		runName + " runs for the app, from another shell: its state, pid or workers, port, restarts and the " +
-		"reason of the last one. With --" + jsonFlag + ", the state of every running command.\n\n" +
+		runName + " runs for the app, from another shell: its state, pid or workers, port, restarts, reloads " +
+		"and the reason of the last restart or reload. With --" + jsonFlag + ", the state of every running command.\n\n" +
 		"Exits 0 when every part is running, 1 when a part is not, and 4 when nothing runs for the app.\n" +
 		"--" + waitFlag + " first waits until every part is running and every listening part accepts " +
 		"connections, and exits 5 after --" + timeoutFlag + "."
@@ -212,11 +212,12 @@ func writeStatus(w io.Writer, status rundir.Status) {
 func writeParts(w io.Writer, parts []rundir.Part) {
 	table := tabwriter.NewWriter(w, 0, 0, tableGap, ' ', 0)
 
-	_, _ = fmt.Fprintln(table, "NAME\tSTATE\tPID\tPORT\tRESTARTS\tLAST")
+	_, _ = fmt.Fprintln(table, "NAME\tSTATE\tPID\tPORT\tRESTARTS\tRELOADS\tLAST")
 
 	for _, part := range parts {
-		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%d\t%s\n",
-			part.Name, part.State, processColumn(part), orNone(part.Port), part.Restarts, lastColumn(part))
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%d\t%d\t%s\n",
+			part.Name, part.State, processColumn(part), orNone(part.Port), part.Restarts, part.Reloads,
+			lastColumn(part))
 	}
 
 	_ = table.Flush()
@@ -236,11 +237,21 @@ func lastColumn(part rundir.Part) string {
 		return part.Error
 	case !part.NextStartAt.IsZero():
 		return "next start " + part.NextStartAt.Format(time.RFC3339)
+	case part.LastReloadAt.After(part.LastRestartAt):
+		return reloadColumn(part)
 	case part.LastRestartReason != "":
 		return part.LastRestartReason
 	}
 
 	return noValue
+}
+
+func reloadColumn(part rundir.Part) string {
+	if part.LastReloadError != "" {
+		return "reload failed: " + part.LastReloadError
+	}
+
+	return "reloaded: " + part.LastReloadReason
 }
 
 func orNone(n int) string {

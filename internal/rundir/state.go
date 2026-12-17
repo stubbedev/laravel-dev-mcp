@@ -73,6 +73,10 @@ type Part struct {
 	Restarts          int       `json:"restarts,omitempty"`
 	LastRestartAt     time.Time `json:"last_restart_at,omitzero"`
 	LastRestartReason string    `json:"last_restart_reason,omitempty"`
+	Reloads           int       `json:"reloads,omitempty"`
+	LastReloadAt      time.Time `json:"last_reload_at,omitzero"`
+	LastReloadReason  string    `json:"last_reload_reason,omitempty"`
+	LastReloadError   string    `json:"last_reload_error,omitempty"`
 	ExitCode          *int      `json:"exit_code,omitempty"`
 	NextStartAt       time.Time `json:"next_start_at,omitzero"`
 	Error             string    `json:"error,omitempty"`
@@ -92,6 +96,10 @@ func Starting(name string) Part {
 		Restarts:          0,
 		LastRestartAt:     time.Time{},
 		LastRestartReason: "",
+		Reloads:           0,
+		LastReloadAt:      time.Time{},
+		LastReloadReason:  "",
+		LastReloadError:   "",
 		ExitCode:          nil,
 		NextStartAt:       time.Time{},
 		Error:             "",
@@ -110,6 +118,23 @@ func (p Part) Restart(pid int, at time.Time, reason string) Part {
 	p = p.Start(pid)
 	p.Restarts++
 	p.LastRestartAt, p.LastRestartReason = at, reason
+
+	return p
+}
+
+// Reload is p once its running server was reloaded in place at at, for
+// reason.
+func (p Part) Reload(at time.Time, reason string) Part {
+	p.Reloads++
+	p.LastReloadAt, p.LastReloadReason, p.LastReloadError = at, reason, ""
+
+	return p
+}
+
+// FailReload is p once reloading its running server at at, for reason,
+// failed with err.
+func (p Part) FailReload(at time.Time, reason, err string) Part {
+	p.LastReloadAt, p.LastReloadReason, p.LastReloadError = at, reason, err
 
 	return p
 }

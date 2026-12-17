@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,11 +18,15 @@ import (
 )
 
 const (
-	codePath  = "app/Http/Controllers/HomeController.php"
-	testWait  = 5 * time.Second
-	trueCmd   = "true"
-	envChange = ".env"
+	codePath   = "app/Http/Controllers/HomeController.php"
+	testWait   = 5 * time.Second
+	trueCmd    = "true"
+	envChange  = ".env"
+	serverName = "serve"
 )
+
+//nolint:gochecknoglobals // a fixed time; Go has no time constants
+var reloadedAt = time.Date(2026, time.December, 17, 12, 0, 0, 0, time.UTC)
 
 var (
 	errReloadFailed = errors.New("reload failed")
@@ -29,9 +34,9 @@ var (
 )
 
 type fakeReload struct {
-	runs    [][]string
-	reports []error
-	err     error
+	runs   [][]string
+	events []supervise.Event
+	err    error
 }
 
 func (f *fakeReload) reloader(react func(watch.Kind) Reaction, argv []string) Reloader {
@@ -47,7 +52,9 @@ func (f *fakeReload) reloader(react func(watch.Kind) Reaction, argv []string) Re
 
 			return f.err
 		},
-		Report: func(_ []string, err error) { f.reports = append(f.reports, err) },
+		Name:   serverName,
+		Now:    func() time.Time { return reloadedAt },
+		Events: func(event supervise.Event) { f.events = append(f.events, event) },
 	}
 }
 
@@ -80,7 +87,7 @@ func TestOnChange(t *testing.T) {
 	}
 
 	for _, test := range cases {
-		fake := &fakeReload{runs: nil, reports: nil, err: test.fail}
+		fake := &fakeReload{runs: nil, events: nil, err: test.fail}
 
 		var argv []string
 		if test.profile.Reload != nil {
@@ -88,9 +95,9 @@ func TestOnChange(t *testing.T) {
 		}
 
 		got := OnChange(fake.reloader(test.profile.OnChange, argv))(t.Context(), watchtest.Batch(test.paths...), nil)
-		if got != test.want || len(fake.runs) != test.reloads || len(fake.reports) != test.reloads {
-			t.Errorf("%s: action %d after %d reloads (%d reports), want %d after %d",
-				test.name, got, len(fake.runs), len(fake.reports), test.want, test.reloads)
+		if got != test.want || len(fake.runs) != test.reloads || len(fake.events) != test.reloads {
+			t.Errorf("%s: action %d after %d reloads (%d events), want %d after %d",
+				test.name, got, len(fake.runs), len(fake.events), test.want, test.reloads)
 
 			continue
 		}
@@ -100,8 +107,8 @@ func TestOnChange(t *testing.T) {
 				t.Errorf("%s: reload ran %q, want %q", test.name, ran, argv)
 			}
 
-			if !errors.Is(fake.reports[run], test.fail) {
-				t.Errorf("%s: reported %v, want %v", test.name, fake.reports[run], test.fail)
+			if want := reloadEvent(test.paths, test.fail); !reflect.DeepEqual(fake.events[run], want) {
+				t.Errorf("%s: event %+v, want %+v", test.name, fake.events[run], want)
 			}
 		}
 	}
@@ -110,12 +117,13 @@ func TestOnChange(t *testing.T) {
 func TestOnChangeWithoutReloadCommandRestarts(t *testing.T) {
 	t.Parallel()
 
-	fake := &fakeReload{runs: nil, reports: nil, err: nil}
+	fake := &fakeReload{runs: nil, events: nil, err: nil}
 	react := func(watch.Kind) Reaction { return Reload }
 
 	got := OnChange(fake.reloader(react, nil))(t.Context(), watchtest.Batch(codePath), nil)
-	if got != supervise.Restart || len(fake.runs) != 0 || len(fake.reports) != 1 || fake.reports[0] == nil {
-		t.Fatalf("action %d, runs %q, reports %v; want a reported failure and a restart", got, fake.runs, fake.reports)
+	if got != supervise.Restart || len(fake.runs) != 0 || len(fake.events) != 1 ||
+		fake.events[0].Kind != supervise.ReloadFailed {
+		t.Fatalf("action %d, runs %q, events %+v; want a failed reload and a restart", got, fake.runs, fake.events)
 	}
 }
 
@@ -127,7 +135,7 @@ func TestWatchReload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fake := &fakeReload{runs: nil, reports: nil, err: errReloadFailed}
+	fake := &fakeReload{runs: nil, events: nil, err: errReloadFailed}
 	changes := batches(codePath, envChange, laravel.ComposerLockFile)
 
 	err = WatchReload(t.Context(), changes, nil, fake.reloader(profile.OnChange, profile.Reload(testOptions())))
@@ -135,8 +143,8 @@ func TestWatchReload(t *testing.T) {
 		t.Fatalf("err = %v, want the closed change stream", err)
 	}
 
-	if len(fake.runs) != 2 || len(fake.reports) != 2 {
-		t.Fatalf("ran %q with reports %v, want two reloads that kept watching after failing", fake.runs, fake.reports)
+	if len(fake.runs) != 2 || len(fake.events) != 2 {
+		t.Fatalf("ran %q with events %+v, want two reloads that kept watching after failing", fake.runs, fake.events)
 	}
 }
 
@@ -144,7 +152,7 @@ func TestWatchReloadReloadsOnARestartRequest(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(t.Context())
-	fake := &fakeReload{runs: nil, reports: nil, err: nil}
+	fake := &fakeReload{runs: nil, events: nil, err: nil}
 	restarts := make(chan chan<- struct{})
 	finished := make(chan error, 1)
 
@@ -160,15 +168,15 @@ func TestWatchReloadReloadsOnARestartRequest(t *testing.T) {
 	cancel()
 
 	err := <-finished
-	if err != nil || len(fake.runs) != 1 {
-		t.Fatalf("err = %v, runs %q; want one reload", err, fake.runs)
+	if err != nil || len(fake.runs) != 1 || len(fake.events) != 1 || fake.events[0].Reason != supervise.ReasonRequest {
+		t.Fatalf("err = %v, runs %q, events %+v; want one reload on request", err, fake.runs, fake.events)
 	}
 }
 
 func TestWatchReloadStopsOnWatchError(t *testing.T) {
 	t.Parallel()
 
-	fake := &fakeReload{runs: nil, reports: nil, err: nil}
+	fake := &fakeReload{runs: nil, events: nil, err: nil}
 	changes := make(chan watch.Batch, 1)
 
 	changes <- watch.Batch{Paths: nil, At: time.Time{}, Err: errReloadFailed}
@@ -210,6 +218,18 @@ func TestGroupRunner(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > testWait {
 		t.Fatalf("a command past its deadline: err = %v after %v, want the deadline", err, time.Since(start))
 	}
+}
+
+func reloadEvent(paths []string, err error) supervise.Event {
+	if err == nil {
+		return supervise.NewEvent(reloadedAt, supervise.Reloaded, serverName).Because(supervise.ReasonChange, paths)
+	}
+
+	failed := supervise.NewEvent(reloadedAt, supervise.ReloadFailed, serverName).
+		Because(supervise.ReasonChange, paths)
+	failed.ReloadError = "reload with a " + reloadTimeout.String() + " limit: " + err.Error()
+
+	return failed
 }
 
 func batches(paths ...string) <-chan watch.Batch {

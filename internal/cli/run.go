@@ -265,6 +265,10 @@ func (c supervisedCommand) partAs(part rundir.Part) plannedPart {
 }
 
 func (c supervisedCommand) run(ctx context.Context, out Output, feed stack.Feed) error {
+	return c.runEmitting(ctx, out, feed, newEventSink(out))
+}
+
+func (c supervisedCommand) runEmitting(ctx context.Context, out Output, feed stack.Feed, events *eventSink) error {
 	spec := c.spec
 	spec.Stdout = out.ChildStdout()
 
@@ -275,8 +279,6 @@ func (c supervisedCommand) run(ctx context.Context, out Output, feed stack.Feed)
 		cancel()
 		answering.Wait()
 	}()
-
-	var eventErr error
 
 	runErr := supervise.Run(ctx, supervise.Process{
 		Name: c.name,
@@ -291,10 +293,23 @@ func (c supervisedCommand) run(ctx context.Context, out Output, feed stack.Feed)
 		OnChange: c.onChange,
 		Restarts: restarts,
 		Grace:    c.grace,
-		Events:   func(event supervise.Event) { eventErr = cmp.Or(eventErr, out.Event(event)) },
+		Events:   events.emit,
 	})
 
-	return errors.Join(runErr, eventErr)
+	return errors.Join(runErr, events.err)
+}
+
+type eventSink struct {
+	out Output
+	err error
+}
+
+func newEventSink(out Output) *eventSink {
+	return &eventSink{out: out, err: nil}
+}
+
+func (s *eventSink) emit(event supervise.Event) {
+	s.err = cmp.Or(s.err, s.out.Event(event))
 }
 
 // answered passes on each request of restarts as the channel to close once
@@ -338,16 +353,5 @@ func childSpec(env *Env, dir string, argv, extraEnv []string) procgroup.Spec {
 }
 
 func partEvent(kind supervise.Kind, name string) supervise.Event {
-	return supervise.Event{
-		Exit:    nil,
-		At:      time.Now().UTC(),
-		Kind:    kind,
-		Name:    name,
-		PID:     0,
-		Reason:  "",
-		Paths:   nil,
-		Delay:   0,
-		Crashes: 0,
-		Stderr:  nil,
-	}
+	return supervise.NewEvent(time.Now(), kind, name)
 }

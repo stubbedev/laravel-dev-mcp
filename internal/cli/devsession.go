@@ -224,7 +224,7 @@ func supervisedChange(event supervise.Event) func(rundir.Part) rundir.Part {
 		return func(part rundir.Part) rundir.Part { return part.Start(event.PID) }
 	case supervise.Restarted:
 		return func(part rundir.Part) rundir.Part {
-			return part.Restart(event.PID, event.At, restartReason(event))
+			return part.Restart(event.PID, event.At, event.Cause())
 		}
 	case supervise.Exited:
 		return func(part rundir.Part) rundir.Part { return part.Exit(event.Code) }
@@ -238,6 +238,12 @@ func supervisedChange(event supervise.Event) func(rundir.Part) rundir.Part {
 		}
 	case supervise.Stopped:
 		return rundir.Part.Stop
+	case supervise.Reloaded:
+		return func(part rundir.Part) rundir.Part { return part.Reload(event.At, event.Cause()) }
+	case supervise.ReloadFailed:
+		return func(part rundir.Part) rundir.Part {
+			return part.FailReload(event.At, event.Cause(), event.ReloadError)
+		}
 	}
 
 	return func(part rundir.Part) rundir.Part { return part }
@@ -268,12 +274,4 @@ func queueChange(event groupEvent) (partChange, bool) {
 	}
 
 	return partChange{name: "", apply: nil}, false
-}
-
-func restartReason(event supervise.Event) string {
-	if event.Reason == supervise.ReasonChange {
-		return strings.Join(event.Paths, ", ")
-	}
-
-	return string(event.Reason)
 }

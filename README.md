@@ -243,10 +243,11 @@ from any shell. Each command keeps its state file, control socket and a lock per
 part in `$XDG_STATE_HOME/laraveld/<app>-<hash>/` (default `~/.local/state`).
 
 - `status` shows every part: its state (`starting`, `running`, `backoff`,
-  `gave_up`, `stopped`), pid or workers, port, restarts and the reason of the
-  last one. It exits 0 when every part runs, 1 when one does not and 4 when
-  nothing runs. `--wait` first waits until every part runs and every listening
-  part accepts connections, and exits 5 after `--timeout` (1m).
+  `gave_up`, `stopped`), pid or workers, port, restarts, reloads and the reason
+  of the last restart or reload. It exits 0 when every part runs, 1 when one
+  does not and 4 when nothing runs. `--wait` first waits until every part runs
+  and every listening part accepts connections, and exits 5 after `--timeout`
+  (1m).
 - `logs [name]` shows the newest output of one part, or of every part prefixed
   with its name; each part keeps its newest 2 MiB. `-f` follows, `-n` sets the
   number of lines.
@@ -288,9 +289,11 @@ unset; `--plain` turns it off, and is the default when stdout is not a terminal.
 
 With `--json`, a result is one JSON document on stdout, a long-running command
 prints one JSON object per lifecycle event on stdout (its children's output
-goes to stderr), and an error is `{"error": {"code": "...", "message": "..."}}`
-on stderr. The exit codes and their `--json` error codes are listed under
-[Exit codes](docs/cli.md#exit-codes) in the reference.
+goes to stderr; a server reloaded in place adds `reloaded` and `reload_failed`
+events with the changed `paths` and the `reload_error`), and an error is
+`{"error": {"code": "...", "message": "..."}}` on stderr. The exit codes and
+their `--json` error codes are listed under [Exit codes](docs/cli.md#exit-codes)
+in the reference.
 
 ```sh
 # The URL serve listens on.

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"time"
 
 	"github.com/stubbedev/laraveld/internal/clock"
@@ -23,9 +22,8 @@ import (
 const HealthyUptime = 15 * time.Second
 
 const (
-	maxCrashes       = 5
-	stderrLines      = 20
-	maxReportedPaths = 5
+	maxCrashes  = 5
+	stderrLines = 20
 )
 
 //nolint:gochecknoglobals // a constant cause; Go has no struct constants
@@ -156,10 +154,8 @@ func (s *supervisor) starting(cause startCause) state {
 		s.group = group
 		s.startedAt = s.clock.Now()
 
-		started := s.event(cause.kind)
+		started := s.event(cause.kind).Because(cause.reason, cause.paths)
 		started.PID = group.PID()
-		started.Reason = cause.reason
-		started.Paths = cause.paths
 		s.emit(started)
 		s.answerRequests()
 
@@ -359,18 +355,7 @@ func (s *supervisor) shutdown(ctx context.Context) error {
 }
 
 func (s *supervisor) event(kind Kind) Event {
-	return Event{
-		Exit:    nil,
-		At:      s.clock.Now().UTC(),
-		Kind:    kind,
-		Name:    s.p.Name,
-		PID:     0,
-		Reason:  "",
-		Paths:   nil,
-		Delay:   0,
-		Crashes: 0,
-		Stderr:  nil,
-	}
+	return NewEvent(s.clock.Now(), kind, s.p.Name)
 }
 
 func (s *supervisor) emit(event Event) {
@@ -383,6 +368,6 @@ func changeCause(b watch.Batch) startCause {
 	return startCause{
 		kind:   Restarted,
 		reason: ReasonChange,
-		paths:  slices.Clone(b.Paths[:min(len(b.Paths), maxReportedPaths)]),
+		paths:  b.Paths,
 	}
 }

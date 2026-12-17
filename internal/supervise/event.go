@@ -3,6 +3,7 @@
 package supervise
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,12 @@ const (
 	GaveUp Kind = "gave_up"
 	// Stopped is emitted once, when Run returns.
 	Stopped Kind = "stopped"
+	// Reloaded is emitted when a running server was reloaded in place; Reason
+	// says why.
+	Reloaded Kind = "reloaded"
+	// ReloadFailed is emitted when reloading a running server failed;
+	// ReloadError says how, and Reason why it was reloaded.
+	ReloadFailed Kind = "reload_failed"
 )
 
 // Reason says why a process was restarted.
@@ -43,7 +50,10 @@ const (
 	ReasonRequest Reason = "request"
 )
 
-const decimalBase = 10
+const (
+	decimalBase      = 10
+	maxReportedPaths = 5
+)
 
 // Millis is a duration that encodes to JSON as whole milliseconds.
 type Millis time.Duration
@@ -94,15 +104,53 @@ func ErrorText(err error) string {
 type Event struct {
 	*Exit
 
-	At      time.Time `json:"at"`
-	Kind    Kind      `json:"event"`
-	Name    string    `json:"name"`
-	PID     int       `json:"pid,omitempty"`
-	Reason  Reason    `json:"reason,omitempty"`
-	Paths   []string  `json:"paths,omitempty"`
-	Delay   Millis    `json:"delay_ms,omitempty"`
-	Crashes int       `json:"crashes,omitempty"`
-	Stderr  []string  `json:"stderr,omitempty"`
+	At          time.Time `json:"at"`
+	Kind        Kind      `json:"event"`
+	Name        string    `json:"name"`
+	PID         int       `json:"pid,omitempty"`
+	Reason      Reason    `json:"reason,omitempty"`
+	Paths       []string  `json:"paths,omitempty"`
+	Delay       Millis    `json:"delay_ms,omitempty"`
+	Crashes     int       `json:"crashes,omitempty"`
+	ReloadError string    `json:"reload_error,omitempty"`
+	Stderr      []string  `json:"stderr,omitempty"`
+}
+
+// NewEvent is the event of kind of the process called name at at, without
+// any of the fields that depend on the kind.
+func NewEvent(at time.Time, kind Kind, name string) Event {
+	return Event{
+		Exit:        nil,
+		At:          at.UTC(),
+		Kind:        kind,
+		Name:        name,
+		PID:         0,
+		Reason:      "",
+		Paths:       nil,
+		Delay:       0,
+		Crashes:     0,
+		ReloadError: "",
+		Stderr:      nil,
+	}
+}
+
+// Because is e caused by reason: for ReasonChange, the changed paths, of which
+// it keeps the first few.
+func (e Event) Because(reason Reason, paths []string) Event {
+	e.Reason = reason
+	e.Paths = slices.Clone(paths[:min(len(paths), maxReportedPaths)])
+
+	return e
+}
+
+// Cause is why e happened as a status line or state file names it: the
+// changed paths for ReasonChange, else the reason.
+func (e Event) Cause() string {
+	if e.Reason == ReasonChange {
+		return strings.Join(e.Paths, ", ")
+	}
+
+	return string(e.Reason)
 }
 
 // String renders e as a status line, followed by one indented line per
@@ -140,6 +188,7 @@ func (e Event) String() string {
 	}
 
 	field("crashes", nonZero(e.Crashes))
+	field("reload_error", e.ReloadError)
 
 	for _, line := range e.Stderr {
 		out.WriteString("\n  | ")

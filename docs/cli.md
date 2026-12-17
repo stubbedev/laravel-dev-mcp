@@ -292,7 +292,7 @@ Flags:
 
 ## laraveld status
 
-Show every part that up, serve, queue, ws or run runs for the app, from another shell: its state, pid or workers, port, restarts and the reason of the last one. With --json, the state of every running command.
+Show every part that up, serve, queue, ws or run runs for the app, from another shell: its state, pid or workers, port, restarts, reloads and the reason of the last restart or reload. With --json, the state of every running command.
 
 Exits 0 when every part is running, 1 when a part is not, and 4 when nothing runs for the app.
 --wait first waits until every part is running and every listening part accepts connections, and exits 5 after --timeout.
