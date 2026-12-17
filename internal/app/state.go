@@ -135,7 +135,7 @@ func stateCache(ctx context.Context, proj *laravel.Project, args map[string]any)
 	}
 
 	store := cacheStore{name: name, config: proj.ConfigMap("cache.stores." + name)}
-	driver := cacheDriver(cmp.Or(laravel.ScalarString(store.config[keyDriver]), name))
+	driver := cacheDriver(cmp.Or(laravel.ScalarString(store.config[laravel.DriverKey]), name))
 	key := argString(args, stateArgKey)
 
 	switch driver {
@@ -147,7 +147,7 @@ func stateCache(ctx context.Context, proj *laravel.Project, args map[string]any)
 		return jsonResult(ctx, stateCacheFile(proj, store, key)), nil
 	default:
 		return jsonResult(ctx, map[string]any{
-			stateKeyStore: name, keyDriver: driver,
+			stateKeyStore: name, laravel.DriverKey: driver,
 			keyNote: "live inspection supported for redis, database, file stores only",
 		}), nil
 	}
@@ -165,7 +165,7 @@ func cachePrefix(proj *laravel.Project, store cacheStore) string {
 }
 
 func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
-	conn := cmp.Or(laravel.ScalarString(store.config[keyConnection]), stateDefaultName)
+	conn := cmp.Or(laravel.ScalarString(store.config[laravel.ConnectionKey]), stateDefaultName)
 	target := dbconn.RedisTarget(proj, conn)
 	prefix := dbconn.RedisPrefix(proj) + cachePrefix(proj, store)
 
@@ -176,7 +176,7 @@ func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStor
 	defer func() { _ = client.Close() }()
 
 	out := map[string]any{
-		stateKeyStore: store.name, keyDriver: cacheRedis, keyConnection: conn,
+		stateKeyStore: store.name, laravel.DriverKey: cacheRedis, laravel.ConnectionKey: conn,
 		"address": target.Addr, "db": target.DB, "key_prefix": prefix,
 	}
 	if key != "" {
@@ -232,7 +232,7 @@ func stateCacheDatabase(ctx context.Context, proj *laravel.Project, store cacheS
 		return toolResult{}, err
 	}
 
-	out := map[string]any{stateKeyStore: store.name, keyDriver: cacheDatabase, keyTable: read.table}
+	out := map[string]any{stateKeyStore: store.name, laravel.DriverKey: cacheDatabase, laravel.TableKey: read.table}
 	if read.filter == nil {
 		out["entries"] = rowsToMaps(res)
 
@@ -249,8 +249,8 @@ func stateCacheDatabase(ctx context.Context, proj *laravel.Project, store cacheS
 // keys when key is empty.
 func databaseCacheRead(store cacheStore, prefix, key string) tableRead {
 	read := tableRead{
-		conn:   laravel.ScalarString(store.config[keyConnection]),
-		table:  cmp.Or(laravel.ScalarString(store.config[keyTable]), stateDefaultName),
+		conn:   laravel.ScalarString(store.config[laravel.ConnectionKey]),
+		table:  cmp.Or(laravel.ScalarString(store.config[laravel.TableKey]), stateDefaultName),
 		filter: nil,
 		order:  sortKey{col: cacheKeyColumn, dir: sortAscending},
 		limit:  stateCacheSampleKeys,
@@ -284,7 +284,7 @@ func databaseCacheLookup(rows []map[string]any, candidates []string) map[string]
 func stateCacheFile(proj *laravel.Project, store cacheStore, key string) map[string]any {
 	dir := cmp.Or(laravel.ScalarString(store.config[keyPath]), proj.Path(storageDir, "framework", "cache", "data"))
 
-	out := map[string]any{stateKeyStore: store.name, keyDriver: cacheFile, keyPath: dir}
+	out := map[string]any{stateKeyStore: store.name, laravel.DriverKey: cacheFile, keyPath: dir}
 	if key == "" {
 		out["files"] = countFiles(dir)
 		out[keyNote] = "pass a key to read its value"
@@ -323,9 +323,9 @@ func fileCachePath(dir, key string) string {
 // ── queue ────────────────────────────────────────────────────────────────────
 
 func stateQueue(ctx context.Context, proj *laravel.Project, args map[string]any) (toolResult, error) {
-	conn := queue.ConnectionName(proj, argString(args, keyConnection))
+	conn := queue.ConnectionName(proj, argString(args, laravel.ConnectionKey))
 	driver := cmp.Or(queue.DriverOf(proj, conn), queue.Driver(conn))
-	out := map[string]any{keyConnection: conn, keyDriver: driver}
+	out := map[string]any{laravel.ConnectionKey: conn, laravel.DriverKey: driver}
 
 	switch driver {
 	case queue.DriverDatabase, queue.DriverRedis:
@@ -379,18 +379,29 @@ func stateFailedJobs(ctx context.Context, proj *laravel.Project) map[string]any 
 // the null, file and dynamodb drivers, else the database table queue.failed
 // names, on its database connection (the default one when unset).
 func failedJobsRead(config map[string]any) (tableRead, error) {
-	rawDriver, hasDriver := config[keyDriver]
+	rawDriver, hasDriver := config[laravel.DriverKey]
 	driver := failedDriver(laravel.ScalarString(rawDriver))
-	table := laravel.ScalarString(config[keyTable])
+	table := laravel.ScalarString(config[laravel.TableKey])
 
 	switch {
 	case hasDriver && (rawDriver == nil || driver == failedNull), driver == failedFile, driver == failedDynamoDB:
 		return tableRead{}, fmt.Errorf("%w: %s.%s is %q",
-			errFailedNotInDatabase, failedJobsConfigKey, keyDriver, cmp.Or(driver, failedNull))
+			errFailedNotInDatabase, failedJobsConfigKey, laravel.DriverKey, cmp.Or(driver, failedNull))
 	case table == "" && driver == failedDatabaseUUIDs:
-		return tableRead{}, fmt.Errorf("%s.%s is %q: %w", failedJobsConfigKey, keyDriver, driver, errFailedNoTable)
+		return tableRead{}, fmt.Errorf(
+			"%s.%s is %q: %w",
+			failedJobsConfigKey,
+			laravel.DriverKey,
+			driver,
+			errFailedNoTable,
+		)
 	case table == "":
-		return tableRead{}, fmt.Errorf("%w: %s.%s is not set", errFailedNotInDatabase, failedJobsConfigKey, keyTable)
+		return tableRead{}, fmt.Errorf(
+			"%w: %s.%s is not set",
+			errFailedNotInDatabase,
+			failedJobsConfigKey,
+			laravel.TableKey,
+		)
 	default:
 		return tableRead{
 			conn:   laravel.ScalarString(config[keyDatabase]),

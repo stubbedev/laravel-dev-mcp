@@ -3,6 +3,8 @@ package app
 import (
 	"reflect"
 	"testing"
+
+	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
 func TestChannelLogPaths(t *testing.T) {
@@ -10,12 +12,15 @@ func TestChannelLogPaths(t *testing.T) {
 
 	channels := map[string]any{
 		string(logStack): map[string]any{
-			keyDriver:  string(logStack),
-			"channels": []any{string(logSingle), string(logDaily)},
+			laravel.DriverKey: string(logStack),
+			"channels":        []any{string(logSingle), string(logDaily)},
 		},
-		string(logSingle): map[string]any{keyDriver: string(logSingle), keyPath: "/app/storage/logs/laravel.log"},
-		string(logDaily):  map[string]any{keyDriver: string(logDaily), keyPath: "/app/storage/logs/app.log"},
-		"syslog":          map[string]any{keyDriver: "syslog"},
+		string(logSingle): map[string]any{
+			laravel.DriverKey: string(logSingle),
+			keyPath:           "/app/storage/logs/laravel.log",
+		},
+		string(logDaily): map[string]any{laravel.DriverKey: string(logDaily), keyPath: "/app/storage/logs/app.log"},
+		"syslog":         map[string]any{laravel.DriverKey: "syslog"},
 	}
 
 	got := channelLogPaths(channels, string(logStack), map[string]bool{})
@@ -39,8 +44,8 @@ func TestChannelLogPathsCycle(t *testing.T) {
 
 	// A stack that references itself must terminate.
 	channels := map[string]any{
-		"stack":  map[string]any{keyDriver: string(logStack), "channels": []any{"stack", "single"}},
-		"single": map[string]any{keyDriver: string(logSingle), keyPath: "/x/laravel.log"},
+		"stack":  map[string]any{laravel.DriverKey: string(logStack), "channels": []any{"stack", "single"}},
+		"single": map[string]any{laravel.DriverKey: string(logSingle), keyPath: "/x/laravel.log"},
 	}
 
 	got := channelLogPaths(channels, "stack", map[string]bool{})

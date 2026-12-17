@@ -23,7 +23,6 @@ const (
 	appEnvKey           = "app.env"
 	defaultAppEnv       = "production"
 	horizonQueue        = "queue"
-	horizonConnection   = "connection"
 	horizonMaxProcesses = "maxProcesses"
 	horizonMinProcesses = "minProcesses"
 	horizonMemory       = "memory"
@@ -288,12 +287,12 @@ type supervisorOption func(target *supervisor, value any) error
 
 func supervisorOptions() map[string]supervisorOption {
 	return map[string]supervisorOption{
-		horizonQueue:        supervisorField(func(s *supervisor) *[]string { return &s.group.Queues }, horizonQueues),
-		horizonConnection:   supervisorField(func(s *supervisor) *string { return &s.connection }, horizonString),
-		horizonMaxProcesses: supervisorField(func(s *supervisor) *int { return &s.group.Max }, horizonInt),
-		horizonMinProcesses: supervisorField(func(s *supervisor) *int { return &s.group.Min }, horizonInt),
-		horizonMemory:       supervisorField(func(s *supervisor) *int { return &s.group.Memory }, horizonInt),
-		horizonMaxTries:     supervisorField(func(s *supervisor) *int { return &s.group.Tries }, horizonInt),
+		horizonQueue:          supervisorField(func(s *supervisor) *[]string { return &s.group.Queues }, horizonQueues),
+		laravel.ConnectionKey: supervisorField(func(s *supervisor) *string { return &s.connection }, horizonString),
+		horizonMaxProcesses:   supervisorField(func(s *supervisor) *int { return &s.group.Max }, horizonInt),
+		horizonMinProcesses:   supervisorField(func(s *supervisor) *int { return &s.group.Min }, horizonInt),
+		horizonMemory:         supervisorField(func(s *supervisor) *int { return &s.group.Memory }, horizonInt),
+		horizonMaxTries:       supervisorField(func(s *supervisor) *int { return &s.group.Tries }, horizonInt),
 		horizonTimeout: supervisorField(
 			func(s *supervisor) *devconfig.Seconds { return &s.group.Timeout },
 			horizonSeconds,

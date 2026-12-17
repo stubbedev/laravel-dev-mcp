@@ -71,7 +71,7 @@ func connectionsFromConfig(ctx context.Context, proj *laravel.Project) (map[stri
 // connectionsFromEnv is the fallback: the active connection from .env.
 func connectionsFromEnv(proj *laravel.Project) map[string]any {
 	settings := dbconn.EnvSettings(proj, "")
-	conn := laravel.ScalarString(settings[keyDriver])
+	conn := laravel.ScalarString(settings[laravel.DriverKey])
 
 	return map[string]any{
 		"default":     conn,
@@ -112,14 +112,14 @@ func dbSchema(ctx context.Context, req *mcp.CallToolRequest, args map[string]any
 		return toolResult{}, err
 	}
 
-	sqlDB, err := dbconn.OpenPinged(ctx, proj, argString(args, keyConnection))
+	sqlDB, err := dbconn.OpenPinged(ctx, proj, argString(args, laravel.ConnectionKey))
 	if err != nil {
 		return toolResult{}, fmt.Errorf("open the database: %w", err)
 	}
 
 	defer func() { _ = sqlDB.Close() }()
 
-	if table := argString(args, keyTable); table != "" {
+	if table := argString(args, laravel.TableKey); table != "" {
 		detail, describeErr := describeTableWithPrefix(ctx, sqlDB, table)
 		if describeErr != nil {
 			return toolResult{}, describeErr
@@ -184,7 +184,7 @@ func dbQuery(ctx context.Context, req *mcp.CallToolRequest, args map[string]any)
 		return toolResult{}, err
 	}
 
-	sqlDB, err := dbconn.OpenPinged(ctx, proj, argString(args, keyConnection))
+	sqlDB, err := dbconn.OpenPinged(ctx, proj, argString(args, laravel.ConnectionKey))
 	if err != nil {
 		return toolResult{}, fmt.Errorf("open the database: %w", err)
 	}

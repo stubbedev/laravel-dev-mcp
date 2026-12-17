@@ -286,7 +286,7 @@ func isSlowQuery(content any) bool {
 func telescopeConn(p *laravel.Project, args map[string]any) string {
 	configured, _ := p.LookupConfigString("telescope.storage.database.connection")
 
-	return cmp.Or(argString(args, keyConnection), configured)
+	return cmp.Or(argString(args, laravel.ConnectionKey), configured)
 }
 
 func telescopePrune(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (toolResult, error) {

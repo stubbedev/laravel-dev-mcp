@@ -342,9 +342,21 @@ func phpArraySet(target any, path []string, val any) any {
 // configKeySep separates the segments of a dotted config key.
 const configKeySep = "."
 
-// PrefixKey is the setting of a cache store or a database connection that
-// sets the prefix of its keys or of its tables.
-const PrefixKey = "prefix"
+// Settings of the entries of a config array (a database or queue connection,
+// a cache store, a log channel, the failed-job store, a Horizon supervisor).
+const (
+	// PrefixKey is the setting of a cache store or a database connection that
+	// sets the prefix of its keys or of its tables.
+	PrefixKey = "prefix"
+	// DriverKey is the setting that names the driver an entry uses.
+	DriverKey = "driver"
+	// ConnectionKey is the setting that names the database, Redis or queue
+	// connection an entry uses.
+	ConnectionKey = "connection"
+	// TableKey is the setting that names the database table an entry stores
+	// its rows in.
+	TableKey = "table"
+)
 
 // configFile is one file LoadConfiguration::getConfigurationFiles loads: its
 // key, the directory path below config/ and the base name joined by dots, and

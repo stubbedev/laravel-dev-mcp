@@ -62,7 +62,7 @@ func TestConfigMergesThePublishedConfigOverThePackagesAtTheTopLevelOnly(t *testi
 		"horizon.use":        redisConnection,
 		"horizon.middleware": []any{"web"},
 		"horizon.defaults": map[string]any{
-			emailsQueue: map[string]any{"connection": redisConnection, "queue": []any{emailsQueue}},
+			emailsQueue: map[string]any{laravel.ConnectionKey: redisConnection, "queue": []any{emailsQueue}},
 		},
 		"horizon.waits": map[string]any{"redis:emails": int64(30)},
 		"horizon.environments.local.supervisor-1.maxProcesses": int64(3),

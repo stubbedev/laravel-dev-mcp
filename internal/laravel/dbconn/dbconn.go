@@ -65,7 +65,6 @@ const (
 
 // Connection settings keys in config/database.php.
 const (
-	keyDriver   = "driver"
 	keyHost     = "host"
 	keyPort     = "port"
 	keyDatabase = "database"
@@ -91,7 +90,7 @@ type DB struct {
 // variables.
 func Open(ctx context.Context, proj *laravel.Project, connection string) (*DB, error) {
 	settings := resolveSettings(ctx, proj, connection)
-	driver := normalizeDriver(laravel.ScalarString(settings[keyDriver]))
+	driver := normalizeDriver(laravel.ScalarString(settings[laravel.DriverKey]))
 
 	var (
 		sqlDB  *sql.DB
@@ -269,12 +268,12 @@ func EnvSettings(proj *laravel.Project, connection string) map[string]any {
 	}
 
 	return map[string]any{
-		keyDriver:   conn,
-		keyHost:     proj.EnvOr("DB_HOST", ""),
-		keyPort:     proj.EnvOr("DB_PORT", ""),
-		keyDatabase: proj.EnvOr("DB_DATABASE", ""),
-		keyUsername: proj.EnvOr("DB_USERNAME", ""),
-		keyPassword: proj.EnvOr("DB_PASSWORD", ""),
+		laravel.DriverKey: conn,
+		keyHost:           proj.EnvOr("DB_HOST", ""),
+		keyPort:           proj.EnvOr("DB_PORT", ""),
+		keyDatabase:       proj.EnvOr("DB_DATABASE", ""),
+		keyUsername:       proj.EnvOr("DB_USERNAME", ""),
+		keyPassword:       proj.EnvOr("DB_PASSWORD", ""),
 	}
 }
 

@@ -56,8 +56,6 @@ const DefaultConnectionKey = "queue.default"
 const (
 	connectionEnv  = "QUEUE_CONNECTION"
 	connectionsKey = "queue.connections."
-	keyDriver      = "driver"
-	keyConnection  = "connection"
 	keyRetryAfter  = "retry_after"
 	keyQueue       = "queue"
 	// defaultQueue is the queue Laravel pushes to when a connection names
@@ -137,7 +135,7 @@ func ConnectionName(p *laravel.Project, configured string) string {
 // DriverOf is the driver of the app's queue connection called name; empty
 // when the app does not configure it.
 func DriverOf(p *laravel.Project, name string) Driver {
-	return Driver(laravel.ScalarString(connectionConfig(p, name)[keyDriver]))
+	return Driver(laravel.ScalarString(connectionConfig(p, name)[laravel.DriverKey]))
 }
 
 // Queued reports whether a job pushed on the connection called name waits
@@ -165,7 +163,7 @@ type Connection struct {
 // supports its driver.
 func LoadConnection(p *laravel.Project, name string) (Connection, error) {
 	cfg := connectionConfig(p, name)
-	driver := Driver(laravel.ScalarString(cfg[keyDriver]))
+	driver := Driver(laravel.ScalarString(cfg[laravel.DriverKey]))
 
 	spec, ok := specOf(driver)
 	if !ok {

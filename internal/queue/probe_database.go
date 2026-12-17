@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	keyTable = "table"
 	// defaultJobsTable is the table Laravel's database queue uses when the
 	// connection names none.
 	defaultJobsTable = "jobs"
@@ -23,12 +22,12 @@ const (
 // DatabaseConnection is the database connection a database queue's table
 // lives on; empty means the app's default connection.
 func (c Connection) DatabaseConnection() string {
-	return laravel.ScalarString(c.config[keyConnection])
+	return laravel.ScalarString(c.config[laravel.ConnectionKey])
 }
 
 // JobsTable is a database queue's table, without the connection's prefix.
 func (c Connection) JobsTable() string {
-	return cmp.Or(laravel.ScalarString(c.config[keyTable]), defaultJobsTable)
+	return cmp.Or(laravel.ScalarString(c.config[laravel.TableKey]), defaultJobsTable)
 }
 
 // queryCloser is the slice of a database handle the probe uses.

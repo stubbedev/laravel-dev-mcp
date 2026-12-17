@@ -56,7 +56,7 @@ func TestStateQueueCountsDelayedRedisJobsDueByTheClockAsPending(t *testing.T) {
 
 	proj := laraveltest.New(t, dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
-	res, err := stateQueue(stateCallAt(t, now), proj, map[string]any{keyConnection: string(queue.DriverRedis)})
+	res, err := stateQueue(stateCallAt(t, now), proj, map[string]any{laravel.ConnectionKey: string(queue.DriverRedis)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +168,8 @@ func runStateQueue(t *testing.T, proj *laravel.Project, connection string) state
 	t.Helper()
 
 	res, err := stateQueue(stateCallAt(t, stateNow()), proj, map[string]any{
-		keyConnection: connection,
-		keyQueue:      testOtherQueue + "," + testDefaultQueue,
+		laravel.ConnectionKey: connection,
+		keyQueue:              testOtherQueue + "," + testDefaultQueue,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -293,35 +293,43 @@ func failedJobsReadCases() []failedJobsReadCase {
 	return []failedJobsReadCase{
 		{
 			name:    "null driver",
-			config:  map[string]any{keyDriver: nil, keyTable: testFailedTable},
+			config:  map[string]any{laravel.DriverKey: nil, laravel.TableKey: testFailedTable},
 			wantErr: errFailedNotInDatabase,
 		},
 		{
 			name:    "'null' driver",
-			config:  map[string]any{keyDriver: string(failedNull), keyTable: testFailedTable},
+			config:  map[string]any{laravel.DriverKey: string(failedNull), laravel.TableKey: testFailedTable},
 			wantErr: errFailedNotInDatabase,
 		},
-		{name: "file driver", config: map[string]any{keyDriver: string(failedFile)}, wantErr: errFailedNotInDatabase},
+		{
+			name:    "file driver",
+			config:  map[string]any{laravel.DriverKey: string(failedFile)},
+			wantErr: errFailedNotInDatabase,
+		},
 		{
 			name:    "dynamodb driver",
-			config:  map[string]any{keyDriver: string(failedDynamoDB)},
+			config:  map[string]any{laravel.DriverKey: string(failedDynamoDB)},
 			wantErr: errFailedNotInDatabase,
 		},
-		{name: "no table", config: map[string]any{keyDriver: testFailedDriver}, wantErr: errFailedNotInDatabase},
+		{
+			name:    "no table",
+			config:  map[string]any{laravel.DriverKey: testFailedDriver},
+			wantErr: errFailedNotInDatabase,
+		},
 		{
 			name:    "uuids without table",
-			config:  map[string]any{keyDriver: string(failedDatabaseUUIDs)},
+			config:  map[string]any{laravel.DriverKey: string(failedDatabaseUUIDs)},
 			wantErr: errFailedNoTable,
 		},
 		{name: "no queue.failed", config: nil, wantErr: errFailedNotInDatabase},
 		{
 			name:    "database driver",
-			config:  map[string]any{keyDriver: testFailedDriver, keyTable: testFailedTable},
+			config:  map[string]any{laravel.DriverKey: testFailedDriver, laravel.TableKey: testFailedTable},
 			wantErr: nil,
 		},
 		{
 			name:    "no driver",
-			config:  map[string]any{keyTable: testFailedTable, keyDatabase: testFailedConn},
+			config:  map[string]any{laravel.TableKey: testFailedTable, keyDatabase: testFailedConn},
 			wantErr: nil,
 		},
 	}
@@ -563,12 +571,12 @@ type stateQueryPlanCase struct {
 func stateQueryPlanCases(t *testing.T) []stateQueryPlanCase {
 	t.Helper()
 
-	failedRead, err := failedJobsRead(map[string]any{keyTable: testFailedTable})
+	failedRead, err := failedJobsRead(map[string]any{laravel.TableKey: testFailedTable})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	store := cacheStore{name: testCacheTable, config: map[string]any{keyTable: testCacheTable}}
+	store := cacheStore{name: testCacheTable, config: map[string]any{laravel.TableKey: testCacheTable}}
 
 	count, err := countQuery(dbconn.SQLite, testFailedTable, failedRead.order, stateFailedCountLimit)
 	if err != nil {

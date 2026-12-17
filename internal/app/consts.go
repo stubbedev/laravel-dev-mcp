@@ -65,12 +65,9 @@ const (
 
 // Keys shared by tool results and the config maps they are built from.
 const (
-	keyNote       = "note"
-	keyDriver     = "driver"
-	keyDatabase   = "database"
-	keyPassword   = "password"
-	keyPath       = "path"
-	keyConnection = "connection"
-	keyQueue      = "queue"
-	keyTable      = "table"
+	keyNote     = "note"
+	keyDatabase = "database"
+	keyPassword = "password"
+	keyPath     = "path"
+	keyQueue    = "queue"
 )

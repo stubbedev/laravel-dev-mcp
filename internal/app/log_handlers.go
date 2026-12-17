@@ -78,7 +78,7 @@ func channelLogPaths(channels map[string]any, name string, seen map[string]bool)
 		return nil
 	}
 
-	switch logDriver(laravel.ScalarString(channel[keyDriver])) {
+	switch logDriver(laravel.ScalarString(channel[laravel.DriverKey])) {
 	case logSingle, logDaily:
 		if path, ok := channel[keyPath].(string); ok && path != "" {
 			return []string{path}

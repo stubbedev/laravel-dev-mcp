@@ -22,7 +22,7 @@ const (
 )
 
 func syncConnection() map[string]any {
-	return map[string]any{"driver": syncQueue}
+	return map[string]any{laravel.DriverKey: syncQueue}
 }
 
 func skeleton(t *testing.T, files laraveltest.Files) *laravel.Project {
@@ -95,7 +95,7 @@ return [
 		"queue.connections.sync":            syncConnection(),
 		"queue.connections.database.driver": databaseQueue,
 		"queue.connections.database.table":  "app_jobs",
-		"queue.batching":                    map[string]any{"table": "app_batches"},
+		"queue.batching":                    map[string]any{laravel.TableKey: "app_batches"},
 		failedTableKey:                      failedJobsTable,
 	})
 

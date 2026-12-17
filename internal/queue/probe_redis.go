@@ -73,7 +73,7 @@ func (k RedisKeys) ListPattern() string {
 
 // RedisTarget is the redis server a redis queue's lists live on.
 func (c Connection) RedisTarget(p *laravel.Project) resp.Target {
-	return dbconn.RedisTarget(p, cmp.Or(laravel.ScalarString(c.config[keyConnection]), defaultRedisConnection))
+	return dbconn.RedisTarget(p, cmp.Or(laravel.ScalarString(c.config[laravel.ConnectionKey]), defaultRedisConnection))
 }
 
 func openRedisProbe(p *laravel.Project, conn Connection) *redisProbe {
