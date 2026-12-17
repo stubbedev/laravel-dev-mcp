@@ -30,15 +30,15 @@ var (
 // Options selects what Start watches.
 type Options struct {
 	// Root is the app root that Include and Exclude are relative to.
-	Root string
+	Root string `json:"root"`
 	// Include lists paths relative to Root; directories are watched
 	// recursively. A path that does not exist yet is picked up once it appears.
-	Include []string
+	Include []string `json:"include"`
 	// Exclude lists path prefixes relative to Root and "*suffix" patterns such
 	// as "*.log". An excluded directory holds no watch.
-	Exclude []string
+	Exclude []string `json:"exclude"`
 	// Debounce is the quiet period that ends a batch; zero means 150ms.
-	Debounce time.Duration
+	Debounce time.Duration `json:"debounce"`
 }
 
 // LaravelDefaults holds the include and exclude lists for a Laravel app; set
@@ -211,7 +211,7 @@ func (w *watcher) run(ctx context.Context) {
 
 	err = errors.Join(err, w.source.Close())
 	if err != nil {
-		deliver(w.out, Batch{Paths: paths, Err: err})
+		Deliver(w.out, Batch{Paths: paths, Err: err})
 	}
 }
 
@@ -230,7 +230,7 @@ func (w *watcher) watchEvents(ctx context.Context) ([]string, error) {
 
 			changed.add(paths)
 		case <-changed.fire:
-			deliver(w.out, changed.take())
+			Deliver(w.out, changed.take())
 		}
 	}
 }
@@ -276,7 +276,10 @@ func (p *pending) stop() {
 	}
 }
 
-func deliver(out chan Batch, batch Batch) {
+// Deliver sends batch on out, a channel of capacity one with this caller as
+// its only sender, without waiting: a batch the receiver has not taken yet
+// absorbs it.
+func Deliver(out chan Batch, batch Batch) {
 	select {
 	case out <- batch:
 		return

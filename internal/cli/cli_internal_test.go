@@ -24,6 +24,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/testfs"
+	"github.com/stubbedev/laraveld/internal/watchshare"
 	"github.com/stubbedev/laraveld/version"
 )
 
@@ -104,7 +105,16 @@ func testHost(
 
 			return nil
 		},
+		spawnWatcher: spawnWatcherInProcess,
 	}
+}
+
+func spawnWatcherInProcess(req watchshare.Request) (<-chan error, error) {
+	exited := make(chan error, 1)
+
+	go func() { exited <- watchshare.Serve(context.Background(), req, watchshare.Linger) }()
+
+	return exited, nil
 }
 
 // shortTempDir is a temporary directory short enough for control sockets

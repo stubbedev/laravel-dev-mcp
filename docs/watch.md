@@ -12,6 +12,17 @@ asks it for as little as it can:
   changes over 100ms into one wakeup. The first eight excluded directories are
   left out by the kernel itself; laraveld filters the rest.
 
+## One watcher per app
+
+Every command running for an app shares one watcher: `serve`, `ws`, `queue`
+and `run`, each started on its own (for example by a process manager), cost
+the OS one set of watches, not one each. The first command to need it starts
+`laraveld __watch` in a session of its own; the others subscribe to it over a
+unix socket in the app's control socket directory. It exits 2s after its last
+subscriber has gone, and the next command to start starts it again. Commands
+with a different watch set, such as `run --watch app`, get a watcher of their
+own. Its errors are in `watcher.<key>.log` in the app's state directory.
+
 ## Limits
 
 On Linux, a very large app, or many apps at once, can run out of inotify

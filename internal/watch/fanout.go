@@ -22,7 +22,7 @@ func Fanout(batches <-chan Batch, n int) []<-chan Batch {
 
 		for batch := range batches {
 			for _, out := range outs {
-				deliver(out, batch)
+				Deliver(out, batch)
 			}
 		}
 	}()

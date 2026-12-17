@@ -17,6 +17,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/procgroup"
 	"github.com/stubbedev/laraveld/internal/reaper"
+	"github.com/stubbedev/laraveld/internal/watchshare"
 )
 
 const signalBuffer = 2
@@ -36,6 +37,7 @@ type host struct {
 	groups         *groupSet
 	clock          clock.Clock
 	openURL        opener
+	spawnWatcher   watchshare.Spawner
 }
 
 // Main runs laraveld with args (the arguments after the program name) on the
@@ -66,6 +68,7 @@ func Main(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 		groups:         groups,
 		clock:          clock.System{},
 		openURL:        openInBrowser,
+		spawnWatcher:   spawnWatcher,
 	}, signals)
 
 	err := groups.close()

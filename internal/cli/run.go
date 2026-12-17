@@ -24,6 +24,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/supervise"
 	"github.com/stubbedev/laraveld/internal/watch"
+	"github.com/stubbedev/laraveld/internal/watchshare"
 	"github.com/stubbedev/laraveld/version"
 )
 
@@ -237,7 +238,7 @@ func runPart(ctx context.Context, env *Env, run partRun) error {
 
 			base := env.Output()
 
-			changes, err := run.watching.start(ctx, run.root)
+			changes, err := run.watching.start(ctx, env, run.root)
 			if err != nil {
 				return err
 			}
@@ -275,17 +276,45 @@ func (w *watchSwitch) of(app loadedApp) watchSet {
 	return app.watching()
 }
 
-func (w watchSet) start(ctx context.Context, root string) (<-chan watch.Batch, error) {
+// start subscribes to the watcher every command running for the app at root
+// with the same watch set shares, starting it when none runs.
+func (w watchSet) start(ctx context.Context, env *Env, root string) (<-chan watch.Batch, error) {
 	if w.include == nil {
 		return nil, nil //nolint:nilnil // a nil channel is the feed of a part that does not watch, as stack.Feed documents
 	}
 
-	changes, err := watch.Start(ctx, watch.Options{
-		Root:     root,
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the app root %s: %w", root, err)
+	}
+
+	options := watch.Options{
+		Root:     resolved,
 		Include:  w.include,
 		Exclude:  w.exclude,
 		Debounce: watch.LaravelDefaults.Debounce,
-	})
+	}
+
+	home, err := rundir.StateHome(env.process.getenv)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // rundir says what it looked for
+	}
+
+	dir, err := rundir.Dir(home, resolved)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // rundir names the root
+	}
+
+	place, err := rundir.Watcher(dir, watchshare.Key(options))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // rundir names the socket
+	}
+
+	changes, err := watchshare.Subscribe(
+		ctx,
+		watchshare.Request{Options: options, Place: place},
+		env.process.spawnWatcher,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("watch %s: %w", root, err)
 	}

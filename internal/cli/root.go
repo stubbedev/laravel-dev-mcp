@@ -47,6 +47,7 @@ func newRootCmd(env *Env) *cobra.Command {
 	root.AddCommand(newMCPCmd(env))
 	root.AddCommand(newQueueCmd(env))
 	root.AddCommand(newReapCmd(env))
+	root.AddCommand(newWatcherCmd())
 	root.AddCommand(newRestartCmd(env))
 	root.AddCommand(newRunCmd(env))
 	root.AddCommand(newServeCmd(env))
