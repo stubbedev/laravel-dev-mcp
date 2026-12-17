@@ -6,7 +6,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const stateZombie = 5
+const (
+	stateZombie = 5
+	flagExiting = 0x2000
+)
 
 func groupLive(pgid int) (bool, error) {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid)
@@ -28,7 +31,7 @@ func processLive(pid int) (bool, error) {
 
 func anyLive(procs []unix.KinfoProc) bool {
 	for _, proc := range procs {
-		if proc.Proc.P_stat != stateZombie {
+		if proc.Proc.P_stat != stateZombie && proc.Proc.P_flag&flagExiting == 0 {
 			return true
 		}
 	}
