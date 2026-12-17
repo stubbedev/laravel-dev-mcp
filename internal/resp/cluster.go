@@ -135,6 +135,10 @@ func (c *Cluster) Close() error {
 	return errors.Join(errs...)
 }
 
+// Seeds are the nodes the cluster is reached through, and their
+// credentials.
+func (c *Cluster) Seeds() ClusterSeeds { return c.seeds }
+
 // String names the cluster by its seeds.
 func (c *Cluster) String() string {
 	return "redis cluster " + strings.Join(c.seeds.Addrs, ",")

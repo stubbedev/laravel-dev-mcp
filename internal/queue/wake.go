@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
 	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/rundir"
 )
@@ -58,15 +60,16 @@ type WakeDeps struct {
 }
 
 // Wake announces pushes to a set of redis queues as they happen, from the
-// server's keyspace notifications, so a caller polls when there is work
-// rather than on a fixed beat.
+// keyspace notifications of every primary that holds them, so a caller polls
+// when there is work rather than on a fixed beat.
 type Wake struct {
-	target    resp.Target
-	pattern   string
-	queues    []string
-	byChannel map[string]int
-	deps      WakeDeps
-	wakes     chan []string
+	store      resp.Store
+	keyPattern string
+	queues     []string
+	byKey      map[string]int
+	claimed    map[string]resp.Target
+	deps       WakeDeps
+	wakes      chan []string
 }
 
 // NewWake returns the wake source for queues of conn, or false when conn's
@@ -80,31 +83,31 @@ func NewWake(p *laravel.Project, conn Connection, queues []string, deps WakeDeps
 }
 
 func openRedisWake(p *laravel.Project, conn Connection, queues []string, deps WakeDeps) *Wake {
-	return wakeOn(conn.RedisTarget(p), NewRedisKeys(p), queues, deps)
+	return wakeOn(conn.redisStore(p), NewRedisKeys(p), queues, deps)
 }
 
-func wakeOn(target resp.Target, keys RedisKeys, queues []string, deps WakeDeps) *Wake {
-	channel := resp.KeyspaceChannel(target.DB)
+func wakeOn(store resp.Store, keys RedisKeys, queues []string, deps WakeDeps) *Wake {
 	unique := make([]string, 0, len(queues))
-	byChannel := make(map[string]int, channelsPerQueue*len(queues))
+	byKey := make(map[string]int, channelsPerQueue*len(queues))
 
 	for _, queue := range queues {
 		if slices.Contains(unique, queue) {
 			continue
 		}
 
-		byChannel[channel+keys.List(queue)] = len(unique)
-		byChannel[channel+keys.Delayed(queue)] = len(unique)
+		byKey[keys.List(queue)] = len(unique)
+		byKey[keys.Delayed(queue)] = len(unique)
 		unique = append(unique, queue)
 	}
 
 	return &Wake{
-		target:    target,
-		pattern:   channel + keys.ListPattern(),
-		queues:    unique,
-		byChannel: byChannel,
-		deps:      deps,
-		wakes:     make(chan []string, 1),
+		store:      store,
+		keyPattern: keys.ListPattern(),
+		queues:     unique,
+		byKey:      byKey,
+		claimed:    map[string]resp.Target{},
+		deps:       deps,
+		wakes:      make(chan []string, 1),
 	}
 }
 
@@ -115,23 +118,35 @@ func wakeOn(target resp.Target, keys RedisKeys, queues []string, deps WakeDeps) 
 // holds up the subscription.
 func (w *Wake) Wakes() <-chan []string { return w.wakes }
 
-// Run turns keyspace notifications on where the server allows it, subscribes,
-// and delivers wakes until ctx ends; then it returns nil. A lost subscription
-// is made again after clock.Backoff, counted afresh once a subscription was
-// made. When the server refuses to turn the notifications on, Run returns an
-// error wrapping ErrWakeUnavailable whose message names the setting to
-// enable, and WakeDeps without Claims made by rundir.NewClaims fail it with
-// rundir.ErrNoClaims. Before it returns, Run releases its claim on the
-// notifications, which turns them back off when no other laraveld needs them.
+// Run turns keyspace notifications on where each primary allows it,
+// subscribes to every primary, since a server announces only the pushes to
+// its own keys, and delivers wakes until ctx ends; then it returns nil. A
+// lost subscription is made again, on the primaries as they are then, after
+// clock.Backoff, counted afresh once a subscription was made. When a server
+// refuses to turn the notifications on, Run returns an error wrapping
+// ErrWakeUnavailable whose message names the setting to enable; a redis
+// config laraveld cannot connect with fails it with dbconn.ErrRedisConfig,
+// and WakeDeps without Claims made by rundir.NewClaims with
+// rundir.ErrNoClaims. Before it returns, Run releases its claims on the
+// notifications, which turns them back off where no other laraveld needs
+// them.
 func (w *Wake) Run(ctx context.Context) error {
 	err := w.watch(ctx)
-	if errors.Is(err, rundir.ErrNoClaims) {
-		return err
+	if !errors.Is(err, rundir.ErrNoClaims) {
+		w.release(ctx)
 	}
 
-	w.release(ctx)
+	closeErr := w.store.Close()
+	if closeErr != nil {
+		w.deps.Lost(fmt.Errorf("close the connections to find the redis primaries: %w", closeErr))
+	}
 
 	return err
+}
+
+func fatal(err error) bool {
+	return errors.Is(err, ErrWakeUnavailable) || errors.Is(err, rundir.ErrNoClaims) ||
+		errors.Is(err, dbconn.ErrRedisConfig)
 }
 
 func (w *Wake) watch(ctx context.Context) error {
@@ -139,7 +154,7 @@ func (w *Wake) watch(ctx context.Context) error {
 
 	for {
 		err := w.subscribe(ctx)
-		if errors.Is(err, ErrWakeUnavailable) || errors.Is(err, rundir.ErrNoClaims) {
+		if fatal(err) {
 			return err
 		}
 
@@ -169,25 +184,69 @@ func (w *Wake) watch(ctx context.Context) error {
 	}
 }
 
-func (w *Wake) subscribe(ctx context.Context) error {
-	err := w.enableNotifications(ctx)
+func (w *Wake) subscribe(ctx context.Context) (err error) {
+	primaries, err := w.store.Primaries(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("find the redis primaries: %w", err)
 	}
 
-	sub, err := resp.PSubscribe(ctx, w.target, w.pattern)
-	if err != nil {
-		return fmt.Errorf("subscribe to queue pushes: %w", err)
+	for _, target := range primaries {
+		w.claimed[target.Addr] = target
+
+		err = w.enableNotifications(ctx, target)
+		if err != nil {
+			return err
+		}
+	}
+
+	subs := make([]subscription, 0, len(primaries))
+
+	defer func() {
+		for _, sub := range subs {
+			err = errors.Join(err, sub.Close())
+		}
+	}()
+
+	for _, target := range primaries {
+		channel := resp.KeyspaceChannel(target.DB)
+
+		sub, subErr := resp.PSubscribe(ctx, target, channel+w.keyPattern)
+		if subErr != nil {
+			return fmt.Errorf("subscribe to queue pushes: %w", subErr)
+		}
+
+		subs = append(subs, subscription{Subscription: sub, channel: channel})
 	}
 
 	w.publish(w.queues)
 
-	err = w.listen(ctx, sub)
-
-	return errors.Join(fmt.Errorf("%w (%s): %w", errListened, w.target.Addr, err), sub.Close())
+	return fmt.Errorf("%w (%s): %w", errListened, addrsOf(primaries), w.listen(ctx, subs))
 }
 
-func (w *Wake) listen(ctx context.Context, sub *resp.Subscription) error {
+// subscription is a subscription to the keyspace notifications of one
+// server, whose channels are channel followed by a key.
+type subscription struct {
+	*resp.Subscription
+
+	channel string
+}
+
+// keyEvent is an event the server announced on a key.
+type keyEvent struct {
+	key   string
+	event string
+}
+
+func addrsOf(targets []resp.Target) string {
+	addrs := make([]string, len(targets))
+	for i, target := range targets {
+		addrs[i] = target.Addr
+	}
+
+	return strings.Join(addrs, ", ")
+}
+
+func (w *Wake) listen(ctx context.Context, subs []subscription) error {
 	ctx, cancel := context.WithCancel(ctx)
 
 	var receiving sync.WaitGroup
@@ -195,10 +254,12 @@ func (w *Wake) listen(ctx context.Context, sub *resp.Subscription) error {
 	defer receiving.Wait()
 	defer cancel()
 
-	messages := make(chan resp.Message)
-	failed := make(chan error, 1)
+	events := make(chan keyEvent)
+	failed := make(chan error, len(subs))
 
-	receiving.Go(func() { receive(ctx, sub, messages, failed) })
+	for _, sub := range subs {
+		receiving.Go(func() { receive(ctx, sub, events, failed) })
+	}
 
 	window := pushWindow{pushed: make([]bool, len(w.queues)), fire: nil, stop: func() bool { return false }}
 	defer func() { window.stop() }()
@@ -211,9 +272,9 @@ func (w *Wake) listen(ctx context.Context, sub *resp.Subscription) error {
 			w.publish(w.selected(window.pushed))
 
 			return err
-		case msg := <-messages:
-			queue, watched := w.byChannel[msg.Channel]
-			if watched && isPush(msg.Payload) {
+		case pushed := <-events:
+			queue, watched := w.byKey[pushed.key]
+			if watched && isPush(pushed.event) {
 				window.note(queue, w.deps.Clock)
 			}
 		case <-window.fire:
@@ -243,7 +304,7 @@ func (p *pushWindow) close() {
 	p.fire = nil
 }
 
-func receive(ctx context.Context, sub *resp.Subscription, messages chan<- resp.Message, failed chan<- error) {
+func receive(ctx context.Context, sub subscription, events chan<- keyEvent, failed chan<- error) {
 	for {
 		msg, err := sub.Receive(ctx)
 		if err != nil {
@@ -252,8 +313,13 @@ func receive(ctx context.Context, sub *resp.Subscription, messages chan<- resp.M
 			return
 		}
 
+		key, onKey := strings.CutPrefix(msg.Channel, sub.channel)
+		if !onKey {
+			continue
+		}
+
 		select {
-		case messages <- msg:
+		case events <- keyEvent{key: key, event: msg.Payload}:
 		case <-ctx.Done():
 			return
 		}
@@ -303,19 +369,25 @@ func (w *Wake) publish(queues []string) {
 	}
 }
 
-func (w *Wake) enableNotifications(ctx context.Context) (err error) {
-	setting := w.setting()
+func (w *Wake) enableNotifications(ctx context.Context, target resp.Target) (err error) {
+	setting := &keyspaceSetting{target: target, conn: nil}
 	defer func() { err = errors.Join(err, setting.Close()) }()
 
-	return w.deps.Claims.Raise(ctx, w.target.Addr, setting, withAllFlags) //nolint:wrapcheck // Raise names the endpoint
+	return w.deps.Claims.Raise(ctx, target.Addr, setting, withAllFlags) //nolint:wrapcheck // Raise names the endpoint
 }
 
 func (w *Wake) release(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
 
-	setting := w.setting()
-	rel, err := w.deps.Claims.Release(ctx, w.target.Addr, setting)
+	for _, addr := range slices.Sorted(maps.Keys(w.claimed)) {
+		w.releaseOn(ctx, w.claimed[addr])
+	}
+}
+
+func (w *Wake) releaseOn(ctx context.Context, target resp.Target) {
+	setting := &keyspaceSetting{target: target, conn: nil}
+	rel, err := w.deps.Claims.Release(ctx, target.Addr, setting)
 
 	err = errors.Join(err, setting.Close())
 	if err != nil {
@@ -334,10 +406,6 @@ func (w *Wake) release(ctx context.Context) {
 
 func withAllFlags(current string) string {
 	return current + missingFlags(current)
-}
-
-func (w *Wake) setting() *keyspaceSetting {
-	return &keyspaceSetting{target: w.target, conn: nil}
 }
 
 // keyspaceSetting is a server's NotifyKeyspaceEvents, read and changed over a

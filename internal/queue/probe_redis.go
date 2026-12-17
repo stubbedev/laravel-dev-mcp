@@ -26,8 +26,6 @@ const (
 	// redisCmdsPerQueue is how many commands redisCommands sends for each
 	// queue.
 	redisCmdsPerQueue = redisCounts + 1
-	// redisTransactionCmds is MULTI and EXEC around the per-queue commands.
-	redisTransactionCmds = 2
 )
 
 var errRedisReply = errors.New("unexpected redis reply")
@@ -37,10 +35,9 @@ var errRedisReply = errors.New("unexpected redis reply")
 // job becomes due, and the reserved sorted set queues:<q>:reserved scored by
 // the time a reservation expires (reserved at + retry_after).
 type redisProbe struct {
-	target resp.Target
-	keys   RedisKeys
-	cut    cutoffs
-	conn   *resp.Conn
+	store resp.Store
+	keys  RedisKeys
+	cut   cutoffs
 }
 
 // RedisKeys names a project's redis queue keys.
@@ -71,82 +68,71 @@ func (k RedisKeys) ListPattern() string {
 	return resp.GlobEscape(k.List("")) + "*"
 }
 
-// RedisTarget is the redis server a redis queue's lists live on.
+// RedisTarget is the redis server a redis queue's lists live on, when they
+// live on one server.
 func (c Connection) RedisTarget(p *laravel.Project) resp.Target {
-	return dbconn.RedisTarget(p, cmp.Or(laravel.ScalarString(c.config[laravel.ConnectionKey]), defaultRedisConnection))
+	return dbconn.RedisTarget(p, c.redisConnection())
 }
+
+func (c Connection) redisConnection() string {
+	return cmp.Or(laravel.ScalarString(c.config[laravel.ConnectionKey]), defaultRedisConnection)
+}
+
+//nolint:ireturn // a standalone server or a cluster, as the app configures the connection
+func (c Connection) redisStore(p *laravel.Project) resp.Store {
+	store, err := dbconn.RedisStore(p, c.redisConnection())
+	if err != nil {
+		return failedStore{err: err}
+	}
+
+	return store
+}
+
+// failedStore is a redis connection whose config laraveld cannot connect
+// with: every call fails with why.
+type failedStore struct {
+	err error
+}
+
+func (f failedStore) Transact(context.Context, [][]string) ([]any, error) { return nil, f.err }
+
+func (f failedStore) Primaries(context.Context) ([]resp.Target, error) { return nil, f.err }
+
+func (failedStore) Close() error { return nil }
 
 func openRedisProbe(p *laravel.Project, conn Connection) *redisProbe {
-	return &redisProbe{
-		target: conn.RedisTarget(p),
-		keys:   NewRedisKeys(p),
-		cut:    conn.cut,
-		conn:   nil,
-	}
+	return &redisProbe{store: conn.redisStore(p), keys: NewRedisKeys(p), cut: conn.cut}
 }
 
-// Depths sends every queue's counts in one MULTI/EXEC transaction, pipelined
-// in a single round trip, so all numbers come from one instant of the store.
+// Depths reads every queue's counts in as few MULTI/EXEC transactions as the
+// store allows, so the numbers of one hash slot come from one instant: on a
+// single server one transaction in a single round trip, on a cluster one per
+// hash slot, pipelined per primary.
 func (r *redisProbe) Depths(ctx context.Context, queues []string, now time.Time) ([]Depth, error) {
 	if len(queues) == 0 {
 		return []Depth{}, nil
 	}
 
-	replies, err := r.do(ctx, redisCommands(r.keys, queues, r.cut, now))
+	results, err := r.store.Transact(ctx, redisCommands(r.keys, queues, r.cut, now))
 	if err != nil {
-		return nil, fmt.Errorf("read redis queue depths (%s): %w", r.target.Addr, err)
+		return nil, fmt.Errorf("read redis queue depths: %w", err)
 	}
 
-	return redisDepths(queues, replies)
+	return redisDepths(queues, results)
 }
 
-// Close closes the connection, if one is open.
+// Close closes the store's connections.
 func (r *redisProbe) Close() error {
-	if r.conn == nil {
-		return nil
-	}
-
-	err := r.conn.Close()
-	r.conn = nil
-
+	err := r.store.Close()
 	if err != nil {
-		return fmt.Errorf("close the redis queue connection (%s): %w", r.target.Addr, err)
+		return fmt.Errorf("close the redis queue connection: %w", err)
 	}
 
 	return nil
 }
 
-// do runs cmds on the open connection, dialing when there is none. A broken
-// connection is replaced once.
-func (r *redisProbe) do(ctx context.Context, cmds [][]string) ([]resp.Reply, error) {
-	var stale error
-
-	if r.conn != nil {
-		replies, err := r.conn.Do(ctx, cmds...)
-		if err == nil {
-			return replies, nil
-		}
-
-		stale = errors.Join(err, r.Close())
-	}
-
-	conn, err := resp.Dial(ctx, r.target)
-	if err != nil {
-		return nil, errors.Join(stale, err)
-	}
-
-	replies, err := conn.Do(ctx, cmds...)
-	if err != nil {
-		return nil, errors.Join(stale, err, conn.Close())
-	}
-
-	r.conn = conn
-
-	return replies, nil
-}
-
-// redisCommands builds MULTI, five counts and the next due time per queue,
-// EXEC. Per queue:
+// redisCommands builds five counts and the next due time per queue. Per
+// queue:
 //
 //	LLEN          <list>                           ready
 //	ZCOUNT        <list>:delayed  -inf  <now>      due (Laravel migrates score <= now)
@@ -162,8 +148,7 @@ func redisCommands(keys RedisKeys, queues []string, cut cutoffs, now time.Time) 
 	nowScore := strconv.FormatInt(now.Unix(), 10)
 	liveScore := strconv.FormatInt(cut.liveAfter(now)+int64(cut.retryAfter/time.Second), 10)
 
-	cmds := make([][]string, 0, len(queues)*redisCmdsPerQueue+redisTransactionCmds)
-	cmds = append(cmds, []string{resp.CommandMulti})
+	cmds := make([][]string, 0, len(queues)*redisCmdsPerQueue)
 
 	for _, queue := range queues {
 		list, delayed := keys.List(queue), keys.Delayed(queue)
@@ -189,22 +174,11 @@ func redisCommands(keys RedisKeys, queues []string, cut cutoffs, now time.Time) 
 		)
 	}
 
-	return append(cmds, []string{resp.CommandExec})
+	return cmds
 }
 
-// redisDepths reads the replies to redisCommands.
-func redisDepths(queues []string, replies []resp.Reply) ([]Depth, error) {
-	for _, reply := range replies {
-		if reply.Err != nil {
-			return nil, reply.Err
-		}
-	}
-
-	results, ok := replies[len(replies)-1].Value.([]any)
-	if !ok || len(results) != len(queues)*redisCmdsPerQueue {
-		return nil, fmt.Errorf("%w to EXEC: %v", errRedisReply, replies[len(replies)-1].Value)
-	}
-
+// redisDepths reads the results of redisCommands.
+func redisDepths(queues []string, results []any) ([]Depth, error) {
 	out := make([]Depth, len(queues))
 	for index, queue := range queues {
 		depth, err := redisDepth(queue, results[index*redisCmdsPerQueue:(index+1)*redisCmdsPerQueue])

@@ -59,7 +59,9 @@ func startWakeClaiming(t *testing.T, addr string, clk clock.Clock, claims rundir
 	target := resp.Target{Addr: addr, Username: "", Password: "", DB: 0}
 
 	return runWake(t, clk, claims, func(deps WakeDeps) *Wake {
-		return wakeOn(target, RedisKeys{prefix: testRedisPrefix}, append(watchedQueues(), testQueue), deps)
+		store := resp.NewStandalone(target)
+
+		return wakeOn(store, RedisKeys{prefix: testRedisPrefix}, append(watchedQueues(), testQueue), deps)
 	})
 }
 
