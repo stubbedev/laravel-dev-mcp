@@ -234,7 +234,11 @@ func configValue(ctx context.Context, req *mcp.CallToolRequest, args map[string]
 		return toolResult{}, err
 	}
 
-	key := argString(args, "key")
+	return projectConfigValue(ctx, proj, argString(args, "key"))
+}
+
+// projectConfigValue is the config tool's answer for key in proj.
+func projectConfigValue(ctx context.Context, proj *laravel.Project, key string) (toolResult, error) {
 	if key == "" {
 		return configListing(ctx, proj,
 			"Pass a dotted key, e.g. \"app.name\" or \"database.connections\", "+
@@ -243,10 +247,10 @@ func configValue(ctx context.Context, req *mcp.CallToolRequest, args map[string]
 
 	static, err := proj.Config(key)
 	if errors.Is(err, fs.ErrNotExist) {
-		// No such config file: the same answer as an unset key, plus what
-		// does exist so the next call can get it right.
+		paths := laravel.ConfigFilePaths(configFileOf(key))
+
 		return configListing(ctx, proj,
-			fmt.Sprintf("config(%q) is not set: there is no config/%s.php.", key, configFileOf(key))), nil
+			fmt.Sprintf("config(%q) is not set: neither %s nor %s exists.", key, paths.App, paths.Framework)), nil
 	}
 
 	if err != nil {
@@ -296,10 +300,10 @@ func resolveLossyConfig(
 	}
 
 	return static, fmt.Sprintf(
-		"Read statically: config/%s.php uses dynamic constructs or PHP syntax newer than 8.1, "+
+		"Read statically: %s uses dynamic constructs or PHP syntax newer than 8.1, "+
 			"so parts of this value may be missing. PHP could not resolve it (%v); "+
 			"make sure `php` runs in the app ("+devconfig.PHPEnv+") for the exact value.",
-		configFileOf(key),
+		laravel.ConfigFilePaths(configFileOf(key)).App,
 		phpErr,
 	)
 }
