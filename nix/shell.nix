@@ -17,6 +17,7 @@
         # Development workflow
         git # Version control
         gh # GitHub CLI
+        nodejs_24
       ];
 
       shellHook = ''
