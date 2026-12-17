@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,6 +83,7 @@ type queuePlan struct {
 	starts  *groupSet
 	grace   time.Duration
 	wake    bool
+	claims  rundir.Claims
 	clock   clock.Clock
 }
 
@@ -300,6 +302,16 @@ func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (
 		command = laravel.ArtisanCommand(app.php)
 	}
 
+	stateHome, err := rundir.StateHome(env.process.getenv)
+	if err != nil {
+		return queuePlan{}, fmt.Errorf("locate the state directory: %w", err)
+	}
+
+	claims, err := rundir.NewClaims(stateHome, os.Getpid())
+	if err != nil {
+		return queuePlan{}, fmt.Errorf("record keyspace notification claims: %w", err)
+	}
+
 	workers := queue.Workers{Command: command, Connection: conn, EnvName: env.EnvName()}
 	spec := childSpec(env, app.root, nil, nil)
 	spec.Env = workers.Env(spec.Env)
@@ -312,6 +324,7 @@ func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (
 		starts:  env.process.groups,
 		grace:   req.grace,
 		wake:    req.wake,
+		claims:  claims,
 		clock:   env.process.clock,
 	}, nil
 }
@@ -393,6 +406,13 @@ func (o *queueOutput) wakeLost(err error) {
 }
 
 func (o *queueOutput) wakeRecovered() { o.forget(&o.wake) }
+
+func (o *queueOutput) wakeReleased(msg string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	o.status.Statusf("%s: %s", queueName, msg)
+}
 
 func (o *queueOutput) wakeUnavailable(err error) {
 	o.mu.Lock()
@@ -588,7 +608,7 @@ func (p queuePlan) newWake(out *queueOutput) (*queue.Wake, bool) {
 	}
 
 	return queue.NewWake(p.project, p.workers.Connection, queue.QueuesOf(p.groups),
-		queue.WakeDeps{Clock: p.clock, Lost: out.wakeLost})
+		queue.WakeDeps{Clock: p.clock, Lost: out.wakeLost, Claims: p.claims, Released: out.wakeReleased})
 }
 
 func (p queuePlan) poller(probe queue.Probe, runs []*groupRun, out *queueOutput, idled <-chan struct{}) *poller {
