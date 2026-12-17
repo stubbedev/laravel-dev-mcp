@@ -118,6 +118,11 @@
           "description": "A command run on change instead of managing a server process.",
           "minItems": 1,
           "format": "laraveld-command"
+        },
+        "lazy": {
+          "type": "boolean",
+          "description": "Start the server on its first connection, stop it after idle.",
+          "default": false
         }
       },
       "description": "The app's web server.",
@@ -219,16 +224,16 @@
                 "type": "string",
                 "description": "queue:work --max-time; unset: none, or 60s for database queues.",
                 "format": "go-duration-seconds"
-              }
-            },
-            "additionalProperties": false
-          }
-        }
               },
               "verbose": {
                 "type": "boolean",
                 "description": "queue:work -v, naming each job's id, connection and queue.",
                 "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "description": "Queue workers, autoscaled per group.",
       "additionalProperties": false
@@ -247,6 +252,11 @@
           "description": "A custom websocket server command; {host} and {port} are replaced.",
           "minItems": 1,
           "format": "laraveld-command"
+        },
+        "lazy": {
+          "type": "boolean",
+          "description": "Start the server on its first connection, stop it after idle.",
+          "default": false
         }
       },
       "description": "The websocket server.",
@@ -266,7 +276,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The command to run.",
+            "description": "The command to run; {host} and {port} are replaced.",
             "minItems": 1,
             "format": "laraveld-command"
           },
@@ -280,10 +290,20 @@
           },
           "env": {
             "type": "object",
-            "description": "Extra environment variables.",
+            "description": "Extra environment variables; {host} and {port} are replaced in their values.",
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "port": {
+            "type": "integer",
+            "description": "The port the process listens on, also in $PORT; required with lazy.",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "lazy": {
+            "type": "boolean",
+            "description": "Start the process on its first connection, stop it after idle."
           }
         },
         "required": [
@@ -291,6 +311,12 @@
         ],
         "additionalProperties": false
       }
+    },
+    "idle": {
+      "type": "string",
+      "description": "How long a lazy part runs without an open connection before it is stopped.",
+      "default": "10m",
+      "format": "go-duration"
     }
   },
   "$id": "https://raw.githubusercontent.com/stubbedev/laraveld/master/schemas/laraveld.schema.json",

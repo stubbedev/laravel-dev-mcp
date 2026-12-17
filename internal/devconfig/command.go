@@ -96,7 +96,7 @@ func (c *Command) UnmarshalJSON(raw []byte) error {
 
 // Expand returns the command with every {host} and {port} replaced.
 func (c Command) Expand(host string, port int) Command {
-	replacer := strings.NewReplacer(placeholderHost, host, placeholderPort, strconv.Itoa(port))
+	replacer := placeholders(host, port)
 
 	expanded := make(Command, len(c))
 	for i, arg := range c {
@@ -104,4 +104,12 @@ func (c Command) Expand(host string, port int) Command {
 	}
 
 	return expanded
+}
+
+func hasPlaceholder(arg string) bool {
+	return strings.Contains(arg, placeholderHost) || strings.Contains(arg, placeholderPort)
+}
+
+func placeholders(host string, port int) *strings.Replacer {
+	return strings.NewReplacer(placeholderHost, host, placeholderPort, strconv.Itoa(port))
 }

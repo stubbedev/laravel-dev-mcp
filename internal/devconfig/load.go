@@ -34,6 +34,7 @@ var (
 	errUnknownKey   = errors.New("unknown key")
 	errWrongType    = errors.New("wrong type")
 	errBelowMinimum = errors.New("is less than the minimum")
+	errAboveMaximum = errors.New("is more than the maximum")
 	errUnknownValue = errors.New("unknown value")
 	errTooFewItems  = errors.New("too few items")
 	errMisnamed     = errors.New("misnamed configuration file")
@@ -125,6 +126,11 @@ func Load(root, envName string) (Config, []string, error) {
 		}
 
 		err = validateGroups(cfg.Queue.Groups, src)
+		if err != nil {
+			return Config{}, nil, err
+		}
+
+		err = cfg.check(src)
 		if err != nil {
 			return Config{}, nil, err
 		}
@@ -300,6 +306,8 @@ func reword(schema *jsonschema.Schema, value any, err error) error {
 		return fmt.Errorf("%w: got %s, want %s", errWrongType, describeValue(value), wantedTypes(schema))
 	case keywordMinimum:
 		return fmt.Errorf("%v %w %s", value, errBelowMinimum, strconv.FormatFloat(*schema.Minimum, 'f', -1, 64))
+	case keywordMaximum:
+		return fmt.Errorf("%v %w %s", value, errAboveMaximum, strconv.FormatFloat(*schema.Maximum, 'f', -1, 64))
 	case keywordEnum:
 		return fmt.Errorf("%w %q; valid values: %s", errUnknownValue, value, enumValues(schema))
 	case keywordMinItems:

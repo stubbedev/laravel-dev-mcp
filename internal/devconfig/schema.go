@@ -33,11 +33,13 @@ const (
 	formatDuration    = "go-duration"
 	formatSeconds     = "go-duration-seconds"
 	jsonTypeString    = "string"
+	jsonTypeInteger   = "integer"
 	jsonTypeArray     = "array"
 	jsonTypeNull      = "null"
 	jsonTag           = "json"
 	minimumTag        = keywordMinimum
 	keywordMinimum    = "minimum"
+	keywordMaximum    = "maximum"
 	keywordType       = "type"
 	keywordEnum       = "enum"
 	keywordMinItems   = "minItems"
@@ -202,12 +204,18 @@ func leafSchemas() map[reflect.Type]*jsonschema.Schema {
 	command.Items = stringSchema()
 	command.MinItems = new(commandMinItems)
 
+	port := new(jsonschema.Schema)
+	port.Type = jsonTypeInteger
+	port.Minimum = new(float64(1))
+	port.Maximum = new(float64(MaxPort))
+
 	return map[reflect.Type]*jsonschema.Schema{
 		reflect.TypeFor[Server]():   enumSchema(Servers()),
 		reflect.TypeFor[OnChange](): enumSchema(OnChanges()),
 		reflect.TypeFor[Duration](): duration,
 		reflect.TypeFor[Seconds]():  seconds,
 		reflect.TypeFor[Command]():  command,
+		reflect.TypeFor[Port]():     port,
 	}
 }
 
