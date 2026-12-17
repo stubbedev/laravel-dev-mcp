@@ -56,6 +56,44 @@ Every key, its type, default and meaning is in the
 schema the files are validated against,
 [`schemas/laraveld.schema.json`](../schemas/laraveld.schema.json).
 
+## Lazy parts
+
+`serve.lazy`, `ws.lazy` and `processes.<name>.lazy` make a part start on the
+first connection to its port instead of at once. laraveld holds the part's
+public port itself; the first connection starts the server on a free loopback
+port picked once per run (a restarted server comes back on the same one) and
+every connection is proxied to it at the TCP level, so TLS, websockets and
+HTTP/2 pass through untouched. A connection waits up to 2m for the server to
+accept. Once no connection has been open for `idle` (default `10m`), the server
+is stopped and the part is `idle` again; the next connection starts it. While
+a part is idle, file changes are ignored and `restart` answers at once. Lazy
+is off by default.
+
+```yaml
+idle: 10m
+serve:
+  server: octane      # or auto: Octane, FrankenPHP, artisan and serve.run all work
+  lazy: true
+ws:
+  lazy: true          # Reverb, or ws.run with {port}
+processes:
+  webpack:
+    run: npx webpack serve
+    port: 3000
+    lazy: true
+    env:
+      WEBPACK_DEV_SERVER_PORT: "{port}"
+```
+
+serve and ws keep the port they resolve without laziness. A process needs
+`port` (1-65535) to be lazy; `{host}` and `{port}` in its `run` and `env`
+values are replaced, and it gets the port in `$PORT`, which is the loopback
+port when lazy. Without `port`, a process may not use `{host}` or `{port}`.
+`serve.lazy` needs a server process, so it is an error with only
+`serve.reload`. Connections made straight to the loopback port, such as an
+HMR socket a dev server points at its own port, reach the server but do not
+keep it running.
+
 ## Environment variables
 
 | Variable | Default | Purpose |

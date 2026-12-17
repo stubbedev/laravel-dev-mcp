@@ -43,7 +43,7 @@ What every command exits with, and with `--json` the code of the error it report
 | 1 | `conflict` | Another command holds the part or the port. |
 | 2 | `usage` | Unknown command or flag, or a missing command on a terminal. |
 | 2 | `invalid_config` | An invalid `laraveld.yaml`, or an env file Laravel would refuse to boot with. |
-| 4 | `not_found` | No Laravel app, nothing running for `status`, `logs`, `restart` or `stop`, an unknown part or queue group. |
+| 4 | `not_found` | No Laravel app, nothing running for `status`, `restart` or `stop`, nothing ever ran for `logs`, an unknown part or queue group. |
 | 5 | `timeout` | Did not finish in time, such as `status --wait`. |
 | 130 | `interrupted` | Interrupted, or a second SIGINT, SIGTERM or SIGHUP killed what was left. |
 
@@ -108,8 +108,8 @@ Flags:
 
 Show the last output of the selected parts, or of every part, with each line prefixed by the part's name when more than one is shown. NAME is a part's name, or a prefix such as queue, which selects every part whose name starts with it and a colon: all queue groups, or one group's connections. Each part keeps its newest 2 MiB.
 
-After a command was killed, the output it left stays until the part runs again; after a clean exit nothing is left and logs exits 4.
--f keeps printing new output until interrupted. With --json, each line is a JSON object with the part's name.
+The output a command left, whether it exited cleanly or was killed, stays until the part runs again; when nothing ever ran logs exits 4.
+-f keeps printing new output until interrupted, also of a part that is not running: it prints the output of the part's next run. With --json, each line is a JSON object with the part's name.
 
 Usage:
 
@@ -265,6 +265,7 @@ Run the app's web server as its own process group and react to file changes the 
 --server auto picks serve.run from laraveld.yaml, Octane when laravel/octane is installed, FrankenPHP when the app has a Caddyfile or frankenphp is on PATH, else php artisan serve.
 The port is --port, else $PORT, else the server's config or .env key (such as octane.port, then OCTANE\_PORT), else the server's default. LARAVELD\_PHP overrides the PHP command.
 With serve.reload and no serve.run, serve runs no server and only runs serve.reload on change.
+A lazy part (serve.lazy, ws.lazy, processes.\<name\>.lazy in laraveld.yaml) is idle until the first connection to its port: laraveld holds the port, starts the server on a loopback port of its own and proxies to it, and stops it once no connection has been open for the idle period (idle, default 10m).
 
 Usage:
 
@@ -296,8 +297,10 @@ Flags:
 
 Show every part that up, serve, queue, ws or run runs for the app, from another shell: its state, pid or workers (with a queue group's pending jobs, or "fixed" where laraveld has no probe), port, restarts, reloads and the reason of the last restart or reload. With --json, the state of every running command.
 
-Exits 0 when every part is running, 1 when a part is not, and 4 when nothing runs for the app.
---wait first waits until every part is running and every listening part accepts connections, and exits 5 after --timeout.
+A lazy part is "idle" while it waits for a connection on its port, which starts it.
+
+Exits 0 when every part is running or idle, 1 when a part is not, and 4 when nothing runs for the app.
+--wait first waits until every part is running or idle and every running listening part accepts connections, and exits 5 after --timeout; an idle part is not dialled, which would start it.
 
 Usage:
 
@@ -317,7 +320,7 @@ Flags:
 
 ```text
       --timeout duration   how long --wait waits (default 1m0s)
-      --wait               wait until every part runs and accepts connections
+      --wait               wait until every part runs or is idle and accepts connections
 ```
 
 ## laraveld stop
@@ -343,7 +346,8 @@ laraveld -C ../shop stop
 
 Run every part of the app's local stack at once, each as its own command would: serve; queue:\<group\> per queue group unless the queue connection's driver runs no worker (background, deferred, null, sync), and on a failover connection queue:\<group\>:\<connection\> per group and listed connection that runs workers; ws when the app has a websocket server; each of processes in laraveld.yaml; and vite, the package.json dev script with the package manager of the lockfile, unless processes.vite replaces it.
 
---only and --except take part names; queue selects every group. Every port is resolved before anything starts, and two parts on one port is an error. $PORT is the app's public port and sets serve's port only; ws listens on REVERB\_SERVER\_PORT, else 8080. Every part but serve runs without $PORT, so a process that reads it cannot bind serve's port. A part that gives up stays down until the next change while the others run.
+--only and --except take part names; queue selects every group. Every port is resolved before anything starts, and two parts on one port is an error. $PORT is the app's public port and sets serve's port only; ws listens on REVERB\_SERVER\_PORT, else 8080. Every part but serve runs without $PORT, so a process that reads it cannot bind serve's port; a process with a port gets that one. A part that gives up stays down until the next change while the others run.
+A lazy part (serve.lazy, ws.lazy, processes.\<name\>.lazy in laraveld.yaml) is idle until the first connection to its port: laraveld holds the port, starts the server on a loopback port of its own and proxies to it, and stops it once no connection has been open for the idle period (idle, default 10m).
 Output is prefixed with the part's name; with --json, lifecycle events are JSON lines on stdout and the parts' output goes to stderr.
 SIGINT, SIGTERM or SIGHUP stops every part and exits 0; a second one kills what is left and exits 130. A part runs in one command per app: up or the part's own command; a second one for it exits 1.
 
@@ -391,6 +395,7 @@ Run the app's websocket server as its own process group and restart it on every 
 
 The server is ws.run from laraveld.yaml, with {host} and {port} replaced and the port in $PORT, else Laravel Reverb when laravel/reverb is installed.
 The host is --host, else reverb.servers.reverb.host from a published config/reverb.php, else REVERB\_SERVER\_HOST, else 127.0.0.1 (not the 0.0.0.0 default of Reverb's own config). The port is --port, else $PORT, else reverb.servers.reverb.port (config/reverb.php over Reverb's own config), else REVERB\_SERVER\_PORT, else 8080; ws.run reads only the environment keys. Both set where the server listens, not REVERB\_PORT that clients connect to. Under up, $PORT is serve's port, so ws skips it. LARAVELD\_PHP overrides the PHP command.
+A lazy part (serve.lazy, ws.lazy, processes.\<name\>.lazy in laraveld.yaml) is idle until the first connection to its port: laraveld holds the port, starts the server on a loopback port of its own and proxies to it, and stops it once no connection has been open for the idle period (idle, default 10m).
 
 Usage:
 
@@ -422,11 +427,14 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `$schema` | string |  | The schema of this file. |
+| `idle` | string (`go-duration`) | `"10m"` | How long a lazy part runs without an open connection before it is stopped. |
 | `php` | string or array of string (`laraveld-command`) | `["php"]` | The PHP command artisan runs under. LARAVELD\_PHP overrides it. |
 | `processes` | object of object |  | Extra long-running commands of the stack, by name. |
 | `processes.<name>.cwd` | string |  | Working directory, relative to the app root. |
-| `processes.<name>.env` | object of string |  | Extra environment variables. |
-| `processes.<name>.run` | string or array of string (`laraveld-command`) |  | Required. The command to run. |
+| `processes.<name>.env` | object of string |  | Extra environment variables; {host} and {port} are replaced in their values. |
+| `processes.<name>.lazy` | boolean |  | Start the process on its first connection, stop it after idle. |
+| `processes.<name>.port` | integer, at least 1 |  | The port the process listens on, also in $PORT; required with lazy. |
+| `processes.<name>.run` | string or array of string (`laraveld-command`) |  | Required. The command to run; {host} and {port} are replaced. |
 | `processes.<name>.watch` | boolean |  | Restart the process on change. |
 | `queue` | object |  | Queue workers, autoscaled per group. |
 | `queue.connection` | string | `""` | The queue connection; empty means the app's queue.default. |
@@ -446,6 +454,7 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `queue.wake` | boolean | `true` | Start the first worker on a Redis keyspace event. |
 | `queue.worker` | string or array of string (`laraveld-command`) |  | The command queue:work is run with; unset means php artisan. |
 | `serve` | object |  | The app's web server. |
+| `serve.lazy` | boolean | `false` | Start the server on its first connection, stop it after idle. |
 | `serve.on_change` | string: `auto`, `restart`, `reload`, `none` | `"auto"` | Reaction to a code change; auto follows the server. |
 | `serve.reload` | string or array of string (`laraveld-command`) |  | A command run on change instead of managing a server process. |
 | `serve.run` | string or array of string (`laraveld-command`) |  | A custom server command; {host} and {port} are replaced. |
@@ -455,4 +464,5 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `watch.exclude` | array of string | `["bootstrap/cache","storage","vendor","node_modules","public",".git","*.log","*.swp","*~"]` | Path prefixes, and \*suffix patterns such as \*.log, to ignore. |
 | `watch.include` | array of string | `["app","bootstrap","config","database","lang","resources/views","routes","composer.lock",".env"]` | Paths to watch; directories are watched recursively. |
 | `ws` | object |  | The websocket server. |
+| `ws.lazy` | boolean | `false` | Start the server on its first connection, stop it after idle. |
 | `ws.run` | string or array of string (`laraveld-command`) |  | A custom websocket server command; {host} and {port} are replaced. |

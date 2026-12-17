@@ -35,7 +35,9 @@ port is checked before the server starts, and a port in use fails with exit 1
 instead of the server's own error. `--on-change auto|restart|reload|none` (or
 `serve.on_change`) overrides the reaction to a code change. With `serve.reload`
 and no `serve.run`, `serve` runs no server and only runs that command on change,
-for a server it does not own such as php-fpm.
+for a server it does not own such as php-fpm. With `serve.lazy`, the server
+starts on the first connection to its port and stops after `idle` (see
+[lazy parts](configuration.md#lazy-parts)).
 
 ```sh
 laraveld serve
@@ -63,7 +65,8 @@ on every interface. The port is `--port`, else `$PORT`, else
 `reverb.servers.reverb.port` (`config/reverb.php` over the package's config),
 else `REVERB_SERVER_PORT`, else 8080. `ws.run` reads only the environment
 keys. Both set where the server listens, not `REVERB_PORT`, which clients
-connect to.
+connect to. With `ws.lazy`, the server starts on the first connection to that
+port and stops after `idle` (see [lazy parts](configuration.md#lazy-parts)).
 
 ```sh
 laraveld ws
@@ -98,7 +101,10 @@ Runs every part of the stack at once, each as its own command would:
 
 Every port is resolved before anything starts, and two parts on one port is an
 error. A part that gives up stays down until its next change while the others
-keep running. One file watcher serves every part.
+keep running. One file watcher serves every part. A lazy part (see
+[lazy parts](configuration.md#lazy-parts)) is `idle` until the first
+connection to its port starts it, under `up` as under its own command, and is
+stopped again after `idle` without a connection.
 
 ```sh
 laraveld up
@@ -121,11 +127,13 @@ however deep the state directory is. `/tmp/laraveld-<uid>` is created with mode
 symlink) owned by you with mode 0700.
 
 - `status` shows every part: its state (`starting`, `running`, `backoff`,
-  `gave_up`, `stopped`), pid or workers, port, restarts, reloads and the reason
-  of the last restart or reload. It exits 0 when every part runs, 1 when one
-  does not and 4 when nothing runs. `--wait` first waits until every part runs
-  and every listening part accepts connections, and exits 5 after `--timeout`
-  (1m).
+  `gave_up`, `stopped`, or `idle` for a lazy part waiting for a connection),
+  pid or workers, port, restarts, reloads and the reason of the last restart or
+  reload. It exits 0 when every part runs or is idle, 1 when one does not and 4
+  when nothing runs. `--wait` first waits until every part runs or is idle and
+  every running listening part accepts connections, and exits 5 after
+  `--timeout` (1m); an idle part's port is held by laraveld and not dialled,
+  which would start it.
 - `logs [name]` shows the newest output of one part, every part of a prefix
   such as `queue` (all queue groups) with each line prefixed by its part,
   or of every part; each part keeps its newest 2 MiB. A part's log outlives the
@@ -134,7 +142,8 @@ symlink) owned by you with mode 0700.
   a later run of a stopped part, and `-n` sets the number of lines.
 - `restart [name...]` restarts parts (every part without names) and waits until
   they run again: a process is stopped and started, a queue group drains its
-  workers, a server `serve` does not run itself is reloaded.
+  workers, a server `serve` does not run itself is reloaded, and an idle lazy
+  part stays idle.
 - `stop` asks every command running parts of the app to shut down as SIGTERM
   would, and waits until each has exited.
 
