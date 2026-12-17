@@ -33,6 +33,7 @@ const (
 	doctorCheckEnvFile     = "env_file"
 	doctorCheckEnvKeys     = "env_keys"
 	doctorCheckConfigFile  = "config_file"
+	doctorCheckEnvironment = "environment"
 	doctorCheckMigrations  = "migrations"
 	doctorCheckAudit       = "composer_audit"
 	doctorArgAudit         = "audit"
@@ -69,7 +70,7 @@ func doctor(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) 
 		probesOf = func(proj *laravel.Project) doctorProbes { return newDoctorProbes(proj, cfg.Queue) }
 	}
 
-	app, err := doctorAppOf(env, root, envName, cfg.PHP, probesOf)
+	app, err := doctorAppOf(ctx, env, root, envName, cfg.PHP, probesOf)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -94,6 +95,7 @@ type doctorApp struct {
 // and probes it with probesOf. An env file phpdotenv rejects is the env file
 // check's error, and the probes, which need the environment, skip.
 func doctorAppOf(
+	ctx context.Context,
 	env toolEnv,
 	root, envName string,
 	php devconfig.Command,
@@ -111,7 +113,7 @@ func doctorAppOf(
 		return doctorApp{}, err
 	}
 
-	return doctorApp{env: doctorEnvChecks(proj), probes: probesOf(proj)}, nil
+	return doctorApp{env: doctorEnvChecks(ctx, proj), probes: probesOf(proj)}, nil
 }
 
 var (
@@ -170,7 +172,7 @@ func doctorProbesSkipped(reason error) doctorProbes {
 
 // doctorEnvChecks covers the env file Laravel loads, its keys vs
 // .env.example, APP_KEY and the environment summary.
-func doctorEnvChecks(proj *laravel.Project) []doctorCheck {
+func doctorEnvChecks(ctx context.Context, proj *laravel.Project) []doctorCheck {
 	var checks []doctorCheck
 
 	_, err := os.Stat(proj.Path(proj.EnvFileName()))
@@ -190,9 +192,27 @@ func doctorEnvChecks(proj *laravel.Project) []doctorCheck {
 		checks = append(checks, doctorCheck{"app_key", statusOK, ""})
 	}
 
-	return append(checks, doctorCheck{
-		"environment", statusOK, "APP_ENV=" + proj.EnvOr("APP_ENV", "?") + " APP_DEBUG=" + proj.EnvOr("APP_DEBUG", "?"),
-	})
+	return append(checks, doctorEnvironmentCheck(ctx, proj))
+}
+
+// doctorEnvironmentCheck sums up APP_ENV, ? when it is unset, and
+// config('app.debug') as true or false, false when it is unset, as appDebug
+// reads it: a warning when it could only be read statically, an error when
+// it could not be read.
+func doctorEnvironmentCheck(ctx context.Context, proj *laravel.Project) doctorCheck {
+	summary := "APP_ENV=" + proj.EnvOr("APP_ENV", "?") + " " + appDebugKey
+
+	debug, note, err := appDebug(ctx, proj)
+	if err != nil {
+		return doctorCheck{doctorCheckEnvironment, statusError, summary + ": " + err.Error()}
+	}
+
+	summary += "=" + strconv.FormatBool(debug)
+	if note != "" {
+		return doctorCheck{doctorCheckEnvironment, statusWarn, summary + ". " + note}
+	}
+
+	return doctorCheck{doctorCheckEnvironment, statusOK, summary}
 }
 
 // envKeysCheck flags keys present in .env.example but absent from the env

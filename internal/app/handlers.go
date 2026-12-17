@@ -3,6 +3,9 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -10,8 +13,34 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
+// appDebugKey is the config key of the app's debug mode.
+const appDebugKey = "app.debug"
+
+// appDebug is config('app.debug') as Laravel tests it, by its PHP
+// truthiness, so false when it is unset, as config() then returns null. note
+// is resolveLossyConfig's when the value could only be read statically.
+func appDebug(ctx context.Context, proj *laravel.Project) (bool, string, error) {
+	static, err := proj.Config(appDebugKey)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, "", nil
+	}
+
+	if err != nil {
+		return false, "", fmt.Errorf("read config(%q): %w", appDebugKey, err)
+	}
+
+	resolved, note := resolveLossyConfig(ctx, proj, appDebugKey, static)
+
+	return laravel.PHPTruthy(resolved.Value), note, nil
+}
+
 func appInfo(ctx context.Context, req *mcp.CallToolRequest) (toolResult, error) {
 	proj, err := resolveProject(ctx, req, liveEnv)
+	if err != nil {
+		return toolResult{}, err
+	}
+
+	debug, note, err := appDebug(ctx, proj)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -27,7 +56,8 @@ func appInfo(ctx context.Context, req *mcp.CallToolRequest) (toolResult, error) 
 		LaravelVersion string `json:"laravel_version,omitempty"`
 		AppName        string `json:"app_name,omitempty"`
 		AppEnv         string `json:"app_env,omitempty"`
-		AppDebug       string `json:"app_debug,omitempty"`
+		AppDebug       bool   `json:"app_debug"`
+		Note           string `json:"note,omitempty"`
 		Telescope      bool   `json:"telescope_installed"`
 		Packages       []pkg  `json:"packages"`
 	}{
@@ -36,7 +66,8 @@ func appInfo(ctx context.Context, req *mcp.CallToolRequest) (toolResult, error) 
 		LaravelVersion: "", // from composer.lock below
 		AppName:        proj.EnvOr("APP_NAME", ""),
 		AppEnv:         proj.EnvOr("APP_ENV", ""),
-		AppDebug:       proj.EnvOr("APP_DEBUG", ""),
+		AppDebug:       debug,
+		Note:           note,
 		Telescope:      proj.HasPackage(laravel.TelescopePackage),
 		Packages:       nil,
 	}

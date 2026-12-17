@@ -1,7 +1,7 @@
 [
  {
   "name": "app_info",
-  "description": "Report the Laravel app's PHP version, Laravel version, environment (APP_NAME/APP_ENV/APP_DEBUG), whether Telescope is installed, and the full list of installed composer packages with versions. Read from composer.lock and .env — no app boot required.",
+  "description": "Report the Laravel app's PHP version, Laravel version, environment (APP_NAME/APP_ENV from the env, app_debug as the boolean config('app.debug')), whether Telescope is installed, and the full list of installed composer packages with versions. Read from composer.lock, the env and config/app.php — no app boot required.",
   "inputSchema": {
    "type": "object",
    "properties": {
