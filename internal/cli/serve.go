@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/procgroup"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/stack"
@@ -36,6 +37,7 @@ var (
 	errExtraBeforeDash = errors.New("extra server arguments go after --")
 	errNotApplicable   = errors.New("does not apply")
 	errInvalidValue    = errors.New("invalid value")
+	errLazyUnmanaged   = errors.New("serve.lazy needs a server process; serve.reload without serve.run runs none")
 )
 
 type serveFlags struct {
@@ -60,6 +62,8 @@ type servePlan struct {
 	reason  string
 	options serve.Options
 	command supervisedCommand
+	specAt  func(serve.Options) procgroup.Spec
+	listen  func(rundir.Part) listening
 }
 
 func newServeCmd(env *Env) *cobra.Command {
@@ -76,7 +80,8 @@ func newServeCmd(env *Env) *cobra.Command {
 		"The port is --" + portFlag + ", else $" + serve.PortVar + ", else the server's config or .env key " +
 		"(such as octane.port, then OCTANE_PORT), else the server's default. " + devconfig.PHPEnv +
 		" overrides the PHP command.\n" +
-		"With serve.reload and no serve.run, serve runs no server and only runs serve.reload on change."
+		"With serve.reload and no serve.run, serve runs no server and only runs serve.reload on change.\n" +
+		lazyHelp()
 	cmd.Example = "  " + version.Name + " serve\n" +
 		"  " + version.Name + " serve --" + portFlag + " 8080 --" + workersFlag + " 4\n" +
 		"  " + version.Name + " serve --" + serverFlag + " octane --" + onChangeFlag + " reload\n" +
@@ -203,6 +208,10 @@ func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
 		return servePlan{}, invalid(err)
 	}
 
+	if req.settings.Lazy && !profile.Managed() {
+		return servePlan{}, invalid(errLazyUnmanaged)
+	}
+
 	port := 0
 	if profile.Managed() {
 		port, err = resolvePort(req.port, profile.Lookup(app.env),
@@ -219,10 +228,7 @@ func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
 		Workers: req.settings.Workers,
 	}
 
-	var argv []string
-	if profile.Managed() {
-		argv = slices.Concat(profile.Argv(options), req.extra)
-	}
+	specAt := serveSpec(env, app.root, profile, req.extra)
 
 	return servePlan{
 		profile: profile,
@@ -230,13 +236,26 @@ func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
 		options: options,
 		command: supervisedCommand{
 			name:     serveName,
-			spec:     childSpec(env, app.root, argv, profile.Env(options)),
+			spec:     specAt(options),
 			groups:   env.process.groups,
 			clock:    env.process.clock,
 			onChange: nil,
 			grace:    defaultGrace,
 		},
+		specAt: specAt,
+		listen: func(state rundir.Part) listening { return env.listening(app, state, req.settings.Lazy) },
 	}, nil
+}
+
+func serveSpec(env *Env, root string, profile serve.Profile, extra []string) func(serve.Options) procgroup.Spec {
+	return func(options serve.Options) procgroup.Spec {
+		var argv []string
+		if profile.Managed() {
+			argv = slices.Concat(profile.Argv(options), extra)
+		}
+
+		return childSpec(env, root, argv, profile.Env(options))
+	}
 }
 
 func (f *serveFlags) settings(flags *pflag.FlagSet, file devconfig.Serve) devconfig.Serve {
@@ -286,12 +305,20 @@ func (p servePlan) part() plannedPart {
 
 	state.Host, state.Port, state.URL = p.options.Host, p.options.Port, serve.HTTPScheme+p.options.Address()
 
-	return plannedPart{
-		parts: []rundir.Part{state},
-		run: func(ctx context.Context, outputs partOutputs, feed stack.Feed) error {
-			return p.serve(ctx, outputs(serveName), feed)
-		},
-	}
+	return p.listen(state).part(func(server serve.Listen) partRunner {
+		at := p.at(server)
+
+		return func(ctx context.Context, outputs partOutputs, feed stack.Feed) error {
+			return at.serve(ctx, outputs(serveName), feed)
+		}
+	})
+}
+
+func (p servePlan) at(server serve.Listen) servePlan {
+	p.options.Listen = server
+	p.command.spec = p.specAt(p.options)
+
+	return p
 }
 
 func (p servePlan) serve(ctx context.Context, out Output, feed stack.Feed) error {

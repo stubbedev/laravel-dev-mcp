@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/procgroup"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/stack"
@@ -45,6 +46,8 @@ type wsPlan struct {
 	reason  string
 	options ws.Options
 	command supervisedCommand
+	specAt  func(ws.Options) procgroup.Spec
+	listen  func(rundir.Part) listening
 }
 
 func newWSCmd(env *Env) *cobra.Command {
@@ -64,7 +67,7 @@ func newWSCmd(env *Env) *cobra.Command {
 		"; ws.run reads only the environment keys. Both set where the server listens, not REVERB_PORT that " +
 		"clients connect to. Under " + upName + ", $" +
 		serve.PortVar + " is " + serveName + "'s port, so " + wsName + " skips it. " +
-		devconfig.PHPEnv + " overrides the PHP command."
+		devconfig.PHPEnv + " overrides the PHP command.\n" + lazyHelp()
 	cmd.Example = "  " + version.Name + " " + wsName + "\n" +
 		"  " + version.Name + " " + wsName + " --" + portFlag + " 6001 --" + debugFlag + "\n" +
 		"  " + version.Name + " " + wsName + " -- --hostname=localhost"
@@ -149,18 +152,24 @@ func planWS(env *Env, app loadedApp, choice ws.Choice, req wsRequest) (wsPlan, e
 		return wsPlan{}, invalid(fmt.Errorf("--%s: %w", debugFlag, err))
 	}
 
+	specAt := func(o ws.Options) procgroup.Spec {
+		return childSpec(env, app.root, slices.Concat(choice.Argv(o), req.extra), choice.Env(o))
+	}
+
 	return wsPlan{
 		server:  server,
 		reason:  choice.Reason,
 		options: options,
 		command: supervisedCommand{
 			name:     wsName,
-			spec:     childSpec(env, app.root, slices.Concat(server.Argv, req.extra), server.Env),
+			spec:     specAt(options),
 			groups:   env.process.groups,
 			clock:    env.process.clock,
 			onChange: nil,
 			grace:    defaultGrace,
 		},
+		specAt: specAt,
+		listen: func(state rundir.Part) listening { return env.listening(app, state, app.cfg.WS.Lazy) },
 	}, nil
 }
 
@@ -183,12 +192,20 @@ func (p wsPlan) part() plannedPart {
 	state.Host, state.Port, state.Profile = p.options.Host, p.options.Port, p.server.Name
 	state.URL = wsScheme + p.options.Address()
 
-	return plannedPart{
-		parts: []rundir.Part{state},
-		run: func(ctx context.Context, outputs partOutputs, feed stack.Feed) error {
-			return p.run(ctx, outputs(wsName), feed)
-		},
-	}
+	return p.listen(state).part(func(server serve.Listen) partRunner {
+		at := p.at(server)
+
+		return func(ctx context.Context, outputs partOutputs, feed stack.Feed) error {
+			return at.run(ctx, outputs(wsName), feed)
+		}
+	})
+}
+
+func (p wsPlan) at(server serve.Listen) wsPlan {
+	p.options.Listen = server
+	p.command.spec = p.specAt(p.options)
+
+	return p
 }
 
 func (p wsPlan) run(ctx context.Context, out Output, feed stack.Feed) error {

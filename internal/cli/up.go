@@ -63,8 +63,8 @@ func newUpCmd(env *Env) *cobra.Command {
 		"Every port is resolved before anything starts, and two parts on one port is an error. $" + serve.PortVar +
 		" is the app's public port and sets " + serveName + "'s port only; " + wsName + " listens on " + ws.PortEnv +
 		", else " + strconv.Itoa(ws.DefaultPort) + ". Every part but " + serveName + " runs without $" + serve.PortVar +
-		", so a process that reads it cannot bind " + serveName + "'s port. " +
-		"A part that gives up stays down until the next change while the others run.\n" +
+		", so a process that reads it cannot bind " + serveName + "'s port; a process with a port gets that one. " +
+		"A part that gives up stays down until the next change while the others run.\n" + lazyHelp() + "\n" +
 		"Output is prefixed with the part's name; with --" + jsonFlag + ", lifecycle events are JSON lines on stdout and " +
 		"the parts' output goes to stderr.\nSIGINT, SIGTERM or SIGHUP stops every part and exits 0; a second one " +
 		"kills what is left and exits 130. A part runs in one command per app: " + upName + " or the part's own " +
@@ -173,7 +173,7 @@ func planUnit(env *Env, app loadedApp, parts []stack.Part) (plannedPart, error) 
 
 		return plan.part(), nil
 	case stack.Process:
-		return processCommand(env, app.root, part.Name, part.Process).part(), nil
+		return processPart(env, app, part.Name, part.Process), nil
 	}
 
 	return plannedPart{}, fmt.Errorf("%w %d", errUnknownKind, part.Kind)

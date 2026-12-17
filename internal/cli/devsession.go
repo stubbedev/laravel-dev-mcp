@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/lazy"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/stack"
@@ -158,7 +159,7 @@ func (d *devSession) restart(ctx context.Context, names []string) rundir.Respons
 	}
 
 	state, err = d.session.State().Await(ctx, func(state rundir.State) bool {
-		return allRunning(partsNamed(state, names))
+		return allUp(partsNamed(state, names))
 	})
 	if err != nil {
 		return rundir.Failed(fmt.Errorf("restart %s: %w", strings.Join(names, ", "), err))
@@ -213,6 +214,8 @@ func changeOf(event fmt.Stringer) (partChange, bool) {
 		return partChange{name: event.Name, apply: func(part rundir.Part) rundir.Part {
 			return part.GiveUp(event.Error)
 		}}, true
+	case lazy.Event:
+		return lazyChange(event)
 	}
 
 	return partChange{name: "", apply: nil}, false
@@ -247,6 +250,22 @@ func supervisedChange(event supervise.Event) func(rundir.Part) rundir.Part {
 	}
 
 	return func(part rundir.Part) rundir.Part { return part }
+}
+
+func lazyChange(event lazy.Event) (partChange, bool) {
+	switch event.Kind {
+	case lazy.Idle:
+		return partChange{name: event.Name, apply: func(part rundir.Part) rundir.Part {
+			return part.Idle(event.Error)
+		}}, true
+	case lazy.Waking:
+		return partChange{name: event.Name, apply: rundir.Part.Wake}, true
+	case lazy.Unreachable:
+		return partChange{name: "", apply: nil}, false
+	default:
+	}
+
+	return partChange{name: "", apply: nil}, false
 }
 
 func queueChange(event groupEvent) (partChange, bool) {

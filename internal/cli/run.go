@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/procgroup"
 	"github.com/stubbedev/laraveld/internal/rundir"
+	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/supervise"
 	"github.com/stubbedev/laraveld/internal/watch"
@@ -55,7 +55,7 @@ type partOutputs func(name string) Output
 
 type plannedPart struct {
 	parts []rundir.Part
-	run   func(ctx context.Context, outputs partOutputs, feed stack.Feed) error
+	run   partRunner
 }
 
 type watchSet struct {
@@ -165,15 +165,26 @@ func withEnvFile(include []string, envFile string) []string {
 	return append(slices.Clip(include), envFile)
 }
 
-func processCommand(env *Env, root, name string, process devconfig.Process) supervisedCommand {
-	extraEnv := make([]string, 0, len(process.Env))
-	for _, key := range slices.Sorted(maps.Keys(process.Env)) {
-		extraEnv = append(extraEnv, key+"="+process.Env[key])
+func processPart(env *Env, app loadedApp, name string, process devconfig.Process) plannedPart {
+	state := rundir.Starting(name)
+	if process.Port != 0 {
+		state.Host, state.Port = serve.DefaultHost, int(process.Port)
+	}
+
+	return env.listening(app, state, process.Lazy).part(func(server serve.Listen) partRunner {
+		return processCommand(env, app.root, name, process, server).runner()
+	})
+}
+
+func processCommand(env *Env, root, name string, process devconfig.Process, listen serve.Listen) supervisedCommand {
+	argv, extraEnv := process.Expanded(listen.Host, listen.Port)
+	if process.Port != 0 {
+		extraEnv = append(extraEnv, serve.CommandEnv(listen.Port)...)
 	}
 
 	return supervisedCommand{
 		name:     name,
-		spec:     childSpec(env, filepath.Join(root, process.Cwd), process.Run, extraEnv),
+		spec:     childSpec(env, filepath.Join(root, process.Cwd), argv, extraEnv),
 		groups:   env.process.groups,
 		clock:    env.process.clock,
 		onChange: nil,
@@ -259,15 +270,12 @@ func (w watchSet) start(ctx context.Context, root string, out Output) (<-chan wa
 }
 
 func (c supervisedCommand) part() plannedPart {
-	return c.partAs(rundir.Starting(c.name))
+	return plannedPart{parts: []rundir.Part{rundir.Starting(c.name)}, run: c.runner()}
 }
 
-func (c supervisedCommand) partAs(part rundir.Part) plannedPart {
-	return plannedPart{
-		parts: []rundir.Part{part},
-		run: func(ctx context.Context, outputs partOutputs, feed stack.Feed) error {
-			return c.run(ctx, outputs(c.name), feed)
-		},
+func (c supervisedCommand) runner() partRunner {
+	return func(ctx context.Context, outputs partOutputs, feed stack.Feed) error {
+		return c.run(ctx, outputs(c.name), feed)
 	}
 }
 
@@ -316,6 +324,10 @@ func newEventSink(out Output) *eventSink {
 }
 
 func (s *eventSink) emit(event supervise.Event) {
+	s.report(event)
+}
+
+func (s *eventSink) report(event fmt.Stringer) {
 	s.err = cmp.Or(s.err, s.out.Event(event))
 }
 

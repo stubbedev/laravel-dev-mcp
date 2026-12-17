@@ -12,11 +12,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
 const (
-	maxPort       = 1<<16 - 1
 	procRoot      = "/proc"
 	procTCP       = "net/tcp"
 	procTCP6      = "net/tcp6"
@@ -28,7 +28,7 @@ const (
 )
 
 var (
-	errPortRange = errors.New("is not a port between 1 and " + strconv.Itoa(maxPort))
+	errPortRange = errors.New("is not a port between 1 and " + strconv.Itoa(devconfig.MaxPort))
 	errPortInUse = errors.New("is in use")
 )
 
@@ -72,7 +72,7 @@ func checkPortFlag(flag int) error {
 }
 
 func checkPort(source string, port int) (int, error) {
-	if port < 1 || port > maxPort {
+	if port < 1 || port > devconfig.MaxPort {
 		return 0, fmt.Errorf("%s=%d %w", source, port, errPortRange)
 	}
 

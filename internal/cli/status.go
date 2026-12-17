@@ -34,7 +34,7 @@ const (
 var (
 	errTimeoutWithoutWait = errors.New("--" + timeoutFlag + " needs --" + waitFlag)
 	errTimeoutNotPositive = errors.New("--" + timeoutFlag + " must be positive")
-	errNotAllRunning      = errors.New("not every part is running")
+	errNotAllUp           = errors.New("not every part is running or idle")
 )
 
 type statusFlags struct {
@@ -52,9 +52,12 @@ func newStatusCmd(env *Env) *cobra.Command {
 		runName + " runs for the app, from another shell: its state, pid or workers (with a queue group's pending " +
 		"jobs, or " + strconv.Quote(string(scaling.Fixed)) + " where laraveld has no probe), port, restarts, reloads " +
 		"and the reason of the last restart or reload. With --" + jsonFlag + ", the state of every running command.\n\n" +
-		"Exits 0 when every part is running, 1 when a part is not, and 4 when nothing runs for the app.\n" +
-		"--" + waitFlag + " first waits until every part is running and every listening part accepts " +
-		"connections, and exits 5 after --" + timeoutFlag + "."
+		"A lazy part is " + strconv.Quote(string(rundir.PhaseIdle)) + " while it waits for a connection on its port, " +
+		"which starts it.\n\n" +
+		"Exits 0 when every part is running or idle, 1 when a part is not, and 4 when nothing runs for the app.\n" +
+		"--" + waitFlag + " first waits until every part is running or idle and every running listening part " +
+		"accepts connections, and exits 5 after --" + timeoutFlag + "; an idle part is not dialled, which would " +
+		"start it."
 	cmd.Example = "  " + version.Name + " " + statusName + "\n" +
 		"  " + version.Name + " " + statusName + " --" + jsonFlag + "\n" +
 		"  " + version.Name + " " + upName + " & " + version.Name + " " + statusName + " --" + waitFlag +
@@ -68,7 +71,7 @@ func newStatusCmd(env *Env) *cobra.Command {
 }
 
 func (f *statusFlags) register(flags *pflag.FlagSet) {
-	flags.BoolVar(&f.wait, waitFlag, false, "wait until every part runs and accepts connections")
+	flags.BoolVar(&f.wait, waitFlag, false, "wait until every part runs or is idle and accepts connections")
 	flags.DurationVar(&f.timeout, timeoutFlag, defaultWaitTimeout, "how long --"+waitFlag+" waits")
 }
 
@@ -105,9 +108,9 @@ func (f *statusFlags) run(cmd *cobra.Command, env *Env) error {
 		return err
 	}
 
-	stopped := notRunningParts(status.Parts())
-	if len(stopped) > 0 {
-		return fmt.Errorf("%w: %s", errNotAllRunning, strings.Join(stopped, ", "))
+	down := downParts(status.Parts())
+	if len(down) > 0 {
+		return fmt.Errorf("%w: %s", errNotAllUp, strings.Join(down, ", "))
 	}
 
 	return nil
@@ -158,13 +161,13 @@ func awaitReady(ctx context.Context, app appRuntime, timeout time.Duration) (run
 }
 
 func ready(ctx context.Context, parts []rundir.Part) bool {
-	if !allRunning(parts) {
+	if !allUp(parts) {
 		return false
 	}
 
 	for _, part := range parts {
 		address := part.Address()
-		if address == "" {
+		if address == "" || part.State == rundir.PhaseIdle {
 			continue
 		}
 
@@ -183,11 +186,11 @@ func ready(ctx context.Context, parts []rundir.Part) bool {
 	return true
 }
 
-func notRunningParts(parts []rundir.Part) []string {
+func downParts(parts []rundir.Part) []string {
 	var names []string
 
 	for _, part := range parts {
-		if !isRunning(part) {
+		if !part.State.Up() {
 			names = append(names, part.Name+" ("+string(part.State)+")")
 		}
 	}
@@ -195,12 +198,8 @@ func notRunningParts(parts []rundir.Part) []string {
 	return names
 }
 
-func allRunning(parts []rundir.Part) bool {
-	return !slices.ContainsFunc(parts, func(part rundir.Part) bool { return !isRunning(part) })
-}
-
-func isRunning(part rundir.Part) bool {
-	return part.State == rundir.PhaseRunning
+func allUp(parts []rundir.Part) bool {
+	return !slices.ContainsFunc(parts, func(part rundir.Part) bool { return !part.State.Up() })
 }
 
 func writeStatus(w io.Writer, status rundir.Status) {

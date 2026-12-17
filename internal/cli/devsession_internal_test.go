@@ -105,7 +105,7 @@ func TestRestartServeRestartsOnlyServe(t *testing.T) {
 	started := awaitEvents(t, live, supervise.Started, serveName, partA, partB)
 
 	parts := app.restart(t, serveName)
-	if len(parts) != 1 || parts[0].Name != serveName || !isRunning(parts[0]) ||
+	if len(parts) != 1 || parts[0].Name != serveName || parts[0].State != rundir.PhaseRunning ||
 		parts[0].PID == started[serveName].PID {
 		t.Fatalf("restart printed %+v, want %s running with a new pid", parts, serveName)
 	}
