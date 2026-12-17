@@ -334,7 +334,7 @@ func (s *supervisor) stopGroup(ctx context.Context) error {
 	group := s.group
 	s.group = nil
 
-	err := group.Stop(ctx, s.p.Grace)
+	err := group.Stop(context.WithoutCancel(ctx), s.p.Grace)
 	if err != nil {
 		return fmt.Errorf("supervise: stop %q (pid %d): %w", s.p.Name, group.PID(), err)
 	}
@@ -349,7 +349,7 @@ func (s *supervisor) shutdown(ctx context.Context) error {
 
 	if s.group != nil {
 		stopped.PID = s.group.PID()
-		err = s.stopGroup(context.WithoutCancel(ctx))
+		err = s.stopGroup(ctx)
 	}
 
 	s.emit(stopped)

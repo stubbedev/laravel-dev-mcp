@@ -355,6 +355,59 @@ func TestChangeDuringSlowStopRestartsOnceMore(t *testing.T) {
 	}
 }
 
+func TestCancelDuringRestartKeepsTheGraceAndStartsNothing(t *testing.T) {
+	t.Parallel()
+
+	reader, writer := lineReader(t)
+	changes := make(chan watch.Batch, 1)
+	groups := make(chan *procgroup.Group, 2)
+	start := shStart("trap 'echo term; sleep 0.3; exit 0' TERM; echo ready; while :; do sleep 0.05; done", writer)
+
+	sup := supervise(t, func(ctx context.Context, stderr io.Writer) (*procgroup.Group, error) {
+		group, err := start(ctx, stderr)
+		if err == nil {
+			groups <- group
+		}
+
+		return group, err
+	}, changes, nil)
+
+	sup.next(Started)
+
+	group, _ := testwait.Receive(t, groups)
+
+	if got := readLine(t, reader); got != "ready" {
+		t.Fatalf("child printed %q, want ready", got)
+	}
+
+	changes <- watchtest.Batch("app/a.php")
+
+	if got := readLine(t, reader); got != "term" {
+		t.Fatalf("child printed %q, want term", got)
+	}
+
+	sup.cancel()
+
+	if stopped := sup.next(Stopped); stopped.PID != 0 {
+		t.Fatalf("stopped pid %d, want none", stopped.PID)
+	}
+
+	err := sup.result()
+	if err != nil {
+		t.Fatalf("run after cancel: %v", err)
+	}
+
+	testwait.Closed(t, group.Done())
+
+	if code := group.ExitCode(); code != 0 {
+		t.Fatalf("child exit code %d, want 0 from its TERM trap", code)
+	}
+
+	if len(groups) != 0 {
+		t.Fatal("a new process was started after cancel")
+	}
+}
+
 func TestIgnoreKeepsTheProcessRunning(t *testing.T) {
 	t.Parallel()
 
