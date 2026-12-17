@@ -43,29 +43,59 @@ type doctorCheck struct {
 }
 
 func doctor(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (toolResult, error) {
-	proj, err := resolveProject(ctx, req, liveEnv)
+	env, err := toolEnvFromCtx(ctx)
 	if err != nil {
 		return toolResult{}, err
 	}
 
-	cfg, files, cfgErr := devconfig.Load(proj.Root(), "")
+	root, err := resolveRoot(ctx, req)
+	if err != nil {
+		return toolResult{}, err
+	}
 
-	backlog := probeBacklog(proj, cfg.Queue)
+	envName := argString(args, "env")
+
+	cfg, files, cfgErr := env.configs.Load(root, envName)
 	if cfgErr != nil {
-		backlog = func(context.Context) (queueBacklog, error) {
-			return queueBacklog{}, fmt.Errorf("load the queue config: %w", cfgErr)
-		}
+		cfg = devconfig.Defaults()
+	}
+
+	proj, err := env.project(root, envName, cfg.PHP)
+	if err != nil {
+		return toolResult{}, err
 	}
 
 	checks := doctorEnvChecks(proj)
 	checks = append(checks, configFileCheck(files, cfgErr))
 	checks = append(checks, doctorCacheChecks(proj)...)
-	checks = append(checks, doctorSlowChecks(ctx, proj, backlog, args)...)
+	checks = append(checks, doctorSlowChecks(ctx, proj, newDoctorProbes(proj, cfg.Queue, cfgErr), args)...)
 
 	return jsonResult(ctx, struct {
 		Root   string        `json:"root"`
 		Checks []doctorCheck `json:"checks"`
 	}{proj.Root(), checks}), nil
+}
+
+type doctorProbes struct {
+	backlog    backlogReader
+	migrations func(context.Context, *laravel.Project) doctorCheck
+}
+
+func newDoctorProbes(proj *laravel.Project, queue devconfig.Queue, cfgErr error) doctorProbes {
+	if cfgErr == nil {
+		return doctorProbes{backlog: probeBacklog(proj, queue), migrations: migrationsCheck}
+	}
+
+	return doctorProbes{
+		backlog: func(context.Context) (queueBacklog, error) {
+			return queueBacklog{}, fmt.Errorf("load the queue config: %w", cfgErr)
+		},
+		migrations: func(context.Context, *laravel.Project) doctorCheck {
+			return doctorCheck{
+				doctorCheckMigrations, statusSkip, "needs the PHP command of a valid " + devconfig.FileName,
+			}
+		},
+	}
 }
 
 // doctorEnvChecks covers .env, its keys vs .env.example, APP_KEY and the
@@ -124,8 +154,8 @@ func envKeysCheck(proj *laravel.Project) []doctorCheck {
 	}
 }
 
-// configFileCheck validates laraveld.json and laraveld.local.json, the files
-// every laraveld command reads.
+// configFileCheck validates laraveld.yaml and its overlays for the doctor
+// call's environment, as every laraveld command reads them.
 func configFileCheck(files []string, err error) doctorCheck {
 	if err != nil {
 		return doctorCheck{doctorCheckConfigFile, statusError, err.Error()}
@@ -164,7 +194,7 @@ func doctorCacheChecks(proj *laravel.Project) []doctorCheck {
 func doctorSlowChecks(
 	ctx context.Context,
 	proj *laravel.Project,
-	backlog backlogReader,
+	probes doctorProbes,
 	args map[string]any,
 ) []doctorCheck {
 	runAudit := !has(args, "audit") || argBool(args, "audit")
@@ -175,7 +205,7 @@ func doctorSlowChecks(
 	)
 
 	group.Go(func() { slow[0] = databaseCheck(ctx, proj) })
-	group.Go(func() { slow[1] = migrationsCheck(ctx, proj) })
+	group.Go(func() { slow[1] = probes.migrations(ctx, proj) })
 	group.Go(func() {
 		if !runAudit {
 			slow[2] = doctorCheck{doctorCheckAudit, statusSkip, "disabled (audit=false)"}
@@ -185,7 +215,7 @@ func doctorSlowChecks(
 
 		slow[2] = auditCheck(ctx, proj)
 	})
-	group.Go(func() { slow[3] = doctorWorkersCheck(ctx, proj, backlog) })
+	group.Go(func() { slow[3] = doctorWorkersCheck(ctx, proj, probes.backlog) })
 	group.Wait()
 
 	return slow[:]

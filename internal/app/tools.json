@@ -18,13 +18,17 @@
  },
  {
   "name": "doctor",
-  "description": "Health-check the local Laravel app and report what's likely broken: missing .env or empty APP_KEY, stale config/route/event caches (which silently ignore source and .env edits), database connectivity, .env keys present in .env.example but missing from .env, pending migrations (schema lagging behind migration files), known-vulnerable composer packages (composer audit), and jobs pending while no `laraveld` worker group runs. Pure local checks; each degrades to a clear skip when php/composer/db are unavailable.",
+  "description": "Health-check the local Laravel app and report what's likely broken: missing .env or empty APP_KEY, stale config/route/event caches (which silently ignore source and .env edits), database connectivity, .env keys present in .env.example but missing from .env, pending migrations (schema lagging behind migration files), known-vulnerable composer packages (composer audit), jobs pending while no `laraveld` worker group runs, and laraveld.yaml with the overlays of `env` (laraveld.<env>.yaml, laraveld.local.yaml) validated and merged as every laraveld command reads them, each error naming the file, line, column and JSON pointer. Pure local checks; each degrades to a clear skip when php/composer/db are unavailable.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "audit": {
      "type": "boolean",
      "description": "Run `composer audit` for dependency CVEs (network, slower). Default true."
+    },
+    "env": {
+     "type": "string",
+     "description": "Environment to check, e.g. 'testing': selects the laraveld.<env>.yaml overlay and resolves config from .env.<env> (and, for testing, phpunit.xml <env> entries). Default: the live app (.env)."
     },
     "format": {
      "type": "string",

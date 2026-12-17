@@ -420,7 +420,7 @@ laraveld mcp --http=0.0.0.0:9000 --http-path=/laravel
 All tools are exposed up front. Works on any Laravel app:
 
 - `app_info`: PHP and Laravel versions, env, installed composer packages.
-- `doctor`: health check: missing `.env` / `APP_KEY`, stale config, route and event caches (which silently ignore source and `.env` edits), DB connectivity, vulnerable composer packages (`composer audit`), jobs pending while no `laraveld` worker group runs. Set `audit=false` to skip the network call.
+- `doctor`: health check: missing `.env` / `APP_KEY`, stale config, route and event caches (which silently ignore source and `.env` edits), DB connectivity, vulnerable composer packages (`composer audit`), jobs pending while no `laraveld` worker group runs, and `laraveld.yaml` with its overlays (`env` selects `laraveld.<env>.yaml`, as for the other tools). Set `audit=false` to skip the network call.
 - `profile`: per-request profiling: total time, query breakdown, slowest queries, and **N+1 detection** (statements that ran 2+ times after normalizing bound values). Reads from **Telescope** (`telescope_entries`, grouped by request), or the **Clockwork** (`storage/clockwork`) / **Debugbar** (`storage/debugbar`) storage files when present. Auto-detects the source; no app boot.
 - `state`: live backend state. `kind=cache` reads a cache entry (value and TTL) or, without a `key`, store stats and sample keys; `kind=queue` reports pending and recent failed jobs with decoded payloads. Backends: database, **redis** (built-in client, no dependency), file. Honors `env=testing`.
 - `db_connections`: every configured connection (from `config/database.php`, passwords masked).
