@@ -183,6 +183,9 @@ it. Everything else is ignored: `balance`, `autoScalingStrategy`,
 backlog with `jobs_per_worker` and `cooldown`), `maxJobs`, `rest`, `backoff`,
 `nice`, `force` and `workersName`. Supervisors on more than one connection are
 an error, since one `queue` runs one connection; define `queue.groups` then.
+The error fails only `queue`, the queue parts of `up` (`up --except queue`
+still runs) and doctor's backlog check; `serve`, `ws` and `run` are unaffected,
+and `laraveld config` shows it under `queue.error`.
 Without a `config/horizon.php` the default group applies. `laraveld config`
 shows the derived groups with `"detected_from": "config/horizon.php"`; any
 `queue.groups` in `laraveld.yaml` replace them all.
