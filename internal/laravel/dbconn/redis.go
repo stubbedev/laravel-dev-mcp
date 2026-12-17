@@ -61,7 +61,7 @@ func OpenRedis(proj *laravel.Project, connection string) (Redis, error) {
 	}
 
 	if configured {
-		return openServer(client, options, value, envFallback(proj))
+		return openServer(client, options, value)
 	}
 
 	cluster, found, err := clusterConfig(proj, connection)
@@ -70,7 +70,7 @@ func OpenRedis(proj *laravel.Project, connection string) (Redis, error) {
 	}
 
 	if !found {
-		return openServer(client, options, stockRedisSettings(proj), nil)
+		return openServer(client, options, stockRedisSettings(proj))
 	}
 
 	seeds, err := cluster.seeds(client)
@@ -109,26 +109,10 @@ func stockRedisSettings(proj *laravel.Project) map[string]any {
 	}
 }
 
-// envFallback are the settings of the stock default connection that a
-// configured connection takes where it leaves them empty, as laraveld has
-// always read them.
-func envFallback(proj *laravel.Project) map[string]any {
-	stock := stockRedisSettings(proj)
-	delete(stock, keyURL)
-
-	return stock
-}
-
-func openServer(client string, options map[string]any, value any, fallback map[string]any) (Redis, error) {
+func openServer(client string, options map[string]any, value any) (Redis, error) {
 	settings, err := parseRedisConfig(value)
 	if err != nil {
 		return Redis{}, err
-	}
-
-	for key, stock := range fallback {
-		if laravel.ScalarString(settings[key]) == "" {
-			settings[key] = stock
-		}
 	}
 
 	prefix, err := serverPrefix(options, settings)

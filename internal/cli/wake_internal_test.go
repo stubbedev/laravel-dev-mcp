@@ -9,6 +9,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
+	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
@@ -19,6 +20,12 @@ func TestQueueWakesOnTheConfiguredRedisDatabase(t *testing.T) {
 
 	srv := resptest.Start(t)
 	root := queueAppPolling(t, srv.Port(), testLongPoll)
+	testfs.Write(
+		t,
+		filepath.Join(root, "config", "database.php"),
+		`<?php return ['redis' => ['default' => ['host' => '`+
+			serve.DefaultHost+`', 'port' => '`+srv.Port()+`', 'database' => env('REDIS_DB')]]];`,
+	)
 	testfs.Write(t, filepath.Join(root, laravel.DotEnv), "REDIS_DB="+strconv.Itoa(testRedisDB)+"\n")
 
 	live := startRun(t, "-C", root, jsonArg, queueName, adHocGroup, "--"+noWatchFlag, testGrace)

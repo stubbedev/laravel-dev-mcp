@@ -276,9 +276,12 @@ client-side sharding is refused with an error.
 other settings, a unix socket is reached through `scheme: unix` with `path`
 (Predis) or a `host` that is a socket path (PhpRedis), and the key prefix is
 the connection's `prefix`, else its own `options.prefix`, else
-`database.redis.options.prefix`; for a cluster, its merged `options`. laraveld
-connects over plain TCP or a unix socket only: a `tls` or `rediss` connection,
-or a PhpRedis stream `context`, is refused with an error.
+`database.redis.options.prefix`; for a cluster, its merged `options`. A
+configured connection takes nothing from the `REDIS_*` variables its config
+does not read itself; they name the server only when the app configures no
+such connection. laraveld connects over plain TCP or a unix socket only: a
+`tls` or `rediss` connection, or a PhpRedis stream `context`, is refused with
+an error.
 
 **FrankenPHP as worker binary needs `GODEBUG=asyncpreemptoff=1`.** With
 `queue.worker` (or `php`, or `LARAVELD_PHP`) set to a `frankenphp` command such
