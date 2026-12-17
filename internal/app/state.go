@@ -51,6 +51,9 @@ const (
 	stateDefaultName = "cache"
 	// stateKeyStore is the result key naming the inspected cache store.
 	stateKeyStore = "store"
+	// cacheStorePrefixKey is the cache store setting that overrides
+	// cache.prefix for that store.
+	cacheStorePrefixKey = "prefix"
 	// stateKeyFile is the result key naming a file-cache entry's path.
 	stateKeyFile = "file"
 	// stateCacheSampleKeys caps the key sample a cache overview lists.
@@ -150,15 +153,21 @@ func stateCache(ctx context.Context, proj *laravel.Project, args map[string]any)
 	}
 }
 
-// cachePrefix is the prefix Laravel's cache puts in front of every key.
-func cachePrefix(proj *laravel.Project) string {
+// cachePrefix is the prefix Laravel's cache puts in front of every key of
+// store: the store's own prefix when it sets one, even an empty one, else
+// cache.prefix, as CacheManager::getPrefix resolves it.
+func cachePrefix(proj *laravel.Project, store cacheStore) string {
+	if own := store.config[cacheStorePrefixKey]; own != nil {
+		return laravel.ScalarString(own)
+	}
+
 	return proj.ConfigString("cache.prefix", proj.Env("CACHE_PREFIX", ""))
 }
 
 func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
 	conn := cmp.Or(laravel.ScalarString(store.config[keyConnection]), stateDefaultName)
 	target := dbconn.RedisTarget(proj, conn)
-	prefix := dbconn.RedisPrefix(proj) + cachePrefix(proj)
+	prefix := dbconn.RedisPrefix(proj) + cachePrefix(proj, store)
 
 	client, err := resp.Dial(ctx, target)
 	if err != nil {
@@ -216,7 +225,7 @@ func redisCacheLookup(ctx context.Context, client *resp.Conn, prefix, key string
 }
 
 func stateCacheDatabase(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
-	read := databaseCacheRead(store, cachePrefix(proj), key)
+	read := databaseCacheRead(store, cachePrefix(proj, store), key)
 
 	res, err := readTable(ctx, proj, read)
 	if err != nil {
@@ -283,8 +292,8 @@ func stateCacheFile(proj *laravel.Project, store cacheStore, key string) map[str
 		return out
 	}
 	// FileStore path: sha1(prefix+key) chunked into /AA/BB/<hash>. The prefix the
-	// store sees is version-dependent, so try with and without cache.prefix.
-	for _, candidate := range []string{key, cachePrefix(proj) + key} {
+	// store sees is version-dependent, so try with and without the prefix.
+	for _, candidate := range []string{key, cachePrefix(proj, store) + key} {
 		path := fileCachePath(dir, candidate)
 
 		raw, err := os.ReadFile(path) //nolint:gosec // G304: reading the app's own file-cache entry is the point

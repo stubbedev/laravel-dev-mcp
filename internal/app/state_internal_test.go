@@ -405,26 +405,102 @@ func TestStateCacheDatabaseLooksTheKeyUpByEquality(t *testing.T) {
 		t.Run(test.key, func(t *testing.T) {
 			t.Parallel()
 
-			res, err := stateCache(ctxWithFormat(t.Context(), formatJSON), proj, map[string]any{"key": test.key})
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			var out struct {
-				Found bool   `json:"found"`
-				Value string `json:"value"`
-			}
-
-			err = json.Unmarshal([]byte(res.Content[0].Text), &out)
-			if err != nil {
-				t.Fatalf("decode %s: %v", res.Content[0].Text, err)
-			}
+			out := runStateCache(t, proj, map[string]any{"key": test.key})
 
 			if out.Found != test.wantFound || out.Value != test.wantValue {
-				t.Errorf("found %t, value %q; want %t, %q\n%s",
-					out.Found, out.Value, test.wantFound, test.wantValue, res.Content[0].Text)
+				t.Errorf("found %t, value %q; want %t, %q", out.Found, out.Value, test.wantFound, test.wantValue)
 			}
 		})
+	}
+}
+
+type stateCacheResult struct {
+	Found bool   `json:"found"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+func runStateCache(t *testing.T, proj *laravel.Project, args map[string]any) stateCacheResult {
+	t.Helper()
+
+	res, err := stateCache(ctxWithFormat(t.Context(), formatJSON), proj, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out stateCacheResult
+
+	err = json.Unmarshal([]byte(res.Content[0].Text), &out)
+	if err != nil {
+		t.Fatalf("decode %s: %v", res.Content[0].Text, err)
+	}
+
+	return out
+}
+
+func cachePrefixBackends(t *testing.T, entries ...string) (string, *resptest.Server) {
+	t.Helper()
+
+	path, sqlDB := sqliteDB(t, createCacheTable(testCacheTable)...)
+	srv := resptest.Start(t)
+
+	for _, entry := range entries {
+		_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO "`+testCacheTable+`" VALUES (?, ?, 0)`, entry, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		srv.Set(entry, entry)
+	}
+
+	return path, srv
+}
+
+func TestStateCacheUsesTheStorePrefixBeforeCachePrefix(t *testing.T) {
+	t.Parallel()
+
+	const (
+		key          = "k"
+		globalPrefix = "global_"
+		ownPrefix    = "own_"
+	)
+
+	path, srv := cachePrefixBackends(t, key, globalPrefix+key, ownPrefix+key)
+
+	tests := []struct {
+		name      string
+		storeConf string
+		wantKey   string
+	}{
+		{name: "no store prefix", storeConf: "", wantKey: globalPrefix + key},
+		{name: "null store prefix", storeConf: `, 'prefix' => null`, wantKey: globalPrefix + key},
+		{name: "store prefix", storeConf: `, 'prefix' => '` + ownPrefix + `'`, wantKey: ownPrefix + key},
+		{name: "empty store prefix", storeConf: `, 'prefix' => ''`, wantKey: key},
+	}
+	for _, store := range []cacheDriver{cacheDatabase, cacheRedis} {
+		for _, test := range tests {
+			t.Run(string(store)+"/"+test.name, func(t *testing.T) {
+				t.Parallel()
+
+				proj := laraveltest.Project(t, laraveltest.Files{
+					testConfigFile("cache"): `<?php return ['prefix' => '` + globalPrefix + `', 'stores' => [
+    'database' => ['driver' => 'database', 'connection' => 'sqlite', 'table' => '` + testCacheTable + `'` +
+						test.storeConf + `],
+    'redis' => ['driver' => 'redis', 'connection' => 'cache'` + test.storeConf + `],
+]];`,
+					testConfigFile("database"): `<?php return [
+    'connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` + path + `']],
+    'redis' => ['cache' => ['host' => '127.0.0.1', 'port' => '` + srv.Port() + `']],
+];`,
+				})
+
+				out := runStateCache(t, proj, map[string]any{"store": string(store), "key": key})
+
+				if !out.Found || out.Key != test.wantKey || out.Value != test.wantKey {
+					t.Errorf("found %t, key %q, value %q; want %q", out.Found, out.Key, out.Value, test.wantKey)
+				}
+			})
+		}
 	}
 }
 
