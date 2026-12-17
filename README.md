@@ -351,9 +351,11 @@ with no PHP package to install in your app.
   directly (mysql, mariadb, pgsql, sqlite). Falls back to `php` / `php artisan`
   only where the live app is unavoidable: `routes`, `artisan`, `tinker`,
   named-route `absolute_url`, and `config` / `db_connections` when a config uses
-  array spreads or other dynamic code. `php` must be on `PATH` (or set
-  `LARAVELD_PHP`) for those. `doctor` additionally runs `composer audit` when
-  `composer` is present. Everything else, including `telescope_prune` (a direct
+  array spreads or other dynamic code. Those run the PHP command of the app's
+  `laraveld.yaml` (`php` by default, `LARAVELD_PHP` overrides it), read per
+  app root and environment; while `laraveld.yaml` is invalid, a tool call on
+  the app fails with its file, line and JSON pointer, and `doctor` reports it.
+  `doctor` additionally runs `composer audit` when `composer` is present. Everything else, including `telescope_prune` (a direct
   `DELETE`), is pure Go.
 - **Works without Telescope**: Telescope-backed tools degrade with a clear
   message; everything else keeps working.

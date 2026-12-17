@@ -9,18 +9,22 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
-// toolEnv is what tool calls share beyond their arguments: the server settings
-// and the parsed-file cache, built once per process.
+// toolEnv is what tool calls share beyond their arguments: the server settings,
+// the parsed-file caches, built once per process, and the server's
+// environment.
 type toolEnv struct {
-	cfg   Config
-	cache *laravel.Cache
+	cfg     Config
+	cache   *laravel.Cache
+	configs *devconfig.Cache
+	getenv  func(string) string
 }
 
 func newToolEnv(cfg Config) toolEnv {
-	return toolEnv{cfg: cfg, cache: laravel.NewCache()}
+	return toolEnv{cfg: cfg, cache: laravel.NewCache(), configs: devconfig.NewCache(), getenv: os.Getenv}
 }
 
 type toolEnvKey struct{}
@@ -43,16 +47,45 @@ func toolEnvFromCtx(ctx context.Context) (toolEnv, error) {
 // liveEnv selects the app's live environment (.env) in resolveProject.
 const liveEnv = ""
 
-// resolveProject picks the Laravel project for the in-flight call from the MCP
-// roots (header-pinned or session), falling back to the process working
-// directory. It prefers a root that actually looks like a Laravel app. envName
-// selects the environment, as laravel.Options.EnvName does.
+// resolveProject picks the Laravel project for the in-flight call, as
+// resolveRoot does, and builds it with the PHP command of its laraveld.yaml
+// for envName; envName selects the environment, as laravel.Options.EnvName
+// does. An invalid configuration file is an error naming the file and the
+// JSON pointer.
 func resolveProject(ctx context.Context, req *mcp.CallToolRequest, envName string) (*laravel.Project, error) {
 	env, err := toolEnvFromCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	root, err := resolveRoot(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg, _, err := env.configs.Load(root, envName)
+	if err != nil {
+		return nil, fmt.Errorf("load %s: %w", devconfig.FileName, err)
+	}
+
+	return env.project(root, envName, cfg.PHP)
+}
+
+// project is the Laravel project at root for envName, running artisan under
+// configured unless the server's environment overrides it.
+func (env toolEnv) project(root, envName string, configured devconfig.Command) (*laravel.Project, error) {
+	php, err := devconfig.PHPCommand(env.getenv, configured)
+	if err != nil {
+		return nil, fmt.Errorf("choose the PHP command: %w", err)
+	}
+
+	return laravel.New(root, laravel.Options{EnvName: envName, PHP: php, Cache: env.cache}), nil
+}
+
+// resolveRoot picks the Laravel app root for the in-flight call from the MCP
+// roots (header-pinned or session), falling back to the process working
+// directory. It prefers a root that actually looks like a Laravel app.
+func resolveRoot(ctx context.Context, req *mcp.CallToolRequest) (string, error) {
 	var candidates []string
 
 	for _, r := range resolveRoots(ctx, req) {
@@ -71,7 +104,7 @@ func resolveProject(ctx context.Context, req *mcp.CallToolRequest, envName strin
 		if laravel.IsRoot(candidate) {
 			abs, _ := filepath.Abs(candidate)
 
-			return laravel.New(abs, laravel.Options{EnvName: envName, PHP: env.cfg.PHP, Cache: env.cache}), nil
+			return abs, nil
 		}
 	}
 	// Else the first existing directory (lets tools give a precise error).
@@ -80,11 +113,11 @@ func resolveProject(ctx context.Context, req *mcp.CallToolRequest, envName strin
 		if statErr == nil && info.IsDir() {
 			abs, _ := filepath.Abs(candidate)
 
-			return nil, fmt.Errorf("%s %w", abs, errLaravelNotApp)
+			return "", fmt.Errorf("%s %w", abs, errLaravelNotApp)
 		}
 	}
 
-	return nil, errLaravelNoRoot
+	return "", errLaravelNoRoot
 }
 
 // Root resolution failures, worded as the fix the user should make.

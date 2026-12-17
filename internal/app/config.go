@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/rundir"
 )
 
@@ -16,10 +15,9 @@ const (
 )
 
 // Config holds the resolved server-wide settings. Per-repo settings (DB creds,
-// paths) are resolved per request from the Laravel project root, not here.
+// paths, the PHP command of laraveld.yaml) are resolved per request from the
+// Laravel project root, not here.
 type Config struct {
-	// PHP is the command artisan runs under.
-	PHP devconfig.Command
 	// DocsURL is the base URL for the docs_search proxy.
 	DocsURL string
 	// AuthToken, when set, requires HTTP clients to present it as a bearer token
@@ -36,13 +34,7 @@ func loadConfig() (Config, error) {
 		return Config{}, fmt.Errorf("resolve the state home: %w", err)
 	}
 
-	php, err := devconfig.PHPCommand(os.Getenv, devconfig.Defaults().PHP)
-	if err != nil {
-		return Config{}, fmt.Errorf("resolve the PHP command: %w", err)
-	}
-
 	return Config{
-		PHP:       php,
 		DocsURL:   cmp.Or(os.Getenv(docsURLEnv), defaultDocsURL),
 		AuthToken: os.Getenv(tokenEnv),
 		StateHome: stateHome,
