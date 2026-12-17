@@ -69,9 +69,33 @@ const (
 	// fileCacheExpiryLen is the length of the expiry timestamp that prefixes
 	// every FileStore entry.
 	fileCacheExpiryLen = 10
+	// failedJobsConfigKey is the config Laravel's queue.failer is built from.
+	failedJobsConfigKey = "queue.failed"
+	// stateKeyFailed is the result key for the failed jobs count.
+	stateKeyFailed = "failed"
+	// stateKeyFailedSample is the result key for the latest failed jobs.
+	stateKeyFailedSample = "failed_sample"
+	// stateKeyFailedError is the result key for unreadable failed jobs.
+	stateKeyFailedError = "failed_error"
 )
 
-var errStateUnsafeName = errors.New("unsafe")
+// failedDriver is a queue.failed.driver value: the provider Laravel's
+// queue.failer stores failed jobs with.
+type failedDriver string
+
+// The queue.failed drivers QueueServiceProvider tells apart.
+const (
+	failedDatabaseUUIDs failedDriver = "database-uuids"
+	failedFile          failedDriver = "file"
+	failedDynamoDB      failedDriver = "dynamodb"
+	failedNull          failedDriver = "null"
+)
+
+var (
+	errStateUnsafeName     = errors.New("unsafe")
+	errFailedNotInDatabase = errors.New("failed jobs are not stored in a database")
+	errFailedNoTable       = errors.New("names no failed jobs table")
+)
 
 func state(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (toolResult, error) {
 	proj, err := resolveProject(ctx, req, argString(args, "env"))
@@ -179,17 +203,18 @@ func redisCacheLookup(ctx context.Context, client *resp.Conn, prefix, key string
 func stateCacheDatabase(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
 	table := cmp.Or(laravel.ScalarString(store.config[keyTable]), stateDefaultName)
 
-	res, _, err := readTable(ctx, proj, tableRead{
+	res, err := readTable(ctx, proj, tableRead{
 		conn:   laravel.ScalarString(store.config[keyConnection]),
 		table:  table,
 		filter: nil,
+		order:  sortKey{col: cacheKeyColumn, dir: sortAscending},
 		limit:  stateCacheTableLimit,
 	})
 	if err != nil {
 		return toolResult{}, err
 	}
 
-	rows := filterRowsByCol(res, "key", key)
+	rows := filterRowsByCol(res, cacheKeyColumn, key)
 
 	return jsonResult(ctx, map[string]any{
 		stateKeyStore: store.name, keyDriver: cacheDatabase, keyTable: table,
@@ -253,18 +278,67 @@ func stateQueue(ctx context.Context, proj *laravel.Project, args map[string]any)
 		// failed jobs below still apply.
 	}
 
-	// Failed jobs live in the database (failed_jobs) regardless of queue driver.
-	res, total, err := readTable(ctx, proj, tableRead{
-		conn:   proj.ConfigString("queue.failed.database", ""),
-		table:  "failed_jobs",
-		filter: nil,
-		limit:  stateQueueSampleSize,
-	})
-	if err == nil {
-		out["failed"], out["failed_sample"] = total, decodePayloads(rowsToMaps(res), stateQueueSampleSize)
-	}
+	maps.Copy(out, stateFailedJobs(ctx, proj))
 
 	return jsonResult(ctx, out), nil
+}
+
+// stateFailedJobs is the count and the latest of the failed jobs.
+func stateFailedJobs(ctx context.Context, proj *laravel.Project) map[string]any {
+	read, err := failedJobsRead(proj.ConfigMap(failedJobsConfigKey))
+	if err != nil {
+		return map[string]any{stateKeyFailedError: err.Error()}
+	}
+
+	sqlDB, table, err := openTable(ctx, proj, read)
+	if err != nil {
+		return map[string]any{stateKeyFailedError: err.Error()}
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	total, err := countRows(ctx, sqlDB, table)
+	if err != nil {
+		return map[string]any{stateKeyFailedError: err.Error()}
+	}
+
+	res, err := sampleRows(ctx, sqlDB, table, read)
+	if err != nil {
+		return map[string]any{stateKeyFailedError: err.Error()}
+	}
+
+	return map[string]any{
+		stateKeyFailed:       total,
+		stateKeyFailedSample: decodePayloads(rowsToMaps(res), stateQueueSampleSize),
+	}
+}
+
+// failedJobsRead is the read of the table Laravel's queue.failer keeps failed
+// jobs in, picked from the queue.failed config the way
+// QueueServiceProvider::registerFailedJobServices picks its provider: none for
+// the null, file and dynamodb drivers, else the database table queue.failed
+// names, on its database connection (the default one when unset).
+func failedJobsRead(config map[string]any) (tableRead, error) {
+	rawDriver, hasDriver := config[keyDriver]
+	driver := failedDriver(laravel.ScalarString(rawDriver))
+	table := laravel.ScalarString(config[keyTable])
+
+	switch {
+	case hasDriver && (rawDriver == nil || driver == failedNull), driver == failedFile, driver == failedDynamoDB:
+		return tableRead{}, fmt.Errorf("%w: %s.%s is %q",
+			errFailedNotInDatabase, failedJobsConfigKey, keyDriver, cmp.Or(driver, failedNull))
+	case table == "" && driver == failedDatabaseUUIDs:
+		return tableRead{}, fmt.Errorf("%s.%s is %q: %w", failedJobsConfigKey, keyDriver, driver, errFailedNoTable)
+	case table == "":
+		return tableRead{}, fmt.Errorf("%w: %s.%s is not set", errFailedNotInDatabase, failedJobsConfigKey, keyTable)
+	default:
+		return tableRead{
+			conn:   laravel.ScalarString(config[keyDatabase]),
+			table:  table,
+			filter: nil,
+			order:  sortKey{col: jobIDColumn, dir: sortDescending},
+			limit:  stateQueueSampleSize,
+		}, nil
+	}
 }
 
 // stateQueueJobs is the depths and the first waiting jobs of the queues named
@@ -355,10 +429,11 @@ func queueSampleDatabase(
 	conn queue.Connection,
 	names []string,
 ) ([]map[string]any, error) {
-	res, _, err := readTable(ctx, proj, tableRead{
+	res, err := readTable(ctx, proj, tableRead{
 		conn:   conn.DatabaseConnection(),
 		table:  conn.JobsTable(),
 		filter: &tableFilter{col: keyQueue, vals: names},
+		order:  sortKey{col: jobIDColumn, dir: sortAscending},
 		limit:  stateQueueSampleSize,
 	})
 	if err != nil {
@@ -420,68 +495,129 @@ type tableFilter struct {
 }
 
 // tableRead is what readTable reads: up to limit rows of table on the
-// database connection conn, narrowed by filter when it is not nil.
+// database connection conn, narrowed by filter when it is not nil. Rows come
+// in order of the filter column, then of order, the table's unique key, so an
+// index on the filter column (which carries the primary key) or on order
+// serves the sort and the sample is the same on the same data.
 type tableRead struct {
 	conn   string
 	table  string
 	filter *tableFilter
+	order  sortKey
 	limit  int
 }
 
-// readTable returns the rows read asks for, along with how many rows match in
-// total. Table and column names are validated against identRe, since they
-// can't be bound as parameters.
-func readTable(ctx context.Context, proj *laravel.Project, read tableRead) (*queryResult, int, error) {
-	filter := read.filter
-	if filter != nil && !identRe.MatchString(filter.col) {
-		return nil, 0, fmt.Errorf("%w column name %q", errStateUnsafeName, filter.col)
-	}
+// sortKey is a unique column of a table and the direction to read it in.
+type sortKey struct {
+	col string
+	dir sortDirection
+}
 
+// sortDirection is an SQL ORDER BY direction.
+type sortDirection string
+
+// The ORDER BY directions.
+const (
+	sortAscending  sortDirection = "ASC"
+	sortDescending sortDirection = "DESC"
+)
+
+// Columns of Laravel's own tables the samples order by: the primary key of
+// the jobs and failed_jobs tables and of the cache table.
+const (
+	jobIDColumn    = "id"
+	cacheKeyColumn = "key"
+)
+
+// readTable returns the rows read asks for.
+func readTable(ctx context.Context, proj *laravel.Project, read tableRead) (*queryResult, error) {
+	sqlDB, table, err := openTable(ctx, proj, read)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	return sampleRows(ctx, sqlDB, table, read)
+}
+
+// openTable opens read's database connection and returns it with read's table
+// name, prefixed as the connection configures. The name is validated against
+// identRe, since it can't be bound as a parameter.
+func openTable(ctx context.Context, proj *laravel.Project, read tableRead) (*dbconn.DB, string, error) {
 	sqlDB, err := dbconn.OpenPinged(ctx, proj, read.conn)
 	if err != nil {
-		return nil, 0, fmt.Errorf("open the database: %w", err)
+		return nil, "", fmt.Errorf("open the database: %w", err)
 	}
-
-	driver := sqlDB.Driver
-
-	defer func() { _ = sqlDB.Close() }()
 
 	table := sqlDB.Prefix + read.table
 	if !identRe.MatchString(table) {
-		return nil, 0, fmt.Errorf("%w table name %q", errStateUnsafeName, table)
+		_ = sqlDB.Close()
+
+		return nil, "", fmt.Errorf("%w table name %q", errStateUnsafeName, table)
+	}
+
+	return sqlDB, table, nil
+}
+
+// countRows is how many rows table holds.
+func countRows(ctx context.Context, sqlDB *dbconn.DB, table string) (int, error) {
+	var total int
+
+	err := sqlDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("count rows in %s: %w", table, err)
+	}
+
+	return total, nil
+}
+
+// sampleRows reads read's rows of table, already opened on sqlDB.
+func sampleRows(ctx context.Context, sqlDB *dbconn.DB, table string, read tableRead) (*queryResult, error) {
+	query, args, err := sampleQuery(sqlDB.Driver, table, read)
+	if err != nil {
+		return nil, err
+	}
+
+	return queryRows(ctx, sqlDB, query, args...)
+}
+
+// sampleQuery is the statement and arguments that read read's rows of table.
+// Column names are validated against identRe, since they can't be bound as
+// parameters.
+func sampleQuery(driver dbconn.Driver, table string, read tableRead) (string, []any, error) {
+	cols := []string{read.order.col}
+	if read.filter != nil {
+		cols = append(cols, read.filter.col)
+	}
+
+	for _, col := range cols {
+		if !identRe.MatchString(col) {
+			return "", nil, fmt.Errorf("%w column name %q", errStateUnsafeName, col)
+		}
 	}
 
 	var (
-		where string
-		args  []any
+		where, orderBy string
+		args           []any
 	)
-	if filter != nil {
-		where = " WHERE " + driver.QuoteIdent(filter.col) + " IN (" + dbconn.Placeholders(len(filter.vals)) + ")"
+
+	if filter := read.filter; filter != nil {
+		col := driver.QuoteIdent(filter.col)
+		where = " WHERE " + col + " IN (" + dbconn.Placeholders(len(filter.vals)) + ")"
+		orderBy = col + " " + string(read.order.dir) + ", "
 
 		for _, val := range filter.vals {
 			args = append(args, val)
 		}
 	}
 
-	var total int
-
-	countQuery := driver.Rebind("SELECT COUNT(*) FROM " + table + where)
-
-	err = sqlDB.QueryRowContext(ctx, countQuery, args...).Scan(&total)
-	if err != nil {
-		return nil, 0, fmt.Errorf("count rows in %s: %w", table, err)
-	}
+	orderBy += driver.QuoteIdent(read.order.col) + " " + string(read.order.dir)
 
 	// Every column: these are Laravel's own tables, whose columns vary by version.
 	//nolint:unqueryvet // table is identRe-validated; the full row is what the state tool shows
-	rowsQuery := driver.Rebind("SELECT * FROM " + table + where + " LIMIT " + strconv.Itoa(read.limit))
+	query := "SELECT * FROM " + table + where + " ORDER BY " + orderBy + " LIMIT " + strconv.Itoa(read.limit)
 
-	res, err := queryRows(ctx, sqlDB, rowsQuery, args...)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	return res, total, nil
+	return driver.Rebind(query), args, nil
 }
 
 func rowsToMaps(res *queryResult) []map[string]any {

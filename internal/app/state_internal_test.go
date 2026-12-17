@@ -1,12 +1,19 @@
 package app
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
+	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
 	"github.com/stubbedev/laraveld/internal/testfs"
@@ -53,4 +60,363 @@ func TestStateQueueCountsDueDelayedRedisJobAsPending(t *testing.T) {
 	if len(out.Queues) != 1 || out.Queues[0] != want {
 		t.Errorf("queues = %+v, want [%+v]\n%s", out.Queues, want, res.Content[0].Text)
 	}
+}
+
+const (
+	testFailedTable  = "app_failed_jobs"
+	testFailedDriver = "database"
+	testFailedConn   = "failed_db"
+	testJobsTable    = "jobs"
+	testCacheTable   = "cache"
+	testOtherQueue   = "emails"
+	testDefaultQueue = "default"
+	jobsQueueIndex   = "jobs_queue_index"
+	sqliteTempBTree  = "USE TEMP B-TREE"
+	sqliteSearch     = "SEARCH "
+)
+
+func createJobsTable(table string) []string {
+	return []string{
+		`CREATE TABLE "` + table + `" ("id" integer primary key autoincrement not null, "queue" varchar not null, ` +
+			`"payload" text not null, "attempts" integer not null, "reserved_at" integer, ` +
+			`"available_at" integer not null, "created_at" integer not null)`,
+		`CREATE INDEX "` + jobsQueueIndex + `" on "` + table + `" ("queue")`,
+	}
+}
+
+func createFailedJobsTable(table string) []string {
+	return []string{
+		`CREATE TABLE "` + table + `" ("id" integer primary key autoincrement not null, "uuid" varchar not null, ` +
+			`"connection" text not null, "queue" text not null, "payload" text not null, "exception" text not null, ` +
+			`"failed_at" datetime not null default CURRENT_TIMESTAMP)`,
+		`CREATE UNIQUE INDEX "` + table + `_uuid_unique" on "` + table + `" ("uuid")`,
+	}
+}
+
+func createCacheTable(table string) []string {
+	return []string{
+		`CREATE TABLE "` + table + `" ("key" varchar not null, "value" text not null, ` +
+			`"expiration" integer not null, primary key ("key"))`,
+	}
+}
+
+func sqliteDB(t *testing.T, stmts ...string) (string, *sql.DB) {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "database.sqlite")
+
+	sqlDB, err := sql.Open(string(dbconn.SQLite), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	for _, stmt := range stmts {
+		_, err = sqlDB.ExecContext(t.Context(), stmt)
+		if err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+
+	return path, sqlDB
+}
+
+func insertFailedJobs(t *testing.T, sqlDB *sql.DB, table string, uuids ...string) {
+	t.Helper()
+
+	for _, uuid := range uuids {
+		//nolint:gosec // G202: table is the test's own constant
+		_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO "`+table+`" ("uuid", "connection", "queue", "payload", `+
+			`"exception") VALUES (?, 'database', 'default', '{}', '')`, uuid)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type stateQueueResult struct {
+	Failed       int              `json:"failed"`
+	FailedSample []map[string]any `json:"failed_sample"`
+	FailedError  string           `json:"failed_error"`
+	Sample       []map[string]any `json:"sample"`
+}
+
+func runStateQueue(t *testing.T, proj *laravel.Project, connection string) stateQueueResult {
+	t.Helper()
+
+	res, err := stateQueue(ctxWithFormat(t.Context(), formatJSON), proj, map[string]any{
+		keyConnection: connection,
+		keyQueue:      testOtherQueue + "," + testDefaultQueue,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out stateQueueResult
+
+	err = json.Unmarshal([]byte(res.Content[0].Text), &out)
+	if err != nil {
+		t.Fatalf("decode %s: %v", res.Content[0].Text, err)
+	}
+
+	return out
+}
+
+func sampleColumn(rows []map[string]any, col string) []any {
+	out := make([]any, len(rows))
+	for i, row := range rows {
+		out[i] = row[col]
+	}
+
+	return out
+}
+
+func TestStateFailedJobsReadsQueueFailedTableAndConnection(t *testing.T) {
+	t.Parallel()
+
+	path, sqlDB := sqliteDB(t, createFailedJobsTable(testFailedTable)...)
+	insertFailedJobs(t, sqlDB, testFailedTable, "a", "b", "c")
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		"config/queue.php": `<?php return [
+    'connections' => ['sync' => ['driver' => 'sync']],
+    'failed' => ['driver' => 'database-uuids', 'database' => '` + testFailedConn + `', 'table' => '` +
+			testFailedTable + `'],
+];`,
+		"config/database.php": `<?php return ['default' => 'mysql', 'connections' => [
+    '` + testFailedConn + `' => ['driver' => 'sqlite', 'database' => '` + path + `'],
+]];`,
+	})
+
+	out := runStateQueue(t, proj, string(queue.DriverSync))
+
+	if out.FailedError != "" || out.Failed != 3 {
+		t.Fatalf("failed = %d, error %q; want 3 from %s on %s",
+			out.Failed, out.FailedError, testFailedTable, testFailedConn)
+	}
+
+	if got, want := sampleColumn(out.FailedSample, "uuid"), []any{"c", "b", "a"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("failed sample uuids = %v, want the latest first %v", got, want)
+	}
+}
+
+func TestStateFailedJobsDefaultsToTheFrameworkConfig(t *testing.T) {
+	t.Parallel()
+
+	const defaultFailedTable = "failed_jobs"
+
+	path, sqlDB := sqliteDB(t, createFailedJobsTable(defaultFailedTable)...)
+	insertFailedJobs(t, sqlDB, defaultFailedTable, "a")
+
+	files := laraveltest.FrameworkConfig(t, "queue")
+	files[laravel.DotEnv] = "DB_CONNECTION=sqlite\n"
+	files["config/database.php"] = `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
+		path + `']]];`
+
+	out := runStateQueue(t, laraveltest.Project(t, files), string(queue.DriverSync))
+
+	if out.FailedError != "" || out.Failed != 1 {
+		t.Errorf("failed = %d, error %q; want 1 from the framework's queue.failed", out.Failed, out.FailedError)
+	}
+}
+
+type failedJobsReadCase struct {
+	name    string
+	config  map[string]any
+	wantErr error
+}
+
+func failedJobsReadCases() []failedJobsReadCase {
+	return []failedJobsReadCase{
+		{
+			name:    "null driver",
+			config:  map[string]any{keyDriver: nil, keyTable: testFailedTable},
+			wantErr: errFailedNotInDatabase,
+		},
+		{
+			name:    "'null' driver",
+			config:  map[string]any{keyDriver: string(failedNull), keyTable: testFailedTable},
+			wantErr: errFailedNotInDatabase,
+		},
+		{name: "file driver", config: map[string]any{keyDriver: string(failedFile)}, wantErr: errFailedNotInDatabase},
+		{
+			name:    "dynamodb driver",
+			config:  map[string]any{keyDriver: string(failedDynamoDB)},
+			wantErr: errFailedNotInDatabase,
+		},
+		{name: "no table", config: map[string]any{keyDriver: testFailedDriver}, wantErr: errFailedNotInDatabase},
+		{
+			name:    "uuids without table",
+			config:  map[string]any{keyDriver: string(failedDatabaseUUIDs)},
+			wantErr: errFailedNoTable,
+		},
+		{name: "no queue.failed", config: nil, wantErr: errFailedNotInDatabase},
+		{
+			name:    "database driver",
+			config:  map[string]any{keyDriver: testFailedDriver, keyTable: testFailedTable},
+			wantErr: nil,
+		},
+		{
+			name:    "no driver",
+			config:  map[string]any{keyTable: testFailedTable, keyDatabase: testFailedConn},
+			wantErr: nil,
+		},
+	}
+}
+
+func TestFailedJobsReadFollowsTheFailer(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range failedJobsReadCases() {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			read, err := failedJobsRead(test.config)
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("err = %v, want %v", err, test.wantErr)
+			}
+
+			if err == nil &&
+				(read.table != testFailedTable || read.conn != laravel.ScalarString(test.config[keyDatabase])) {
+				t.Errorf(
+					"read %s on %q, want %s on %q",
+					read.table,
+					read.conn,
+					testFailedTable,
+					test.config[keyDatabase],
+				)
+			}
+		})
+	}
+}
+
+func TestStateQueueSampleIsOrderedByQueueAndID(t *testing.T) {
+	t.Parallel()
+
+	path, sqlDB := sqliteDB(t, slices.Concat(createJobsTable(testJobsTable), createFailedJobsTable(testFailedTable))...)
+
+	for _, queueName := range []string{testOtherQueue, testDefaultQueue, testOtherQueue, testDefaultQueue} {
+		_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO "jobs" ("queue", "payload", "attempts", "available_at", `+
+			`"created_at") VALUES (?, '{}', 0, 0, 0)`, queueName)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		"config/queue.php": `<?php return ['connections' => [
+    'database' => ['driver' => 'database', 'connection' => 'sqlite', 'table' => '` + testJobsTable + `'],
+], 'failed' => ['database' => 'sqlite', 'table' => '` + testFailedTable + `']];`,
+		"config/database.php": `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
+			path + `']]];`,
+	})
+
+	out := runStateQueue(t, proj, string(queue.DriverDatabase))
+
+	got := sampleColumn(out.Sample, jobIDColumn)
+	if want := []any{float64(2), float64(4), float64(1), float64(3)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sample ids = %v, want %v (by queue, then id)", got, want)
+	}
+}
+
+func TestSampleQueriesAreServedByAnIndex(t *testing.T) {
+	t.Parallel()
+
+	_, sqlDB := sqliteDB(t, slices.Concat(
+		createJobsTable(testJobsTable), createFailedJobsTable(testFailedTable), createCacheTable(testCacheTable),
+	)...)
+
+	failedRead, err := failedJobsRead(map[string]any{keyTable: testFailedTable})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name   string
+		table  string
+		read   tableRead
+		search string
+	}{
+		{
+			name:  "jobs",
+			table: testJobsTable,
+			read: tableRead{
+				conn:   "",
+				table:  testJobsTable,
+				filter: &tableFilter{col: keyQueue, vals: []string{testOtherQueue, testDefaultQueue}},
+				order:  sortKey{col: jobIDColumn, dir: sortAscending},
+				limit:  stateQueueSampleSize,
+			},
+			search: sqliteSearch + testJobsTable + " USING INDEX " + jobsQueueIndex,
+		},
+		{name: "failed jobs", table: testFailedTable, read: failedRead, search: ""},
+		{
+			name:  "cache",
+			table: testCacheTable,
+			read: tableRead{
+				conn:   "",
+				table:  testCacheTable,
+				filter: nil,
+				order:  sortKey{col: cacheKeyColumn, dir: sortAscending},
+				limit:  stateCacheTableLimit,
+			},
+			search: "",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			plan := sqlitePlan(t, sqlDB, test.table, test.read)
+
+			sorts := slices.ContainsFunc(plan, func(d string) bool { return strings.Contains(d, sqliteTempBTree) })
+			if sorts {
+				t.Errorf("plan %q sorts instead of reading in index order", plan)
+			}
+
+			if test.search != "" &&
+				!slices.ContainsFunc(plan, func(d string) bool { return strings.HasPrefix(d, test.search) }) {
+				t.Errorf("plan %q does not %s", plan, test.search)
+			}
+		})
+	}
+}
+
+func sqlitePlan(t *testing.T, sqlDB *sql.DB, table string, read tableRead) []string {
+	t.Helper()
+
+	query, args, err := sampleQuery(dbconn.SQLite, table, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := sqlDB.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	var plan []string
+
+	for rows.Next() {
+		var (
+			id, parent, unused int
+			detail             string
+		)
+
+		err = rows.Scan(&id, &parent, &unused, &detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		plan = append(plan, detail)
+	}
+
+	if rows.Err() != nil {
+		t.Fatal(rows.Err())
+	}
+
+	return plan
 }
