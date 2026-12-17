@@ -168,6 +168,41 @@ func TestNoCommandOnPipeSpeaksMCP(t *testing.T) {
 	}
 }
 
+func TestMCPRepliesToRequestsWhenStdinClosesRightAfter(t *testing.T) {
+	t.Parallel()
+
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",` +
+		`"capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n"
+	listTools := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
+
+	process := testHost(t, false, nil, app.RunMCP)
+	process.stdin = io.NopCloser(strings.NewReader(initialize + listTools))
+
+	got := runWith(t, process, mcpName)
+	if got.exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr:\n%s", got.exit, exitOK, got.stderr)
+	}
+
+	replies := map[any]*jsonrpc.Response{}
+
+	for line := range strings.Lines(got.stdout) {
+		message, err := jsonrpc.DecodeMessage([]byte(line))
+		if err != nil {
+			t.Fatalf("decode %s: %v", line, err)
+		}
+
+		if response, ok := message.(*jsonrpc.Response); ok {
+			replies[response.ID.Raw()] = response
+		}
+	}
+
+	for _, id := range []int64{1, 2} {
+		if reply := replies[id]; reply == nil || reply.Error != nil {
+			t.Errorf("reply to request %d = %+v, want a result; stdout:\n%s", id, reply, got.stdout)
+		}
+	}
+}
+
 func initializedServer(t *testing.T, line []byte) string {
 	t.Helper()
 

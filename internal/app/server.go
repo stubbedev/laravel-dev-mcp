@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/stubbedev/laraveld/internal/clock"
 )
 
 // Transport is how RunMCP talks to its clients: Stdio or HTTP.
@@ -29,14 +31,19 @@ type toolServer struct {
 
 // Stdio serves one MCP session over a pair of streams, normally the process's
 // stdin and stdout. In is closed when the session ends, which also unblocks a
-// pending read on shutdown; Out is left open.
+// pending read on shutdown; Out is left open. Once In ends, the session lasts
+// until every request read has been answered.
 type Stdio struct {
 	In  io.ReadCloser
 	Out io.Writer
 }
 
 func (s Stdio) serve(ctx context.Context, tools toolServer) error {
-	transport := &mcp.IOTransport{Reader: s.In, Writer: unclosedWriter{s.Out}, MaxLineLength: 0}
+	transport := drainingTransport{
+		io:    &mcp.IOTransport{Reader: s.In, Writer: unclosedWriter{s.Out}, MaxLineLength: 0},
+		clock: clock.System{},
+		drain: stdioDrain,
+	}
 
 	err := tools.newServer().Run(ctx, transport)
 	if err != nil && ctx.Err() == nil {
