@@ -277,6 +277,7 @@ func queueChange(event groupEvent) (partChange, bool) {
 			Scaling:      event.Scaling,
 			Workers:      event.Workers,
 			Draining:     event.Draining,
+			ProbeError:   event.ProbeError,
 		}
 
 		if event.Backlog != nil {

@@ -31,7 +31,9 @@ const (
 
 // Status is a group's numbers at one moment, on the queue connection its
 // workers run on. Draining workers count in Workers. Backlog is nil when
-// laraveld cannot read the connection's backlog.
+// laraveld cannot read the connection's backlog. ProbeError is why the last
+// read of the backlog failed, which leaves Backlog at the last read that did
+// not; empty when it did not fail.
 type Status struct {
 	*Backlog
 
@@ -39,6 +41,7 @@ type Status struct {
 	Scaling    scaling.Mode `json:"scaling"`
 	Workers    int          `json:"workers"`
 	Draining   int          `json:"draining"`
+	ProbeError string       `json:"probe_error,omitempty"`
 }
 
 // Backlog is a group's jobs at one moment.
@@ -99,14 +102,14 @@ func (e Event) String() string {
 
 // Idle reports whether the group has no worker and no job to run: only a
 // push or a delayed job falling due gives it work. A group whose backlog is
-// unknown is never idle.
+// unknown, or whose last read of it failed, is never idle.
 func (s *Status) Idle() bool {
-	return s.Workers == 0 && s.Backlog != nil && s.Pending == 0 && s.Running == 0
+	return s.Workers == 0 && s.Backlog != nil && s.ProbeError == "" && s.Pending == 0 && s.Running == 0
 }
 
 func (s *Status) equal(other *Status) bool {
 	return other != nil && s.Connection == other.Connection && s.Scaling == other.Scaling &&
-		s.Workers == other.Workers &&
+		s.Workers == other.Workers && s.ProbeError == other.ProbeError &&
 		s.Draining == other.Draining && (s.Backlog == nil) == (other.Backlog == nil) &&
 		(s.Backlog == nil || *s.Backlog == *other.Backlog)
 }
@@ -125,11 +128,13 @@ func (s *Status) write(out *strings.Builder) {
 
 	if s.Backlog == nil {
 		out.WriteString(", " + string(s.Scaling))
-
-		return
+	} else {
+		out.WriteString(", " + strconv.FormatInt(s.Pending, 10) + " pending")
+		out.WriteString(", " + strconv.FormatInt(s.Running, 10) + " running")
+		out.WriteString(", " + strconv.FormatInt(s.Delayed, 10) + " delayed")
 	}
 
-	out.WriteString(", " + strconv.FormatInt(s.Pending, 10) + " pending")
-	out.WriteString(", " + strconv.FormatInt(s.Running, 10) + " running")
-	out.WriteString(", " + strconv.FormatInt(s.Delayed, 10) + " delayed")
+	if s.ProbeError != "" {
+		out.WriteString(", probe failed")
+	}
 }

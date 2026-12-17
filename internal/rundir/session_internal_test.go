@@ -66,6 +66,7 @@ func TestEveryStateFileReadIsComplete(t *testing.T) {
 			Scaling:      scaling.Auto,
 			Workers:      0,
 			Draining:     0,
+			ProbeError:   "",
 		}
 
 		err := session.State().Update(testQueue, func(p Part) Part { return p.Measure(counts) })

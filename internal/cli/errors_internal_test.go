@@ -67,6 +67,7 @@ func TestEveryExitCodeIsReachable(t *testing.T) {
 		codeConflict:      &ConflictError{Advice: noAdvice(), Err: errTestCause},
 		codeInterrupted:   context.Canceled,
 		codeInvalidConfig: testConfigError(),
+		codeNotBusy:       &quietError{Err: errNotBusy},
 	}
 
 	seen := map[string]bool{}

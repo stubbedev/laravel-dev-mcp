@@ -189,3 +189,27 @@ the part name (`queue:<group>`) when more than one part writes, and every part
 keeps its newest 2 MiB; `laraveld logs queue -f` follows every queue group,
 `laraveld logs queue:<group> -f` one. On a clean exit the logs are removed with
 the rest of the runtime directory.
+
+## Running under a process manager
+
+A process manager that starts `queue` on a Redis push and stops it after a
+quiet spell sees no keyspace write while a long job runs, nor when a delayed
+job falls due. Ask `laraveld status --busy` before stopping it: it exits 0
+while any queue group has workers or pending, reserved or delayed jobs (or a
+failed probe), 1 when none has, and 4 when nothing runs (see
+[Commands](commands.md#status-logs-restart-stop)). With treeman:
+
+```yaml
+services:
+  queue:
+    run: vendor/bin/laraveld queue --grace 10m
+    with: octane
+    wake: {redis: {db: "{slug_redis_queue}", keys: "app-{slug}:queues:*"}}
+    busy: vendor/bin/laraveld status --busy
+    idle: 10m
+    stop: 11m
+```
+
+A group that has only delayed jobs keeps `queue` running with no workers,
+which costs nothing; stopping it would strand them. A fixed group always has
+its workers, so it never lets `queue` stop.

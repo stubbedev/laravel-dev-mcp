@@ -60,7 +60,9 @@ var (
 
 // QueueCounts are the numbers of a queue group's part, on the queue
 // connection Connection. QueueBacklog is nil when laraveld cannot read the
-// backlog of the group's connection.
+// backlog of the group's connection. ProbeError is why the last read of the
+// backlog failed, which leaves QueueBacklog at the last read that did not;
+// empty when it did not fail.
 type QueueCounts struct {
 	*QueueBacklog
 
@@ -68,6 +70,7 @@ type QueueCounts struct {
 	Scaling    scaling.Mode `json:"scaling"`
 	Workers    int          `json:"workers"`
 	Draining   int          `json:"draining"`
+	ProbeError string       `json:"probe_error,omitempty"`
 }
 
 // QueueBacklog is the jobs of a queue group.

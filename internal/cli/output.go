@@ -157,6 +157,10 @@ func (o Output) report(err error, result outcome) {
 		return
 	}
 
+	if _, quiet := errors.AsType[*quietError](err); quiet {
+		return
+	}
+
 	_, _ = io.WriteString(o.stderr, renderError(err, o.paint))
 }
 

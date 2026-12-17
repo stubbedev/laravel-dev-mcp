@@ -31,6 +31,7 @@ const (
 	codeNotFound      = "not_found"
 	codeTimeout       = "timeout"
 	codeConflict      = "conflict"
+	codeNotBusy       = "not_busy"
 	codeInterrupted   = "interrupted"
 )
 
@@ -84,6 +85,15 @@ type ConflictError struct {
 
 func (e *ConflictError) Error() string { return e.Err.Error() }
 func (e *ConflictError) Unwrap() error { return e.Err }
+
+// quietError is an outcome its exit code tells in full, such as a predicate
+// that does not hold: it is reported only with --json.
+type quietError struct {
+	Err error
+}
+
+func (e *quietError) Error() string { return e.Err.Error() }
+func (e *quietError) Unwrap() error { return e.Err }
 
 func flagError(cmd *cobra.Command, err error, pointers map[string]string) error {
 	var invalidSetting *devconfig.Error
@@ -179,6 +189,12 @@ func errorKinds() []errorKind {
 			exit:    exitFailure,
 			meaning: "Another command holds the part or the port.",
 			is:      isType[*ConflictError],
+		},
+		{
+			code:    codeNotBusy,
+			exit:    exitFailure,
+			meaning: "`" + statusName + " --" + busyFlag + "`: no queue group has work.",
+			is:      func(err error) bool { return isError(err, errNotBusy) },
 		},
 		{
 			code:    codeInterrupted,

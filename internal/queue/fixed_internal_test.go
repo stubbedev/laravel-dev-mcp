@@ -43,7 +43,7 @@ func (h *harness) lastStatus() Status {
 
 	h.t.Fatalf("events %v have no status", h.kinds())
 
-	return Status{Backlog: nil, Connection: "", Scaling: "", Workers: 0, Draining: 0}
+	return Status{Backlog: nil, Connection: "", Scaling: "", Workers: 0, Draining: 0, ProbeError: ""}
 }
 
 func TestFixedRunsMinWorkersAndAtLeastOne(t *testing.T) {

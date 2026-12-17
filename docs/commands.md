@@ -144,7 +144,20 @@ symlink) owned by you with mode 0700.
   when nothing runs. `--wait` first waits until every part runs or is idle and
   every running listening part accepts connections, and exits 5 after
   `--timeout` (1m); an idle part's port is held by laraveld and not dialled,
-  which would start it.
+  which would start it. A queue group's failed probe shows as `probe failed:
+  <why>` in the last column and as `probe_error` with `--json`, next to the
+  last backlog read (`pending`, `reserved`, `delayed`).
+- `status --busy` is a quiet predicate for a process manager that stops
+  `queue` when idle (see [Queue](queue.md#running-under-a-process-manager)):
+  it exits 0 when any queue group has work, 1 when none has (also when no
+  queue group runs) and 4 when nothing runs. A group has work while it has
+  workers, or while its last backlog has pending, reserved or delayed jobs;
+  delayed ones count because nothing wakes a stopped `queue` when they fall
+  due. A group laraveld cannot tell about has work while it runs, so no job is
+  cut off: one with no backlog read yet, one whose last probe failed (the
+  reason goes to stderr) and a fixed group, which always has its workers. A
+  stopped group has none. `--json` prints `{"busy": …, "parts": [{"name",
+  "busy", "reason"}]}`; `--busy` with `--wait` is a usage error.
 - `logs [name]` shows the newest output of one part, every part of a prefix
   such as `queue` (all queue groups) with each line prefixed by its part,
   or of every part; each part keeps its newest 2 MiB. A part's log outlives the
@@ -160,6 +173,7 @@ symlink) owned by you with mode 0700.
 
 ```sh
 laraveld status
+laraveld status --busy || echo idle
 laraveld logs queue:default -n 20
 laraveld restart serve
 laraveld -C ../shop stop

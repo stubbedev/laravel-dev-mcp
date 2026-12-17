@@ -40,13 +40,14 @@ var (
 type statusFlags struct {
 	wait    bool
 	timeout time.Duration
+	busy    bool
 }
 
 func newStatusCmd(env *Env) *cobra.Command {
 	var flags statusFlags
 
 	cmd := new(cobra.Command)
-	cmd.Use = statusName + " [--" + waitFlag + " [--" + timeoutFlag + " 60s]]"
+	cmd.Use = statusName + " [--" + waitFlag + " [--" + timeoutFlag + " 60s] | --" + busyFlag + "]"
 	cmd.Short = "Show what runs for the app and in which state"
 	cmd.Long = "Show every part that " + upName + ", " + serveName + ", " + queueName + ", " + wsName + " or " +
 		runName + " runs for the app, from another shell: its state, pid or workers (with a queue group's pending " +
@@ -57,11 +58,18 @@ func newStatusCmd(env *Env) *cobra.Command {
 		"Exits 0 when every part is running or idle, 1 when a part is not, and 4 when nothing runs for the app.\n" +
 		"--" + waitFlag + " first waits until every part is running or idle and every running listening part " +
 		"accepts connections, and exits 5 after --" + timeoutFlag + "; an idle part is not dialled, which would " +
-		"start it."
+		"start it.\n\n" +
+		"--" + busyFlag + " is a quiet predicate for a process manager that stops " + queueName + " when idle: it " +
+		"exits 0 when a queue group has work, 1 when none has, and 4 when nothing runs for the app. A group has " +
+		"work while it has workers or its last backlog has pending, reserved or delayed jobs; delayed ones count " +
+		"because nothing wakes a stopped " + queueName + " when they fall due. A group whose backlog laraveld " +
+		"cannot read (no read yet, a failed probe, or fixed workers) has work while it runs; a failed probe is " +
+		"reported on stderr. With --" + jsonFlag + ", the verdict of every group."
 	cmd.Example = "  " + version.Name + " " + statusName + "\n" +
 		"  " + version.Name + " " + statusName + " --" + jsonFlag + "\n" +
 		"  " + version.Name + " " + upName + " & " + version.Name + " " + statusName + " --" + waitFlag +
-		" && php artisan dusk"
+		" && php artisan dusk\n" +
+		"  " + version.Name + " " + statusName + " --" + busyFlag + " || echo idle"
 	cmd.Args = noArgs
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error { return flags.run(cmd, env) }
 
@@ -73,15 +81,26 @@ func newStatusCmd(env *Env) *cobra.Command {
 func (f *statusFlags) register(flags *pflag.FlagSet) {
 	flags.BoolVar(&f.wait, waitFlag, false, "wait until every part runs or is idle and accepts connections")
 	flags.DurationVar(&f.timeout, timeoutFlag, defaultWaitTimeout, "how long --"+waitFlag+" waits")
+	flags.BoolVar(&f.busy, busyFlag, false, "exit 0 when a queue group has work, 1 when none has")
+}
+
+func (f *statusFlags) validate(cmd *cobra.Command) error {
+	switch {
+	case f.busy && f.wait:
+		return usageError(cmd, errBusyWithWait)
+	case cmd.Flags().Changed(timeoutFlag) && !f.wait:
+		return usageError(cmd, errTimeoutWithoutWait)
+	case f.timeout <= 0:
+		return usageError(cmd, errTimeoutNotPositive)
+	}
+
+	return nil
 }
 
 func (f *statusFlags) run(cmd *cobra.Command, env *Env) error {
-	if cmd.Flags().Changed(timeoutFlag) && !f.wait {
-		return usageError(cmd, errTimeoutWithoutWait)
-	}
-
-	if f.timeout <= 0 {
-		return usageError(cmd, errTimeoutNotPositive)
+	err := f.validate(cmd)
+	if err != nil {
+		return err
 	}
 
 	app, err := env.appRuntime()
@@ -101,6 +120,10 @@ func (f *statusFlags) run(cmd *cobra.Command, env *Env) error {
 
 	if !status.Running {
 		return notRunning(app.root)
+	}
+
+	if f.busy {
+		return writeBusy(env, status)
 	}
 
 	err = env.Output().Result(status, func(w io.Writer) { writeStatus(w, status) })
@@ -265,6 +288,8 @@ func lastColumn(part rundir.Part) string {
 	switch {
 	case part.Error != "":
 		return part.Error
+	case part.QueueCounts != nil && part.ProbeError != "":
+		return probeFailedFor + part.ProbeError
 	case !part.NextStartAt.IsZero():
 		return "next start " + part.NextStartAt.Format(time.RFC3339)
 	case part.LastReloadAt.After(part.LastRestartAt):

@@ -451,20 +451,33 @@ func TestScalerLateExitIsNotACrash(t *testing.T) {
 	}
 }
 
-func TestScalerProbeErrorChangesNothing(t *testing.T) {
+func TestScalerReportsAProbeErrorBeforeTheFirstReading(t *testing.T) {
 	t.Parallel()
 
 	rig := newHarness(t, newTestGroup(t, testConnection(DriverRedis), maxThree))
 	rig.observeError()
 	rig.requireStarted(0)
 
-	if len(rig.events) != 0 {
-		t.Fatalf("events %v before any reading, want none", rig.kinds())
+	if status := rig.lastStatus(); len(rig.events) != 1 || status.Backlog != nil ||
+		status.ProbeError != errProbeDown.Error() || status.Idle() {
+		t.Fatalf("events %v, status %+v; want one status with the probe error and no backlog", rig.kinds(), status)
 	}
 
+	rig.observe(0, 0)
+
+	if status := rig.lastStatus(); status.ProbeError != "" || status.Backlog == nil {
+		t.Fatalf("status %+v after a successful reading, want a backlog and no probe error", status)
+	}
+}
+
+func TestScalerProbeErrorChangesNoWorkerAndIsReportedOnce(t *testing.T) {
+	t.Parallel()
+
+	rig := newHarness(t, newTestGroup(t, testConnection(DriverRedis), maxThree))
 	rig.observe(25, 0)
 	rig.observe(0, 0)
 	rig.observe(0, 0)
+
 	events := len(rig.events)
 
 	for range 10 {
@@ -474,8 +487,11 @@ func TestScalerProbeErrorChangesNothing(t *testing.T) {
 	rig.requireStarted(3)
 	rig.requireSignalled()
 
-	if len(rig.events) != events {
-		t.Fatalf("probe errors emitted %v", rig.kinds()[events:])
+	status := rig.lastStatus()
+	if len(rig.events) != events+1 || status.ProbeError != errProbeDown.Error() || status.Backlog == nil ||
+		status.Pending != 0 {
+		t.Fatalf("probe errors emitted %v, status %+v; want one status keeping the last backlog",
+			rig.kinds()[events:], status)
 	}
 
 	rig.observe(0, 0)
@@ -548,6 +564,7 @@ func TestStatusLine(t *testing.T) {
 			Scaling:    scaling.Auto,
 			Workers:    2,
 			Draining:   1,
+			ProbeError: "",
 		},
 		Exit:  nil,
 		At:    time.Unix(testNow, 0),
@@ -560,5 +577,10 @@ func TestStatusLine(t *testing.T) {
 	want := "queue default: 2 workers (1 draining), 37 pending, 2 running, 5 delayed"
 	if got := event.String(); got != want {
 		t.Fatalf("status line %q, want %q", got, want)
+	}
+
+	event.ProbeError = errProbeDown.Error()
+	if got := event.String(); got != want+", probe failed" {
+		t.Fatalf("status line %q, want %q", got, want+", probe failed")
 	}
 }

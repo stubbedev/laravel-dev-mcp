@@ -41,6 +41,7 @@ What every command exits with, and with `--json` the code of the error it report
 | 0 |  | Done; a long-running command stopped by SIGINT, SIGTERM or SIGHUP after a clean shutdown. |
 | 1 | `failed` | The operation failed. |
 | 1 | `conflict` | Another command holds the part or the port. |
+| 1 | `not_busy` | `status --busy`: no queue group has work. |
 | 2 | `usage` | Unknown command or flag, or a missing command on a terminal. |
 | 2 | `invalid_config` | An invalid `laraveld.yaml`, or an env file Laravel would refuse to boot with. |
 | 4 | `not_found` | No Laravel app, nothing running for `status`, `restart` or `stop`, nothing ever ran for `logs`, an unknown part or queue group. |
@@ -303,10 +304,12 @@ A lazy part is "idle" while it waits for a connection on its port, which starts 
 Exits 0 when every part is running or idle, 1 when a part is not, and 4 when nothing runs for the app.
 --wait first waits until every part is running or idle and every running listening part accepts connections, and exits 5 after --timeout; an idle part is not dialled, which would start it.
 
+--busy is a quiet predicate for a process manager that stops queue when idle: it exits 0 when a queue group has work, 1 when none has, and 4 when nothing runs for the app. A group has work while it has workers or its last backlog has pending, reserved or delayed jobs; delayed ones count because nothing wakes a stopped queue when they fall due. A group whose backlog laraveld cannot read (no read yet, a failed probe, or fixed workers) has work while it runs; a failed probe is reported on stderr. With --json, the verdict of every group.
+
 Usage:
 
 ```text
-laraveld status [--wait [--timeout 60s]] [flags]
+laraveld status [--wait [--timeout 60s] | --busy] [flags]
 ```
 
 Examples:
@@ -315,11 +318,13 @@ Examples:
 laraveld status
 laraveld status --json
 laraveld up & laraveld status --wait && php artisan dusk
+laraveld status --busy || echo idle
 ```
 
 Flags:
 
 ```text
+      --busy               exit 0 when a queue group has work, 1 when none has
       --timeout duration   how long --wait waits (default 1m0s)
       --wait               wait until every part runs or is idle and accepts connections
 ```

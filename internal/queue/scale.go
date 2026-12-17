@@ -226,13 +226,16 @@ type Scaler struct {
 	pool
 
 	below int
-	// backlog is the last reading's backlog; nil before the first.
+	// backlog is the last successful reading's backlog; nil before the
+	// first.
 	backlog *Backlog
+	// probeErr is why the last reading failed; empty when it did not.
+	probeErr string
 }
 
 // NewScaler returns the scaler of group, starting workers as workers says.
 func NewScaler(group Group, workers Workers, deps Deps) *Scaler {
-	return &Scaler{pool: newPool(group, workers, deps), below: 0, backlog: nil}
+	return &Scaler{pool: newPool(group, workers, deps), below: 0, backlog: nil, probeErr: ""}
 }
 
 // Run applies every reading and drain request until ctx is done or starting
@@ -271,15 +274,18 @@ func (s *Scaler) DrainAll() error {
 
 // Observe takes note of exited workers, then scales to a reading: up at once,
 // down by one worker per reading once cooldown readings in a row wanted
-// fewer. A reading that failed changes nothing.
+// fewer. A reading that failed changes no worker; the status reports it.
 func (s *Scaler) Observe(reading Reading) error {
 	s.reap()
 	defer s.report()
 
 	if reading.Err != nil {
+		s.probeErr = reading.Err.Error()
+
 		return nil
 	}
 
+	s.probeErr = ""
 	totals := TotalsOf(reading.Depths)
 	s.backlog = &Backlog{Pending: totals.Pending, Running: totals.Reserved, Delayed: totals.Delayed}
 
@@ -514,6 +520,7 @@ func (s *pool) status(mode scaling.Mode, backlog *Backlog) Status {
 		Scaling:    mode,
 		Workers:    len(s.live),
 		Draining:   draining,
+		ProbeError: "",
 	}
 }
 
@@ -531,14 +538,22 @@ func (s *pool) publish(status Status) {
 }
 
 // report emits the group's status when it changed. Nothing is reported
-// before the first successful reading.
+// before the first reading, successful or not.
 func (s *Scaler) report() {
-	if s.backlog == nil {
+	if s.backlog == nil && s.probeErr == "" {
 		return
 	}
 
-	backlog := *s.backlog
-	s.publish(s.status(scaling.Auto, &backlog))
+	var backlog *Backlog
+
+	if s.backlog != nil {
+		last := *s.backlog
+		backlog = &last
+	}
+
+	status := s.status(scaling.Auto, backlog)
+	status.ProbeError = s.probeErr
+	s.publish(status)
 }
 
 func (s *pool) event(kind EventKind, at time.Time) Event {
