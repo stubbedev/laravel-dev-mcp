@@ -66,7 +66,7 @@ func newUpCmd(env *Env) *cobra.Command {
 		", so a process that reads it cannot bind " + serveName + "'s port. " +
 		"A part that gives up stays down until the next change while the others run.\n" +
 		"Output is prefixed with the part's name; with --" + jsonFlag + ", lifecycle events are JSON lines on stdout and " +
-		"the parts' output goes to stderr.\nSIGINT or SIGTERM stops every part and exits 0; a second one " +
+		"the parts' output goes to stderr.\nSIGINT, SIGTERM or SIGHUP stops every part and exits 0; a second one " +
 		"kills what is left and exits 130. A part runs in one command per app: " + upName + " or the part's own " +
 		"command; a second one for it exits 1."
 	cmd.Example = "  " + version.Name + " " + upName + "\n" +

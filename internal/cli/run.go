@@ -89,7 +89,7 @@ func newRunCmd(env *Env) *cobra.Command {
 		"After repeated crashes it waits for the next change, or without watching exits 1.\n\n" +
 		"The command gets the caller's environment plus " + childMarker + ". By default it watches " +
 		strings.Join(watch.LaravelDefaults.Include, ", ") + ", and the " + laravel.SpecificEnvFile("<name>") +
-		" that --env or $APP_ENV selects.\nSIGINT or SIGTERM stops the whole group, waiting --" + graceFlag +
+		" that --env or $APP_ENV selects.\nSIGINT, SIGTERM or SIGHUP stops the whole group, waiting --" + graceFlag +
 		" before SIGKILL, and exits 0."
 	cmd.Example = "  " + version.Name + " run -- php artisan schedule:work\n" +
 		"  " + version.Name + " run -- php artisan horizon\n" +

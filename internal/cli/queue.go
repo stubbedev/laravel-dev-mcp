@@ -129,7 +129,7 @@ func newQueueCmd(env *Env) *cobra.Command {
 		"With the redis driver, a push to a watched queue starts the first worker at once and idle groups read " +
 		"their backlog every " + queue.WakeIdlePoll.String() + ", unless --" + noWakeFlag + " or queue.wake is false.\n" +
 		"A code change drains every worker (it finishes its current job) unless --" + noWatchFlag + ". " +
-		"Workers get " + childMarker + ".\nSIGINT or SIGTERM sends SIGTERM to every worker, waits --" + graceFlag +
+		"Workers get " + childMarker + ".\nSIGINT, SIGTERM or SIGHUP sends SIGTERM to every worker, waits --" + graceFlag +
 		", kills what is left and exits 0."
 	cmd.Example = "  " + version.Name + " " + queueName + "\n" +
 		"  " + version.Name + " " + queueName + " default mail\n" +

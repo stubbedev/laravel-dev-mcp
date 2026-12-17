@@ -132,7 +132,7 @@ func exitDone() exitCode {
 	return exitCode{
 		code:    "",
 		exit:    exitOK,
-		meaning: "Done; a long-running command stopped by SIGINT or SIGTERM after a clean shutdown.",
+		meaning: "Done; a long-running command stopped by SIGINT, SIGTERM or SIGHUP after a clean shutdown.",
 	}
 }
 
@@ -183,7 +183,7 @@ func errorKinds() []errorKind {
 		{
 			code:    codeInterrupted,
 			exit:    exitInterrupted,
-			meaning: "Interrupted, or a second SIGINT or SIGTERM killed what was left.",
+			meaning: "Interrupted, or a second SIGINT, SIGTERM or SIGHUP killed what was left.",
 			is:      func(err error) bool { return isError(err, context.Canceled) },
 		},
 	}

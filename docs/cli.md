@@ -38,14 +38,14 @@ What every command exits with, and with `--json` the code of the error it report
 
 | Exit | `--json` error code | Meaning |
 |---|---|---|
-| 0 |  | Done; a long-running command stopped by SIGINT or SIGTERM after a clean shutdown. |
+| 0 |  | Done; a long-running command stopped by SIGINT, SIGTERM or SIGHUP after a clean shutdown. |
 | 1 | `failed` | The operation failed. |
 | 1 | `conflict` | Another command holds the part or the port. |
 | 2 | `usage` | Unknown command or flag, or a missing command on a terminal. |
 | 2 | `invalid_config` | An invalid `laraveld.yaml`, or an env file Laravel would refuse to boot with. |
 | 4 | `not_found` | No Laravel app, nothing running for `status`, `logs`, `restart` or `stop`, an unknown part or queue group. |
 | 5 | `timeout` | Did not finish in time, such as `status --wait`. |
-| 130 | `interrupted` | Interrupted, or a second SIGINT or SIGTERM killed what was left. |
+| 130 | `interrupted` | Interrupted, or a second SIGINT, SIGTERM or SIGHUP killed what was left. |
 
 ## laraveld
 
@@ -170,7 +170,7 @@ Every group setting is a flag too (--queues, --min, --max, --jobs-per-worker, --
 
 With the redis driver, a push to a watched queue starts the first worker at once and idle groups read their backlog every 30s, unless --no-wake or queue.wake is false.
 A code change drains every worker (it finishes its current job) unless --no-watch. Workers get LARAVELD=1.
-SIGINT or SIGTERM sends SIGTERM to every worker, waits --grace, kills what is left and exits 0.
+SIGINT, SIGTERM or SIGHUP sends SIGTERM to every worker, waits --grace, kills what is left and exits 0.
 
 Usage:
 
@@ -232,7 +232,7 @@ Run a command in the Laravel app's root as its own process group and keep it run
 After repeated crashes it waits for the next change, or without watching exits 1.
 
 The command gets the caller's environment plus LARAVELD=1. By default it watches app, bootstrap, config, database, lang, resources/views, routes, composer.lock, .env, and the .env.\<name\> that --env or $APP\_ENV selects.
-SIGINT or SIGTERM stops the whole group, waiting --grace before SIGKILL, and exits 0.
+SIGINT, SIGTERM or SIGHUP stops the whole group, waiting --grace before SIGKILL, and exits 0.
 
 Usage:
 
@@ -344,7 +344,7 @@ Run every part of the app's local stack at once, each as its own command would: 
 
 --only and --except take part names; queue selects every group. Every port is resolved before anything starts, and two parts on one port is an error. $PORT is the app's public port and sets serve's port only; ws listens on REVERB\_SERVER\_PORT, else 8080. Every part but serve runs without $PORT, so a process that reads it cannot bind serve's port. A part that gives up stays down until the next change while the others run.
 Output is prefixed with the part's name; with --json, lifecycle events are JSON lines on stdout and the parts' output goes to stderr.
-SIGINT or SIGTERM stops every part and exits 0; a second one kills what is left and exits 130. A part runs in one command per app: up or the part's own command; a second one for it exits 1.
+SIGINT, SIGTERM or SIGHUP stops every part and exits 0; a second one kills what is left and exits 130. A part runs in one command per app: up or the part's own command; a second one for it exits 1.
 
 Usage:
 

@@ -37,13 +37,13 @@ type host struct {
 }
 
 // Main runs laraveld with args (the arguments after the program name) on the
-// given standard streams and returns the process exit code. The first SIGINT
-// or SIGTERM cancels the context every command runs under, so it stops its
-// processes gracefully; a second one kills every process group still running
-// and makes the exit code 130.
+// given standard streams and returns the process exit code. The first SIGINT,
+// SIGTERM or SIGHUP cancels the context every command runs under, so it stops
+// its processes gracefully; a second one kills every process group still
+// running and makes the exit code 130.
 func Main(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 	signals := make(chan os.Signal, signalBuffer)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 
 	defer signal.Stop(signals)
 
