@@ -88,13 +88,18 @@ func (batch Batch) merge(next Batch) Batch {
 	return Batch{Paths: slices.Compact(paths), Err: next.Err}
 }
 
-type watcher struct {
-	fs       notifier
+type settings struct {
 	root     string
 	rules    rules
 	debounce time.Duration
-	dirs     map[string]struct{}
-	out      chan Batch
+}
+
+type watcher struct {
+	settings
+
+	fs   notifier
+	dirs map[string]struct{}
+	out  chan Batch
 }
 
 // pending collects the paths changed since the last batch and times the
@@ -120,42 +125,53 @@ func Start(ctx context.Context, opts Options) (<-chan Batch, error) {
 }
 
 func newWatcher(ctx context.Context, opts Options) (*watcher, error) {
-	parsed, err := parseRules(opts.Include, opts.Exclude)
+	parsed, err := parseOptions(opts)
 	if err != nil {
 		return nil, err
+	}
+
+	notices, err := newNotifier(opts.Notify)
+	if err != nil {
+		return nil, watchError("start watching", parsed.root, err)
+	}
+
+	return startWatching(ctx, parsed, notices)
+}
+
+func parseOptions(opts Options) (settings, error) {
+	parsed, err := parseRules(opts.Include, opts.Exclude)
+	if err != nil {
+		return settings{}, err
 	}
 
 	debounce, err := debounceOf(opts.Debounce)
 	if err != nil {
-		return nil, err
+		return settings{}, err
 	}
 
 	root, err := rootOf(opts.Root)
 	if err != nil {
-		return nil, err
+		return settings{}, err
 	}
 
 	if opts.Notify == nil {
-		return nil, errNoNotify
+		return settings{}, errNoNotify
 	}
 
-	notifier, err := newNotifier(opts.Notify)
-	if err != nil {
-		return nil, watchError("start watching", root, err)
-	}
+	return settings{root: root, rules: parsed, debounce: debounce}, nil
+}
 
+func startWatching(ctx context.Context, parsed settings, notices notifier) (*watcher, error) {
 	started := &watcher{
-		fs:       notifier,
-		root:     root,
-		rules:    parsed,
-		debounce: debounce,
+		settings: parsed,
+		fs:       notices,
 		dirs:     make(map[string]struct{}),
 		out:      make(chan Batch, 1),
 	}
 
-	_, err = started.watchTree(root)
+	_, err := started.watchTree(parsed.root)
 	if err != nil {
-		return nil, errors.Join(err, notifier.Close())
+		return nil, errors.Join(err, notices.Close())
 	}
 
 	go started.run(ctx)

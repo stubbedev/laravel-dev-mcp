@@ -89,6 +89,8 @@ type budgetNotifier struct {
 	errors  chan error
 	done    chan struct{}
 	running sync.WaitGroup
+	closing sync.Once
+	closed  error
 
 	mu       sync.Mutex
 	dirs     map[string]*watchedDir
@@ -114,6 +116,8 @@ func newBudgetNotifier(config budgetNotifierConfig) *budgetNotifier {
 		errors:   make(chan error),
 		done:     make(chan struct{}),
 		running:  sync.WaitGroup{},
+		closing:  sync.Once{},
+		closed:   nil,
 		mu:       sync.Mutex{},
 		dirs:     make(map[string]*watchedDir),
 		targets:  make(map[vnode]vnodeTarget),
@@ -182,6 +186,12 @@ func (n *budgetNotifier) Remove(dir string) error {
 }
 
 func (n *budgetNotifier) Close() error {
+	n.closing.Do(func() { n.closed = n.stop() })
+
+	return n.closed
+}
+
+func (n *budgetNotifier) stop() error {
 	close(n.done)
 
 	err := n.vnodes.wake()

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -355,5 +356,44 @@ func TestEntryChange(t *testing.T) {
 		if got := entryChange(test.before, test.now); !slices.Equal(got, test.want) {
 			t.Errorf("%s: entryChange = %v, want %v", test.name, got, test.want)
 		}
+	}
+}
+
+func TestRescanFailureEndsTheBatchesWithItsError(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	app := mkdir(t, root, appDir)
+	writeFile(t, root, firstFile)
+
+	parsed, err := parseOptions(appOptions(t, root, testDebounce))
+	if err != nil {
+		t.Fatalf("parseOptions = %v", err)
+	}
+
+	rig := newBudgetRig(t, tightOpenFiles)
+
+	started, err := startWatching(t.Context(), parsed, rig.n)
+	if err != nil {
+		t.Fatalf("startWatching = %v", err)
+	}
+
+	testwait.Receive(t, rig.notices)
+
+	err = os.RemoveAll(app)
+	if err != nil {
+		t.Fatalf("remove %s: %v", app, err)
+	}
+
+	testfs.Write(t, app, "no longer a directory")
+	rig.clock.Next(t, rescanInterval).Fire()
+
+	batch, open := testwait.Receive(t, started.out)
+	if !open || !errors.Is(batch.Err, syscall.ENOTDIR) {
+		t.Fatalf("batch = %+v (open %t), want one carrying the rescan's ENOTDIR", batch, open)
+	}
+
+	if _, open = testwait.Receive(t, started.out); open {
+		t.Error("batch channel still open after the batch carrying Err")
 	}
 }
