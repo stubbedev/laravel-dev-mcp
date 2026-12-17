@@ -650,15 +650,37 @@ func (p *Project) Config(key string) (ConfigValue, error) {
 	return ConfigValue{Value: val, Found: true, Lossy: file.Lossy}, nil
 }
 
-// ConfigString returns a config value as a string, falling back to def when it
-// is unset, null, empty or unreadable.
-func (p *Project) ConfigString(key, def string) string {
+// LookupConfigString returns a scalar config value as a string and whether it
+// is set: false when the key is missing, null, an array or unreadable. An
+// empty string is set.
+func (p *Project) LookupConfigString(key string) (string, bool) {
 	value, err := p.Config(key)
-	if err != nil || !value.Found {
-		return def
+	if err != nil {
+		return "", false
 	}
 
-	return cmp.Or(ScalarString(value.Value), def)
+	switch value.Value.(type) {
+	case nil, map[string]any, []any:
+		return "", false
+	default:
+		return ScalarString(value.Value), true
+	}
+}
+
+// ConfigStringOr is LookupConfigString's value, or def when it is not set, as
+// config($key, $default) resolves it: an empty string is kept.
+func (p *Project) ConfigStringOr(key, def string) string {
+	if value, found := p.LookupConfigString(key); found {
+		return value
+	}
+
+	return def
+}
+
+// ConfigString is ConfigStringOr with PHP's ?: on top: def also replaces an
+// empty string.
+func (p *Project) ConfigString(key, def string) string {
+	return cmp.Or(p.ConfigStringOr(key, def), def)
 }
 
 // ConfigMap returns a config value that is an array with string keys, or nil.

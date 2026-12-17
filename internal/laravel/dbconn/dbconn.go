@@ -222,7 +222,9 @@ func openSQLite(proj *laravel.Project, settings map[string]any) (*sql.DB, string
 // config/database.php, falling back to a PHP eval for connections defined via
 // spreads or dynamic code.
 func settingsFromConfig(ctx context.Context, proj *laravel.Project, connection string) (map[string]any, bool) {
-	conn := cmp.Or(connection, proj.ConfigString(defaultConnectionKey, ""))
+	defaultConn, _ := proj.LookupConfigString(defaultConnectionKey)
+
+	conn := cmp.Or(connection, defaultConn)
 	if conn == "" {
 		return nil, false
 	}
@@ -275,7 +277,9 @@ func EnvSettings(proj *laravel.Project, connection string) map[string]any {
 // RedisPrefix is the prefix Laravel's redis client puts in front of every
 // key: config('database.redis.options.prefix'), empty when unset.
 func RedisPrefix(proj *laravel.Project) string {
-	return proj.ConfigString(redisPrefixKey, "")
+	prefix, _ := proj.LookupConfigString(redisPrefixKey)
+
+	return prefix
 }
 
 // RedisTarget returns the connection target for a named redis connection from

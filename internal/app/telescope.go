@@ -164,7 +164,7 @@ const telescopeTimeLayout = time.DateTime
 // appNow is the current time in the app's configured timezone (app.timezone),
 // which is the zone Laravel stamps created_at columns in.
 func appNow(p *laravel.Project) time.Time {
-	loc, err := time.LoadLocation(p.ConfigString("app.timezone", "UTC"))
+	loc, err := time.LoadLocation(p.ConfigStringOr("app.timezone", "UTC"))
 	if err != nil {
 		return time.Now().UTC()
 	}
@@ -282,7 +282,9 @@ func isSlowQuery(content any) bool {
 // telescopeConn resolves which DB connection holds Telescope's entries: the
 // explicit arg, else config/telescope.php's storage connection (null = default).
 func telescopeConn(p *laravel.Project, args map[string]any) string {
-	return cmp.Or(argString(args, keyConnection), p.ConfigString("telescope.storage.database.connection", ""))
+	configured, _ := p.LookupConfigString("telescope.storage.database.connection")
+
+	return cmp.Or(argString(args, keyConnection), configured)
 }
 
 func telescopePrune(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (toolResult, error) {

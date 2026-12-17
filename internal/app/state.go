@@ -51,6 +51,8 @@ const (
 	stateDefaultName = "cache"
 	// stateKeyStore is the result key naming the inspected cache store.
 	stateKeyStore = "store"
+	// stateArgKey is the state tool's argument naming the cache key to read.
+	stateArgKey = "key"
 	// cacheStorePrefixKey is the cache store setting that overrides
 	// cache.prefix for that store.
 	cacheStorePrefixKey = "prefix"
@@ -131,12 +133,14 @@ type cacheStore struct {
 func stateCache(ctx context.Context, proj *laravel.Project, args map[string]any) (toolResult, error) {
 	name := argString(args, "store")
 	if name == "" {
-		name = proj.ConfigString("cache.default", proj.Env("CACHE_STORE", proj.Env("CACHE_DRIVER", string(cacheFile))))
+		name = proj.ConfigStringOr(
+			"cache.default", proj.Env("CACHE_STORE", proj.Env("CACHE_DRIVER", string(cacheFile))),
+		)
 	}
 
 	store := cacheStore{name: name, config: proj.ConfigMap("cache.stores." + name)}
 	driver := cacheDriver(cmp.Or(laravel.ScalarString(store.config[keyDriver]), name))
-	key := argString(args, "key")
+	key := argString(args, stateArgKey)
 
 	switch driver {
 	case cacheRedis:
@@ -161,7 +165,7 @@ func cachePrefix(proj *laravel.Project, store cacheStore) string {
 		return laravel.ScalarString(own)
 	}
 
-	return proj.ConfigString("cache.prefix", proj.Env("CACHE_PREFIX", ""))
+	return proj.ConfigStringOr("cache.prefix", proj.Env("CACHE_PREFIX", ""))
 }
 
 func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {

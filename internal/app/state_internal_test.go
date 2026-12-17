@@ -405,7 +405,7 @@ func TestStateCacheDatabaseLooksTheKeyUpByEquality(t *testing.T) {
 		t.Run(test.key, func(t *testing.T) {
 			t.Parallel()
 
-			out := runStateCache(t, proj, map[string]any{"key": test.key})
+			out := runStateCache(t, proj, map[string]any{stateArgKey: test.key})
 
 			if out.Found != test.wantFound || out.Value != test.wantValue {
 				t.Errorf("found %t, value %q; want %t, %q", out.Found, out.Value, test.wantFound, test.wantValue)
@@ -494,13 +494,48 @@ func TestStateCacheUsesTheStorePrefixBeforeCachePrefix(t *testing.T) {
 ];`,
 				})
 
-				out := runStateCache(t, proj, map[string]any{"store": string(store), "key": key})
+				out := runStateCache(t, proj, map[string]any{"store": string(store), stateArgKey: key})
 
 				if !out.Found || out.Key != test.wantKey || out.Value != test.wantKey {
 					t.Errorf("found %t, key %q, value %q; want %q", out.Found, out.Key, out.Value, test.wantKey)
 				}
 			})
 		}
+	}
+}
+
+func TestStateCacheKeepsAnEmptyCachePrefix(t *testing.T) {
+	t.Parallel()
+
+	const (
+		key       = "k"
+		envPrefix = "env_"
+	)
+
+	path, srv := cachePrefixBackends(t, key, envPrefix+key)
+
+	for _, store := range []cacheDriver{cacheDatabase, cacheRedis} {
+		t.Run(string(store), func(t *testing.T) {
+			t.Parallel()
+
+			proj := laraveltest.Project(t, laraveltest.Files{
+				laravel.DotEnv: "CACHE_PREFIX=" + envPrefix + "\n",
+				testConfigFile("cache"): `<?php return ['prefix' => '', 'stores' => [
+    'database' => ['driver' => 'database', 'connection' => 'sqlite', 'table' => '` + testCacheTable + `'],
+    'redis' => ['driver' => 'redis', 'connection' => 'cache'],
+]];`,
+				testConfigFile("database"): `<?php return [
+    'connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` + path + `']],
+    'redis' => ['cache' => ['host' => '127.0.0.1', 'port' => '` + srv.Port() + `']],
+];`,
+			})
+
+			out := runStateCache(t, proj, map[string]any{"store": string(store), stateArgKey: key})
+
+			if !out.Found || out.Key != key || out.Value != key {
+				t.Errorf("found %t, key %q, value %q; want %q", out.Found, out.Key, out.Value, key)
+			}
+		})
 	}
 }
 
