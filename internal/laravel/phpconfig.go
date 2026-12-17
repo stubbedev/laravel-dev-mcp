@@ -161,14 +161,22 @@ func (p *Project) parseFileAST(path string) (parsedFile, error) {
 	})
 }
 
+// ConfigFilePaths are the app's file and then laravel/framework's, relative
+// to the app root, for the config file name.
+func ConfigFilePaths(name string) (string, string) {
+	file := name + PHPExt
+
+	return filepath.Join(laravelConfigDir, file), filepath.Join(FrameworkConfigDir, file)
+}
+
 // readConfigFile resolves the config file name the way Laravel's
 // LoadConfiguration does: config/<name>.php merged over the framework's
 // vendor/laravel/framework/config/<name>.php, either one alone when the other
 // is absent. An error wrapping fs.ErrNotExist means neither exists.
 func (p *Project) readConfigFile(name string) (ConfigValue, error) {
-	file := name + PHPExt
-	app, appErr := p.evalConfigFile(filepath.Join(laravelConfigDir, file))
-	base, baseErr := p.evalConfigFile(filepath.Join(FrameworkConfigDir, file))
+	appPath, frameworkPath := ConfigFilePaths(name)
+	app, appErr := p.evalConfigFile(appPath)
+	base, baseErr := p.evalConfigFile(frameworkPath)
 	appMissing, baseMissing := errors.Is(appErr, fs.ErrNotExist), errors.Is(baseErr, fs.ErrNotExist)
 
 	switch {
