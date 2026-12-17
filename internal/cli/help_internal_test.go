@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -47,6 +48,43 @@ func TestReferenceCoversEveryCommandAndSetting(t *testing.T) {
 
 	if !strings.Contains(got.stdout, "## "+devconfig.FileName+"\n") {
 		t.Errorf("no section for %s", devconfig.FileName)
+	}
+}
+
+func TestReferenceRendersTheExitCodeTable(t *testing.T) {
+	t.Parallel()
+
+	got := runFake(t, helpName, "--"+markdownFlag)
+
+	_, section, found := strings.Cut(got.stdout, "\n## "+exitHeading+"\n")
+	if !found {
+		t.Fatalf("no section for %s", exitHeading)
+	}
+
+	section, _, _ = strings.Cut(section, "\n## ")
+
+	var rows []string
+
+	for line := range strings.Lines(section) {
+		if strings.HasPrefix(line, "| ") && !strings.HasPrefix(line, "| Exit ") {
+			rows = append(rows, line)
+		}
+	}
+
+	codes := exitCodes()
+	if len(rows) != len(codes) {
+		t.Fatalf("%d rows, want %d:\n%s", len(rows), len(codes), section)
+	}
+
+	for row, code := range codes {
+		prefix := "| " + strconv.Itoa(code.exit) + " | "
+		if code.code != "" {
+			prefix += "`" + code.code + "` | "
+		}
+
+		if !strings.HasPrefix(rows[row], prefix) {
+			t.Errorf("row %d = %q, want prefix %q", row, rows[row], prefix)
+		}
 	}
 }
 

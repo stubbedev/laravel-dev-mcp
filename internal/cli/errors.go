@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -17,6 +19,16 @@ const (
 	exitNotFound    = 4
 	exitTimeout     = 5
 	exitInterrupted = 130
+)
+
+const (
+	codeFailed        = "failed"
+	codeUsage         = "usage"
+	codeInvalidConfig = "invalid_config"
+	codeNotFound      = "not_found"
+	codeTimeout       = "timeout"
+	codeConflict      = "conflict"
+	codeInterrupted   = "interrupted"
 )
 
 // Advice is what an error suggests to the person who ran the command: what
@@ -101,31 +113,104 @@ type outcome struct {
 	exit int
 }
 
-func classify(err error) outcome {
-	var (
-		usage    *UsageError
-		config   *devconfig.Error
-		notFound *NotFoundError
-		timeout  *TimeoutError
-		conflict *ConflictError
-	)
+type exitCode struct {
+	outcome
 
-	switch {
-	case errors.As(err, &usage):
-		return outcome{code: "usage", exit: exitUsage}
-	case errors.As(err, &config):
-		return outcome{code: "invalid_config", exit: exitUsage}
-	case errors.As(err, &notFound):
-		return outcome{code: "not_found", exit: exitNotFound}
-	case errors.As(err, &timeout), errors.Is(err, context.DeadlineExceeded):
-		return outcome{code: "timeout", exit: exitTimeout}
-	case errors.As(err, &conflict):
-		return outcome{code: "conflict", exit: exitFailure}
-	case errors.Is(err, context.Canceled):
-		return outcome{code: "interrupted", exit: exitInterrupted}
-	default:
-		return outcome{code: "failed", exit: exitFailure}
+	meaning string
+}
+
+type errorKind struct {
+	exitCode
+
+	is func(err error) bool
+}
+
+func exitDone() exitCode {
+	return exitCode{
+		code:    "",
+		exit:    exitOK,
+		meaning: "Done; a long-running command stopped by SIGINT or SIGTERM after a clean shutdown.",
 	}
+}
+
+func exitFailed() exitCode {
+	return exitCode{code: codeFailed, exit: exitFailure, meaning: "The operation failed."}
+}
+
+func errorKinds() []errorKind {
+	return []errorKind{
+		{
+			code:    codeUsage,
+			exit:    exitUsage,
+			meaning: "Unknown command or flag, or a missing command on a terminal.",
+			is:      isType[*UsageError],
+		},
+		{
+			code:    codeInvalidConfig,
+			exit:    exitUsage,
+			meaning: "An invalid `" + devconfig.FileName + "`.",
+			is:      isType[*devconfig.Error],
+		},
+		{
+			code: codeNotFound,
+			exit: exitNotFound,
+			meaning: "No Laravel app, nothing running for `" + statusName + "`, `" + logsName + "`, `" +
+				restartName + "` or `" + stopName + "`, an unknown part or queue group.",
+			is: isType[*NotFoundError],
+		},
+		{
+			code:    codeTimeout,
+			exit:    exitTimeout,
+			meaning: "Did not finish in time, such as `" + statusName + " --" + waitFlag + "`.",
+			is: func(err error) bool {
+				return isType[*TimeoutError](err) || errors.Is(err, context.DeadlineExceeded)
+			},
+		},
+		{
+			code:    codeConflict,
+			exit:    exitFailure,
+			meaning: "Another command holds the part or the port.",
+			is:      isType[*ConflictError],
+		},
+		{
+			code:    codeInterrupted,
+			exit:    exitInterrupted,
+			meaning: "Interrupted, or a second SIGINT or SIGTERM killed what was left.",
+			is:      func(err error) bool { return errors.Is(err, context.Canceled) },
+		},
+	}
+}
+
+func exitCodes() []exitCode {
+	kinds := errorKinds()
+	unkinded := []exitCode{exitDone(), exitFailed()}
+
+	codes := make([]exitCode, 0, len(unkinded)+len(kinds))
+	codes = append(codes, unkinded...)
+
+	for _, kind := range kinds {
+		codes = append(codes, kind.exitCode)
+	}
+
+	slices.SortStableFunc(codes, func(a, b exitCode) int { return cmp.Compare(a.exit, b.exit) })
+
+	return codes
+}
+
+func isType[E error](err error) bool {
+	_, ok := errors.AsType[E](err)
+
+	return ok
+}
+
+func classify(err error) outcome {
+	for _, kind := range errorKinds() {
+		if kind.is(err) {
+			return kind.outcome
+		}
+	}
+
+	return exitFailed().outcome
 }
 
 func adviceOf(err error) Advice {

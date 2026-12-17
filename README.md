@@ -285,16 +285,8 @@ unset; `--plain` turns it off, and is the default when stdout is not a terminal.
 With `--json`, a result is one JSON document on stdout, a long-running command
 prints one JSON object per lifecycle event on stdout (its children's output
 goes to stderr), and an error is `{"error": {"code": "...", "message": "..."}}`
-on stderr.
-
-| Exit | `--json` error code | Meaning |
-|---|---|---|
-| 0 | | Done; a long-running command stopped by SIGINT or SIGTERM after a clean shutdown. |
-| 1 | `failed`, `conflict` | The operation failed; for `conflict`, another command holds the part or the port. |
-| 2 | `usage`, `invalid_config` | Unknown command or flag, a missing command on a terminal, or an invalid `laraveld.yaml`. |
-| 4 | `not_found` | No Laravel app, nothing running for `status`, `logs`, `restart` or `stop`, an unknown part or queue group. |
-| 5 | `timeout` | Did not finish in time, such as `status --wait`. |
-| 130 | `interrupted` | Interrupted, or a second SIGINT or SIGTERM killed what was left. |
+on stderr. The exit codes and their `--json` error codes are listed under
+[Exit codes](docs/cli.md#exit-codes) in the reference.
 
 ```sh
 # The URL serve listens on.
