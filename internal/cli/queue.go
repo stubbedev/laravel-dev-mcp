@@ -311,12 +311,8 @@ func selectGroups(args []string, cfg devconfig.Queue) ([]namedGroup, error) {
 		}
 
 		group, err := cfg.Group(name)
-		if errors.Is(err, devconfig.ErrUnknownGroup) {
-			return nil, notFound(err)
-		}
-
 		if err != nil {
-			return nil, fmt.Errorf("queue group %q: %w", name, err)
+			return nil, fmt.Errorf("select the queue groups: %w", err)
 		}
 
 		groups = append(groups, namedGroup{name: name, cfg: group})

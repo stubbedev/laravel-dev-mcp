@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/stubbedev/laraveld/internal/app"
+	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/testfs"
@@ -475,6 +477,7 @@ func TestExitCodes(t *testing.T) {
 		{err: errTestCause, code: "failed", exit: 1},
 		{err: invalid(errTestCause), code: "usage", exit: 2},
 		{err: notFound(errTestCause), code: "not_found", exit: 4},
+		{err: fmt.Errorf("queue: %w", devconfig.ErrUnknownGroup), code: "not_found", exit: 4},
 		{err: &TimeoutError{Advice: noAdvice(), Err: errTestCause}, code: "timeout", exit: 5},
 		{err: context.DeadlineExceeded, code: "timeout", exit: 5},
 		{err: context.Canceled, code: "interrupted", exit: 130},

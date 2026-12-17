@@ -159,7 +159,8 @@ func errorKinds() []errorKind {
 			meaning: "No Laravel app, nothing running for `" + statusName + "`, `" + logsName + "`, `" +
 				restartName + "` or `" + stopName + "`, an unknown part or queue group.",
 			is: func(err error) bool {
-				return isType[*NotFoundError](err) || isError(err, stack.ErrUnknownPart)
+				return isType[*NotFoundError](err) || isError(err, stack.ErrUnknownPart) ||
+					isError(err, devconfig.ErrUnknownGroup)
 			},
 		},
 		{
