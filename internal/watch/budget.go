@@ -154,6 +154,11 @@ func (n *budgetNotifier) Add(dir string) error {
 		return nil
 	}
 
+	err = n.makeRoomForDir()
+	if err != nil {
+		return err
+	}
+
 	node, err := n.vnodes.watch(dir)
 	if err != nil {
 		return err
@@ -278,6 +283,31 @@ func (n *budgetNotifier) unwatchFile(watched *watchedDir, name string) error {
 	delete(n.targets, node)
 
 	return n.vnodes.unwatch(node)
+}
+
+func (n *budgetNotifier) makeRoomForDir() error {
+	if len(n.targets) < n.notice.Budget {
+		return nil
+	}
+
+	n.overBudget()
+
+	var (
+		evictDir string
+		evicted  *watchedDir
+	)
+
+	for dir, watched := range n.dirs {
+		if len(watched.files) > 0 && dir > evictDir {
+			evictDir, evicted = dir, watched
+		}
+	}
+
+	if evicted == nil {
+		return nil
+	}
+
+	return n.unwatchFile(evicted, slices.Max(slices.Collect(maps.Keys(evicted.files))))
 }
 
 func (n *budgetNotifier) overBudget() {

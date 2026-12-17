@@ -18,7 +18,7 @@ const (
 	measureEnv       = "LARAVELD_MEASURE_WATCH"
 	phpExt           = ".php"
 	measureFdDir     = "/dev/fd"
-	measureLowLimit  = 256
+	measureLowLimit  = 800
 	measureIdle      = 3 * time.Second
 	filesPerDir      = 20
 	measureContent   = "<?php\n"

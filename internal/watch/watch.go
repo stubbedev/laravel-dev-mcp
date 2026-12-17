@@ -390,7 +390,7 @@ func (w *watcher) watchTree(dir string) ([]string, error) {
 		}
 
 		if err != nil {
-			return fmt.Errorf("watch: scan %s: %w", name, err)
+			return watchError("scan", name, err)
 		}
 
 		rel, err := w.rel(name)

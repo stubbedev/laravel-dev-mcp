@@ -22,6 +22,7 @@ import (
 const (
 	roomyOpenFiles = 100
 	tightOpenFiles = 4
+	sixOpenFiles   = 6
 )
 
 var errUnknownVnode = errors.New("unknown vnode")
@@ -243,6 +244,26 @@ func TestOverTheBudgetUnwatchedFilesAreRescanned(t *testing.T) {
 	case again := <-rig.notices:
 		t.Errorf("notice repeated: %s", again)
 	default:
+	}
+}
+
+func TestDirectoriesTakeTheBudgetFromFiles(t *testing.T) {
+	t.Parallel()
+
+	dir, files := threeFiles(t)
+	empty := t.TempDir()
+	rig := newBudgetRig(t, sixOpenFiles)
+	rig.add(t, dir)
+
+	if got, want := rig.vnodes.names(), []string{dir, files[0], files[1]}; !slices.Equal(got, want) {
+		t.Fatalf("watched = %q, want the directory and two files within a budget of 3: %q", got, want)
+	}
+
+	rig.add(t, empty)
+
+	got := rig.vnodes.names()
+	if want := []string{dir, files[0], empty}; !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+		t.Errorf("watched = %q, want the new directory in place of the last file: %q", got, want)
 	}
 }
 
