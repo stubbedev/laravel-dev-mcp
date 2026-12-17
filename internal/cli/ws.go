@@ -35,7 +35,7 @@ type wsFlags struct {
 type wsRequest struct {
 	host     string
 	port     int
-	portKeys []string
+	portVars []string
 	debug    bool
 	extra    []string
 }
@@ -57,9 +57,12 @@ func newWSCmd(env *Env) *cobra.Command {
 		"dependency change, and after a crash with a growing delay. Connected clients reconnect by themselves.\n\n" +
 		"The server is ws.run from " + devconfig.FileName + ", with {host} and {port} replaced and the port in $" +
 		serve.PortVar + ", else Laravel Reverb when laravel/reverb is installed.\n" +
-		"The host is --" + hostFlag + ", else " + ws.HostEnv + ", else " + defaultHost + ". The port is --" +
-		portFlag + ", else $" + serve.PortVar + ", else " + ws.PortEnv + ", else " + strconv.Itoa(ws.DefaultPort) +
-		"; both set where the server listens, not REVERB_PORT that clients connect to. Under " + upName + ", $" +
+		"The host is --" + hostFlag + ", else " + ws.HostKey + " from a published " + ws.ConfigFile() + ", else " +
+		ws.HostEnv + ", else " + defaultHost + " (not the 0.0.0.0 default of Reverb's own config). The port is --" +
+		portFlag + ", else $" + serve.PortVar + ", else " + ws.PortKey + " (" + ws.ConfigFile() +
+		" over Reverb's own config), else " + ws.PortEnv + ", else " + strconv.Itoa(ws.DefaultPort) +
+		"; ws.run reads only the environment keys. Both set where the server listens, not REVERB_PORT that " +
+		"clients connect to. Under " + upName + ", $" +
 		serve.PortVar + " is " + serveName + "'s port, so " + wsName + " skips it. " +
 		devconfig.PHPEnv + " overrides the PHP command."
 	cmd.Example = "  " + version.Name + " " + wsName + "\n" +
@@ -75,15 +78,10 @@ func newWSCmd(env *Env) *cobra.Command {
 
 func (f *wsFlags) register(flags *pflag.FlagSet) {
 	flags.StringVar(&f.host, hostFlag, "",
-		"the address to listen on; when unset, "+ws.HostEnv+", else "+defaultHost)
-	flags.IntVar(
-		&f.port,
-		portFlag,
-		0,
-		"the port to listen on; when unset, $"+serve.PortVar+", else "+ws.PortEnv+", else "+strconv.Itoa(
-			ws.DefaultPort,
-		),
-	)
+		"the address to listen on; when unset, "+ws.HostKey+" from a published "+ws.ConfigFile()+", else "+
+			ws.HostEnv+", else "+defaultHost)
+	flags.IntVar(&f.port, portFlag, 0, "the port to listen on; when unset, $"+serve.PortVar+", else "+ws.PortKey+
+		", else "+ws.PortEnv+", else "+strconv.Itoa(ws.DefaultPort))
 	flags.BoolVar(&f.debug, debugFlag, false, "run Reverb with debug output")
 	f.noWatch.register(flags, noWatchUsage)
 }
@@ -97,7 +95,7 @@ func (f *wsFlags) run(cmd *cobra.Command, env *Env, extra []string) error {
 	plan, err := planWS(env, app, wsRequest{
 		host:     f.host,
 		port:     f.port,
-		portKeys: wsPortKeys(),
+		portVars: wsPortVars(),
 		debug:    f.debug,
 		extra:    extra,
 	})
@@ -113,32 +111,33 @@ func (f *wsFlags) run(cmd *cobra.Command, env *Env, extra []string) error {
 }
 
 func configuredWS() wsRequest {
-	return wsRequest{host: "", port: 0, portKeys: wsPortKeys(), debug: false, extra: nil}
+	return wsRequest{host: "", port: 0, portVars: wsPortVars(), debug: false, extra: nil}
 }
 
 func stackWS() wsRequest {
-	return wsRequest{host: "", port: 0, portKeys: stackWSPortKeys(), debug: false, extra: nil}
+	return wsRequest{host: "", port: 0, portVars: nil, debug: false, extra: nil}
 }
 
-func wsPortKeys() []string { return slices.Concat([]string{serve.PortVar}, stackWSPortKeys()) }
-
-func stackWSPortKeys() []string { return []string{ws.PortEnv} }
+func wsPortVars() []string { return []string{serve.PortVar} }
 
 func planWS(env *Env, app loadedApp, req wsRequest) (wsPlan, error) {
-	options, err := req.options(app)
-	if err != nil {
-		return wsPlan{}, invalid(err)
-	}
-
-	server, reason, err := ws.Detect(app.project, app.cfg.WS, options)
+	profile, reason, err := ws.Choose(app.project, app.cfg.WS)
 
 	switch {
 	case errors.Is(err, ws.ErrNotFound):
 		return wsPlan{}, notFound(err)
-	case errors.Is(err, ws.ErrNoDebug):
-		return wsPlan{}, invalid(fmt.Errorf("--%s: %w", debugFlag, err))
 	case err != nil:
 		return wsPlan{}, fmt.Errorf("choose the websocket server: %w", err)
+	}
+
+	options, err := req.options(app, profile.ListenKeys)
+	if err != nil {
+		return wsPlan{}, invalid(err)
+	}
+
+	server, err := profile.Server(options)
+	if err != nil {
+		return wsPlan{}, invalid(fmt.Errorf("--%s: %w", debugFlag, err))
 	}
 
 	return wsPlan{
@@ -155,14 +154,14 @@ func planWS(env *Env, app loadedApp, req wsRequest) (wsPlan, error) {
 	}, nil
 }
 
-func (r wsRequest) options(app loadedApp) (ws.Options, error) {
-	port, err := resolvePort(r.port, app.env, r.portKeys, ws.DefaultPort)
+func (r wsRequest) options(app loadedApp, keys serve.ListenKeys) (ws.Options, error) {
+	port, err := resolvePort(r.port, keys.Lookup(app.env), slices.Concat(r.portVars, keys.PortEnv), ws.DefaultPort)
 	if err != nil {
 		return ws.Options{}, err
 	}
 
 	return ws.Options{
-		Host:  cmp.Or(r.host, app.env(ws.HostEnv), defaultHost),
+		Host:  cmp.Or(r.host, keys.Host(app.env), defaultHost),
 		Port:  port,
 		PHP:   app.php,
 		Debug: r.debug,

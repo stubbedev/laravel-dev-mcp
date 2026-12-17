@@ -120,6 +120,8 @@ type Options struct {
 // Profile is one way of serving an app: the command, where its port comes
 // from, and what each kind of change asks of it.
 type Profile struct {
+	ListenKeys
+
 	// Name is how status lines name the server.
 	Name string
 	// Argv is the server command; nil when the server runs outside serve,
@@ -127,12 +129,6 @@ type Profile struct {
 	Argv func(o Options) []string
 	// Env is the environment the server gets on top of serve's own.
 	Env func(o Options) []string
-	// PortEnv are the keys consulted for the port in the environment Lookup
-	// gives, in order.
-	PortEnv []string
-	// HostEnv are the keys consulted for the host in the environment Lookup
-	// gives, in order.
-	HostEnv []string
 	// Workers reports whether Options.Workers applies.
 	Workers bool
 	// OnChange is the reaction to a batch of changes of the given kind.
@@ -140,8 +136,52 @@ type Profile struct {
 	// Reload is the command that reloads the running server; nil when the
 	// server has no reload.
 	Reload func(o Options) []string
+}
+
+// ListenKeys are where a server's port and host come from: the keys looked
+// up for each in the environment Lookup gives, in order.
+type ListenKeys struct {
+	// PortEnv are the keys consulted for the port, in order.
+	PortEnv []string
+	// HostEnv are the keys consulted for the host, in order.
+	HostEnv []string
 
 	config map[string]string
+}
+
+// WithConfig is k with the app's config keys among its keys resolved to
+// their static config values, read without booting PHP.
+func (k ListenKeys) WithConfig(project *laravel.Project, keys ...string) (ListenKeys, error) {
+	k.config = make(map[string]string, len(keys))
+
+	for _, key := range keys {
+		value, err := staticConfig(project, key)
+		if err != nil {
+			return ListenKeys{}, err
+		}
+
+		k.config[key] = laravel.ScalarString(value.Value)
+	}
+
+	return k, nil
+}
+
+// Lookup is env with the config keys WithConfig resolved replaced by their
+// static config values, empty when unset.
+func (k ListenKeys) Lookup(env func(string) string) func(string) string {
+	return func(key string) string {
+		if value, ok := k.config[key]; ok {
+			return value
+		}
+
+		return env(key)
+	}
+}
+
+// Host is the first non-empty value of the HostEnv keys in the environment
+// Lookup gives, empty when none is set.
+func (k ListenKeys) Host(env func(string) string) string {
+	return firstSet(k.Lookup(env), k.HostEnv)
 }
 
 // octaneProfile serves the app with `php artisan octane:start` on server. Swoole
@@ -171,10 +211,10 @@ func octaneProfile(server octaneServer) Profile {
 		Env:      noEnv,
 		PortEnv:  []string{octanePortKey, octanePortEnv},
 		HostEnv:  []string{octaneHostKey, octaneHostEnv},
+		config:   nil,
 		Workers:  true,
 		OnChange: codeOr(codeReaction, Restart),
 		Reload:   func(o Options) []string { return laravel.ArtisanCommand(o.PHP, "octane:reload", serverFlag) },
-		config:   nil,
 	}
 }
 
@@ -190,10 +230,10 @@ func frankenPHPProfile() Profile {
 		Env:      noEnv,
 		PortEnv:  []string{serverPortEnv},
 		HostEnv:  nil,
+		config:   nil,
 		Workers:  false,
 		OnChange: codeOr(Nothing, Restart),
 		Reload:   nil,
-		config:   nil,
 	}
 }
 
@@ -208,10 +248,10 @@ func artisanProfile() Profile {
 		Env:      noEnv,
 		PortEnv:  []string{serverPortEnv},
 		HostEnv:  nil,
+		config:   nil,
 		Workers:  false,
 		OnChange: codeOr(Nothing, Nothing),
 		Reload:   nil,
-		config:   nil,
 	}
 }
 
@@ -226,10 +266,10 @@ func commandProfile(run, reload devconfig.Command) Profile {
 		Env:      func(o Options) []string { return CommandEnv(o.Port) },
 		PortEnv:  nil,
 		HostEnv:  nil,
+		config:   nil,
 		Workers:  false,
 		OnChange: codeOr(Restart, Restart),
 		Reload:   fixedReload(reload),
-		config:   nil,
 	}
 }
 
@@ -246,33 +286,15 @@ func externalReloadProfile(reload devconfig.Command) Profile {
 		Env:      noEnv,
 		PortEnv:  nil,
 		HostEnv:  nil,
+		config:   nil,
 		Workers:  false,
 		OnChange: codeOr(Reload, Reload),
 		Reload:   fixedReload(reload),
-		config:   nil,
 	}
 }
 
 // Managed reports whether serve runs the server process itself.
 func (p Profile) Managed() bool { return p.Argv != nil }
-
-// Lookup is env with the app's config keys among PortEnv and HostEnv
-// resolved to their static config values, empty when unset.
-func (p Profile) Lookup(env func(string) string) func(string) string {
-	return func(key string) string {
-		if value, ok := p.config[key]; ok {
-			return value
-		}
-
-		return env(key)
-	}
-}
-
-// Host is the first non-empty value of the HostEnv keys in the environment
-// Lookup gives, empty when none is set.
-func (p Profile) Host(env func(string) string) string {
-	return firstSet(p.Lookup(env), p.HostEnv)
-}
 
 func firstSet(lookup func(string) string, keys []string) string {
 	for _, key := range keys {
@@ -410,15 +432,10 @@ func detectOctane(project *laravel.Project) (Profile, string, error) {
 	}
 
 	profile := octaneProfile(server)
-	profile.config = make(map[string]string)
 
-	for _, key := range [...]string{octanePortKey, octaneHostKey} {
-		value, err := staticConfig(project, key)
-		if err != nil {
-			return Profile{}, "", err
-		}
-
-		profile.config[key] = laravel.ScalarString(value.Value)
+	profile.ListenKeys, err = profile.WithConfig(project, octanePortKey, octaneHostKey)
+	if err != nil {
+		return Profile{}, "", err
 	}
 
 	return profile, reason, nil

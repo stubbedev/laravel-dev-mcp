@@ -388,7 +388,7 @@ laraveld version --json
 Run the app's websocket server as its own process group and restart it on every code, .env or dependency change, and after a crash with a growing delay. Connected clients reconnect by themselves.
 
 The server is ws.run from laraveld.yaml, with {host} and {port} replaced and the port in $PORT, else Laravel Reverb when laravel/reverb is installed.
-The host is --host, else REVERB\_SERVER\_HOST, else 127.0.0.1. The port is --port, else $PORT, else REVERB\_SERVER\_PORT, else 8080; both set where the server listens, not REVERB\_PORT that clients connect to. Under up, $PORT is serve's port, so ws skips it. LARAVELD\_PHP overrides the PHP command.
+The host is --host, else reverb.servers.reverb.host from a published config/reverb.php, else REVERB\_SERVER\_HOST, else 127.0.0.1 (not the 0.0.0.0 default of Reverb's own config). The port is --port, else $PORT, else reverb.servers.reverb.port (config/reverb.php over Reverb's own config), else REVERB\_SERVER\_PORT, else 8080; ws.run reads only the environment keys. Both set where the server listens, not REVERB\_PORT that clients connect to. Under up, $PORT is serve's port, so ws skips it. LARAVELD\_PHP overrides the PHP command.
 
 Usage:
 
@@ -408,9 +408,9 @@ Flags:
 
 ```text
       --debug         run Reverb with debug output
-      --host string   the address to listen on; when unset, REVERB_SERVER_HOST, else 127.0.0.1
+      --host string   the address to listen on; when unset, reverb.servers.reverb.host from a published config/reverb.php, else REVERB_SERVER_HOST, else 127.0.0.1
       --no-watch      do not watch files; restart only after a crash
-      --port int      the port to listen on; when unset, $PORT, else REVERB_SERVER_PORT, else 8080
+      --port int      the port to listen on; when unset, $PORT, else reverb.servers.reverb.port, else REVERB_SERVER_PORT, else 8080
 ```
 
 ## laraveld.yaml

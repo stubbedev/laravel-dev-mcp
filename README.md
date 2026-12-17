@@ -217,10 +217,15 @@ Runs the app's websocket server and restarts it on every code, `.env` or
 dependency change, and after a crash with a growing delay; connected clients
 reconnect by themselves. The server is `ws.run` from `laraveld.yaml`, with
 `{host}` and `{port}` replaced and the port in `$PORT`, else Laravel Reverb
-(`php artisan reverb:start`) when `laravel/reverb` is installed. The host is
-`--host`, else `REVERB_SERVER_HOST`, else `127.0.0.1`; the port is `--port`,
-else `$PORT`, else `REVERB_SERVER_PORT`, else 8080. Both set where the server
-listens, not `REVERB_PORT`, which clients connect to.
+(`php artisan reverb:start`) when `laravel/reverb` is installed. For Reverb,
+the host is `--host`, else `reverb.servers.reverb.host` from a published
+`config/reverb.php`, else `REVERB_SERVER_HOST`, else `127.0.0.1`: the
+`0.0.0.0` default of Reverb's own package config never makes laraveld listen
+on every interface. The port is `--port`, else `$PORT`, else
+`reverb.servers.reverb.port` (`config/reverb.php` over the package's config),
+else `REVERB_SERVER_PORT`, else 8080. `ws.run` reads only the environment
+keys. Both set where the server listens, not `REVERB_PORT`, which clients
+connect to.
 
 ```sh
 laraveld ws

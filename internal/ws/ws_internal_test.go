@@ -2,6 +2,8 @@ package ws
 
 import (
 	"errors"
+	"maps"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -16,6 +18,7 @@ const (
 	plainLock   = `{"packages": [{"name": "laravel/framework", "version": "v12.0.0"}], "packages-dev": []}`
 	testPHP     = "php"
 	soketiStart = "start"
+	soketiName  = "soketi"
 )
 
 func project(t *testing.T, lock string) *laravel.Project {
@@ -85,7 +88,7 @@ func detectCases() []detectCase {
 			cfg:     devconfig.WS{Run: soketi},
 			options: options,
 			want: Server{
-				Name: "soketi",
+				Name: soketiName,
 				Argv: []string{"/usr/bin/soketi", soketiStart, "--host=0.0.0.0", "--port=6001"},
 				Env:  []string{serve.PortVar + "=6001"},
 			},
@@ -97,7 +100,7 @@ func detectCases() []detectCase {
 func TestDetectErrors(t *testing.T) {
 	t.Parallel()
 
-	custom := devconfig.WS{Run: devconfig.Command{"soketi", soketiStart}}
+	custom := devconfig.WS{Run: devconfig.Command{soketiName, soketiStart}}
 	debug := Options{Host: "127.0.0.1", Port: DefaultPort, PHP: devconfig.Command{testPHP}, Debug: true}
 
 	cases := []struct {
@@ -119,5 +122,56 @@ func TestDetectErrors(t *testing.T) {
 
 	if ErrNotFound.Error() != "no websocket server found: install laravel/reverb or set ws.run" {
 		t.Errorf("not-found message %q", ErrNotFound)
+	}
+}
+
+func TestChooseListenKeys(t *testing.T) {
+	t.Parallel()
+
+	packageFile := filepath.ToSlash(laravel.VendorConfigFile(laravel.ReverbPackage, reverbConfigName))
+	packageConfig := `<?php return ['servers' => ['reverb' => [` +
+		`'host' => env('REVERB_SERVER_HOST', '0.0.0.0'), 'port' => env('REVERB_SERVER_PORT', 8080)]]];`
+	soketi := devconfig.WS{Run: devconfig.Command{soketiName, soketiStart}}
+
+	cases := []struct {
+		name     string
+		files    laraveltest.Files
+		cfg      devconfig.WS
+		wantPort []string
+		wantHost []string
+	}{
+		{
+			name:     "only the package config",
+			files:    laraveltest.Files{packageFile: packageConfig},
+			cfg:      devconfig.WS{Run: nil},
+			wantPort: []string{PortKey, PortEnv},
+			wantHost: []string{HostEnv},
+		},
+		{
+			name:     "a published config",
+			files:    laraveltest.Files{packageFile: packageConfig, filepath.ToSlash(ConfigFile()): packageConfig},
+			cfg:      devconfig.WS{Run: nil},
+			wantPort: []string{PortKey, PortEnv},
+			wantHost: []string{HostKey, HostEnv},
+		},
+		{
+			name:     "a custom command",
+			files:    laraveltest.Files{packageFile: packageConfig, filepath.ToSlash(ConfigFile()): packageConfig},
+			cfg:      soketi,
+			wantPort: []string{PortEnv},
+			wantHost: []string{HostEnv},
+		},
+	}
+
+	for _, test := range cases {
+		files := laraveltest.Files{laravel.ComposerLockFile: reverbLock}
+		maps.Copy(files, test.files)
+
+		profile, _, err := Choose(laraveltest.Project(t, files), test.cfg)
+		if err != nil || !slices.Equal(profile.PortEnv, test.wantPort) ||
+			!slices.Equal(profile.HostEnv, test.wantHost) {
+			t.Errorf("%s: port keys %q, host keys %q, %v; want %q and %q", test.name, profile.PortEnv,
+				profile.HostEnv, err, test.wantPort, test.wantHost)
+		}
 	}
 }

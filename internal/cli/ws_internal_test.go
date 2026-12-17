@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"maps"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/testwait"
@@ -61,50 +65,65 @@ func TestWSRestartsReverbOnChangeAndStopsItsGroup(t *testing.T) {
 	}
 }
 
+// reverbPackageConfig is the servers section of laravel/reverb's
+// config/reverb.php (verified at 1.x main), as the package ships it.
+const reverbPackageConfig = `<?php
+
+return [
+    'default' => env('REVERB_SERVER', 'reverb'),
+    'servers' => [
+        'reverb' => [
+            'host' => env('REVERB_SERVER_HOST', '0.0.0.0'),
+            'port' => env('REVERB_SERVER_PORT', 8080),
+            'path' => env('REVERB_SERVER_PATH', ''),
+            'hostname' => env('REVERB_HOST'),
+        ],
+    ],
+];
+`
+
+type wsPrecedence struct {
+	name     string
+	request  wsRequest
+	files    laraveltest.Files
+	env      map[string]string
+	wantHost string
+	wantPort int
+}
+
 func TestWSHostAndPortPrecedence(t *testing.T) {
 	t.Parallel()
 
-	unset := configuredWS()
-	underUp := stackWS()
-	reverbEnv := map[string]string{ws.HostEnv: anyHost, ws.PortEnv: "6001"}
-	withPort := map[string]string{ws.HostEnv: anyHost, ws.PortEnv: "6001", serve.PortVar: "7000"}
-	onlyPort := map[string]string{serve.PortVar: "7000"}
+	for _, precedence := range slices.Concat(wsEnvPrecedence(), wsConfigPrecedence()) {
+		files := laraveltest.Files{laravel.ComposerLockFile: reverbLockJSON}
+		maps.Copy(files, precedence.files)
 
-	cases := []struct {
-		name     string
-		request  wsRequest
-		env      map[string]string
-		wantHost string
-		wantPort int
-	}{
-		{"defaults", unset, nil, defaultHost, ws.DefaultPort},
-		{"reverb keys", unset, reverbEnv, anyHost, 6001},
-		{"$PORT over the reverb port", unset, withPort, anyHost, 7000},
-		{"$PORT alone", unset, onlyPort, defaultHost, 7000},
-		{"under up the reverb port over $PORT", underUp, withPort, anyHost, 6001},
-		{"under up $PORT is not ws's", underUp, onlyPort, defaultHost, ws.DefaultPort},
-		{
-			"flags over everything",
-			wsRequest{host: "::1", port: 9000, portKeys: wsPortKeys(), debug: false, extra: nil},
-			withPort,
-			"::1",
-			9000,
-		},
-	}
+		environ := make([]string, 0, len(precedence.env))
+		for key, value := range precedence.env {
+			environ = append(environ, key+"="+value)
+		}
 
-	for _, precedence := range cases {
+		project := laravel.New(laraveltest.App(t, files), laravel.Options{
+			EnvName: "", PHP: nil, Cache: nil, ProcessEnv: environLookup(environ),
+		})
+
 		app := loadedApp{
-			root:    "",
+			root:    project.Root(),
 			cfg:     devconfig.Defaults(),
 			files:   nil,
 			groups:  queue.DetectedGroups{},
 			php:     devconfig.Command{"php"},
-			project: nil,
+			project: project,
 			include: nil,
-			env:     func(key string) string { return precedence.env[key] },
+			env:     appEnv(project),
 		}
 
-		got, err := precedence.request.options(app)
+		profile, _, err := ws.Choose(project, app.cfg.WS)
+		if err != nil {
+			t.Fatalf("%s: %v", precedence.name, err)
+		}
+
+		got, err := precedence.request.options(app, profile.ListenKeys)
 		if err != nil {
 			t.Errorf("%s: %v", precedence.name, err)
 
@@ -112,15 +131,56 @@ func TestWSHostAndPortPrecedence(t *testing.T) {
 		}
 
 		if got.Host != precedence.wantHost || got.Port != precedence.wantPort {
-			t.Errorf(
-				"%s: %s:%d, want %s:%d",
-				precedence.name,
-				got.Host,
-				got.Port,
-				precedence.wantHost,
-				precedence.wantPort,
-			)
+			t.Errorf("%s: %s:%d, want %s:%d", precedence.name, got.Host, got.Port, precedence.wantHost,
+				precedence.wantPort)
 		}
+	}
+}
+
+func wsEnvPrecedence() []wsPrecedence {
+	unset := configuredWS()
+	underUp := stackWS()
+	reverbEnv := map[string]string{ws.HostEnv: anyHost, ws.PortEnv: "6001"}
+	withPort := map[string]string{ws.HostEnv: anyHost, ws.PortEnv: "6001", serve.PortVar: "7000"}
+	onlyPort := map[string]string{serve.PortVar: "7000"}
+	flags := wsRequest{host: "::1", port: 9000, portVars: wsPortVars(), debug: false, extra: nil}
+
+	return []wsPrecedence{
+		{"defaults", unset, nil, nil, defaultHost, ws.DefaultPort},
+		{"reverb keys", unset, nil, reverbEnv, anyHost, 6001},
+		{"$PORT over the reverb port", unset, nil, withPort, anyHost, 7000},
+		{"$PORT alone", unset, nil, onlyPort, defaultHost, 7000},
+		{"under up the reverb port over $PORT", underUp, nil, withPort, anyHost, 6001},
+		{"under up $PORT is not ws's", underUp, nil, onlyPort, defaultHost, ws.DefaultPort},
+		{"flags over everything", flags, nil, withPort, "::1", 9000},
+	}
+}
+
+func wsConfigPrecedence() []wsPrecedence {
+	unset := configuredWS()
+	packageFile := filepath.ToSlash(laravel.VendorConfigFile(laravel.ReverbPackage, "reverb"))
+	onlyPackage := laraveltest.Files{packageFile: reverbPackageConfig}
+	packageAndEnv := laraveltest.Files{
+		packageFile:    reverbPackageConfig,
+		laravel.DotEnv: ws.HostEnv + "=10.0.0.1\n" + ws.PortEnv + "=6003\n",
+	}
+	published := laraveltest.Files{
+		packageFile: reverbPackageConfig,
+		filepath.ToSlash(ws.ConfigFile()): `<?php return ['servers' => ['reverb' => ` +
+			`['host' => '192.168.0.2', 'port' => 6002]]];`,
+	}
+	publishedStub := laraveltest.Files{
+		packageFile:                       reverbPackageConfig,
+		filepath.ToSlash(ws.ConfigFile()): reverbPackageConfig,
+	}
+	reverbEnv := map[string]string{ws.HostEnv: anyHost, ws.PortEnv: "6001"}
+
+	return []wsPrecedence{
+		{"only the package config", unset, onlyPackage, nil, defaultHost, ws.DefaultPort},
+		{"the package config reading the process", unset, onlyPackage, reverbEnv, anyHost, 6001},
+		{"the package config reading .env", unset, packageAndEnv, nil, "10.0.0.1", 6003},
+		{"a published config over the environment", unset, published, reverbEnv, "192.168.0.2", 6002},
+		{"a published stub on its defaults", unset, publishedStub, nil, anyHost, ws.DefaultPort},
 	}
 }
 
