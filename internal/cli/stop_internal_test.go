@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/testfs"
+	"github.com/stubbedev/laraveld/internal/testnet"
 	"github.com/stubbedev/laraveld/internal/testwait"
 )
 
@@ -23,7 +24,7 @@ func TestStopEndsEveryStandaloneCommandOfTheApp(t *testing.T) {
 	testfs.Write(t, filepath.Join(app.root, laravel.ComposerLockFile), plainLockJSON)
 
 	serving, _ := startBinary(t, app.environ, "-C", app.root, jsonArg, serveName,
-		"--"+portFlag, strconv.Itoa(testPort(t)), "--"+noWatchFlag)
+		"--"+portFlag, strconv.Itoa(testnet.FreePort(t)), "--"+noWatchFlag)
 	server := requireStarted(t, serving, serveName)
 
 	queueing, _ := startBinary(t, app.environ, "-C", app.root, jsonArg, queueName, adHocGroup,

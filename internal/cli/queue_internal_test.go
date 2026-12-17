@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,8 +19,10 @@ import (
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
+	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/testfs"
+	"github.com/stubbedev/laraveld/internal/testnet"
 	"github.com/stubbedev/laraveld/internal/testwait"
 )
 
@@ -64,7 +65,7 @@ func queueAppPolling(t *testing.T, redisPort string, poll time.Duration) string 
 		`<?php return ['default' => '`+testRedisConfig+`', 'connections' => ['`+testRedisConfig+
 			`' => ['driver' => 'redis', 'connection' => 'default', 'queue' => '`+adHocGroup+`']]];`)
 	testfs.Write(t, filepath.Join(root, "config", "database.php"),
-		`<?php return ['redis' => ['default' => ['host' => '127.0.0.1', 'port' => '`+redisPort+`']]];`)
+		`<?php return ['redis' => ['default' => ['host' => '`+serve.DefaultHost+`', 'port' => '`+redisPort+`']]];`)
 
 	worker, err := json.Marshal(devconfig.Command{"sh", "-c", testWorkerEcho, testWorkerName})
 	if err != nil {
@@ -145,17 +146,7 @@ func TestQueueScalesUpToTheBacklogAndDrainsToZero(t *testing.T) {
 func TestQueueReportsAProbeErrorOnce(t *testing.T) {
 	t.Parallel()
 
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
-
-	err = listener.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	port := strconv.Itoa(testnet.FreePort(t))
 
 	live := startRun(t, "-C", queueApp(t, port), queueName, adHocGroup, "--"+noWatchFlag, testGrace)
 

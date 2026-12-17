@@ -19,6 +19,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/supervise"
 	"github.com/stubbedev/laraveld/internal/testfs"
+	"github.com/stubbedev/laraveld/internal/testnet"
 	"github.com/stubbedev/laraveld/internal/testwait"
 )
 
@@ -94,7 +95,7 @@ func writeExecutable(t *testing.T, path, script string) string {
 func (a fakeApp) start(t *testing.T, args ...string) (*liveRun, int) {
 	t.Helper()
 
-	port := testPort(t)
+	port := testnet.FreePort(t)
 	live := startRunWith(t, a.environ,
 		slices.Concat([]string{"-C", a.root, jsonArg, serveName, "--" + portFlag, strconv.Itoa(port)}, args)...)
 
@@ -437,7 +438,7 @@ func TestServePortInUseFailsBeforeStarting(t *testing.T) {
 	t.Parallel()
 
 	app := newFakeApp(t, "swoole")
-	_, port := listen(t)
+	_, port := testnet.Listen(t)
 
 	process := testHost(t, false, app.environ, new(fakeServer).serve)
 	got := runWith(t, process, "-C", app.root, serveName, "--"+portFlag, strconv.Itoa(port))
@@ -457,7 +458,7 @@ func TestServePortPrecedence(t *testing.T) {
 
 	app := newFakeApp(t, "swoole")
 	app.touch(t, laravel.DotEnv, "OCTANE_SERVER=swoole\nOCTANE_PORT=1\n")
-	_, held := listen(t)
+	_, held := testnet.Listen(t)
 	app.environ[serve.PortVar] = strconv.Itoa(held)
 
 	process := testHost(t, false, app.environ, new(fakeServer).serve)

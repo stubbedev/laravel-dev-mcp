@@ -13,6 +13,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/serve"
+	"github.com/stubbedev/laraveld/internal/testnet"
 	"github.com/stubbedev/laraveld/internal/testwait"
 	"github.com/stubbedev/laraveld/internal/ws"
 )
@@ -26,7 +27,7 @@ func TestWSRestartsReverbOnChangeAndStopsItsGroup(t *testing.T) {
 	t.Parallel()
 
 	app := newFakePHPApp(t, reverbLockJSON)
-	port := testPort(t)
+	port := testnet.FreePort(t)
 	app.touch(t, laravel.DotEnv, ws.PortEnv+"="+strconv.Itoa(port)+"\n")
 
 	live := startRunWith(t, app.environ, "-C", app.root, jsonArg, wsName, "--"+debugFlag, "--", "--hostname=localhost")
@@ -212,7 +213,7 @@ func TestWSPortInUseFailsBeforeStarting(t *testing.T) {
 	t.Parallel()
 
 	app := newFakePHPApp(t, reverbLockJSON)
-	_, port := listen(t)
+	_, port := testnet.Listen(t)
 
 	process := testHost(t, false, app.environ, new(fakeServer).serve)
 	got := runWith(t, process, "-C", app.root, wsName, "--"+portFlag, strconv.Itoa(port))

@@ -3,7 +3,6 @@ package queue
 import (
 	"context"
 	"errors"
-	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
+	"github.com/stubbedev/laraveld/internal/testnet"
 )
 
 const (
@@ -246,14 +246,7 @@ func TestWakeResubscribesAndWakesEveryQueueOnce(t *testing.T) {
 func TestWakeBacksOffUpToThirtySeconds(t *testing.T) {
 	t.Parallel()
 
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	addr := listener.Addr().String()
-	_ = listener.Close()
-
+	addr := testnet.FreeAddr(t)
 	timers := clocktest.New(time.Time{})
 	run := startWake(t, addr, timers)
 

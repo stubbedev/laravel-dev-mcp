@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/stubbedev/laraveld/internal/resp"
+	"github.com/stubbedev/laraveld/internal/testnet"
 )
 
 // Server is a running fake Redis. Its methods are safe for concurrent use.
@@ -116,10 +117,7 @@ func atLeast(args int, handle handler) command {
 func Start(tb testing.TB) *Server {
 	tb.Helper()
 
-	listener, err := new(net.ListenConfig).Listen(tb.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		tb.Fatalf("resptest: listen: %v", err)
-	}
+	listener := testnet.ListenEphemeral(tb)
 
 	srv := &Server{
 		listener:   listener,

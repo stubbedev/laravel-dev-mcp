@@ -3,14 +3,11 @@ package cli
 import (
 	"errors"
 	"io/fs"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -19,6 +16,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/testfs"
+	"github.com/stubbedev/laraveld/internal/testnet"
 )
 
 const (
@@ -131,7 +129,7 @@ func TestPortHolder(t *testing.T) {
 func TestCheckPortFreeNamesTheHolder(t *testing.T) {
 	t.Parallel()
 
-	listener, port := listen(t)
+	listener, port := testnet.Listen(t)
 
 	err := checkPortFree(t.Context(), serve.DefaultHost, port)
 	if !errors.Is(err, errPortInUse) {
@@ -151,62 +149,6 @@ func TestCheckPortFreeNamesTheHolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a released port: %v", err)
 	}
-}
-
-// testPortBase and testPortSpan bound the ports testPort hands out: below
-// the kernel's ephemeral range, which listening on port 0 and outgoing
-// connections draw from, so no other test of the run is given one of them.
-const (
-	testPortBase = 20000
-	testPortSpan = 12000
-)
-
-//nolint:gochecknoglobals // the one sequence of test ports every test of the package draws from
-var testPorts atomic.Int64
-
-// listen listens on a port that no other test of this process is handed.
-func listen(t *testing.T) (net.Listener, int) {
-	t.Helper()
-
-	offset := int64(os.Getpid()) % testPortSpan
-
-	for range testPortSpan {
-		port := testPortBase + int((offset+testPorts.Add(1))%testPortSpan)
-
-		listener, err := new(
-			net.ListenConfig,
-		).Listen(t.Context(), "tcp", net.JoinHostPort(serve.DefaultHost, strconv.Itoa(port)))
-		if errors.Is(err, syscall.EADDRINUSE) {
-			continue
-		}
-
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		t.Cleanup(func() { _ = listener.Close() })
-
-		return listener, port
-	}
-
-	t.Fatalf("no free port in %d-%d", testPortBase, testPortBase+testPortSpan)
-
-	return nil, 0
-}
-
-// testPort is a port that is free now and that no other test of this
-// process is handed.
-func testPort(t *testing.T) int {
-	t.Helper()
-
-	listener, port := listen(t)
-
-	err := listener.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return port
 }
 
 func procFile(content string) *fstest.MapFile {
