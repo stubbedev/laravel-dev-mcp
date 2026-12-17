@@ -16,6 +16,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
 )
@@ -92,7 +93,12 @@ func newTestProbe(t *testing.T, project *laravel.Project, connection string) Pro
 		t.Fatalf("LoadConnection(%s): %v", connection, err)
 	}
 
-	probe, err := NewProbe(t.Context(), project, conn)
+	probed, ok := conn.Probed()
+	if !ok {
+		t.Fatalf("connection %s is not probed", connection)
+	}
+
+	probe, err := NewProbe(t.Context(), project, probed)
 	if err != nil {
 		t.Fatalf("NewProbe(%s): %v", connection, err)
 	}
@@ -248,13 +254,14 @@ func TestConnectionNameKeepsAnEmptyQueueDefault(t *testing.T) {
 func TestResolveClassifiesTheFrameworkDrivers(t *testing.T) {
 	t.Parallel()
 
-	cases := map[Driver]Scaling{
-		DriverSync:       ScalingNone,
-		DriverNull:       ScalingNone,
-		DriverDeferred:   ScalingNone,
-		DriverBackground: ScalingNone,
-		DriverRedis:      ScalingAuto,
-		DriverDatabase:   ScalingAuto,
+	cases := map[Driver]scaling.Mode{
+		DriverSync:       scaling.None,
+		DriverNull:       scaling.None,
+		DriverDeferred:   scaling.None,
+		DriverBackground: scaling.None,
+		DriverRedis:      scaling.Auto,
+		DriverDatabase:   scaling.Auto,
+		"sqs":            scaling.Fixed,
 	}
 
 	for driver, want := range cases {
@@ -262,7 +269,7 @@ func TestResolveClassifiesTheFrameworkDrivers(t *testing.T) {
 	}
 }
 
-func wantResolved(t *testing.T, driver Driver, want Scaling) {
+func wantResolved(t *testing.T, driver Driver, want scaling.Mode) {
 	t.Helper()
 
 	name := "app-" + string(driver)
@@ -278,11 +285,13 @@ func wantResolved(t *testing.T, driver Driver, want Scaling) {
 		t.Errorf("Resolve(%s).Routes() = %+v, want one %s route", name, got, want)
 	}
 
-	wantIdle(t, resolved, driver, want != ScalingNone)
+	wantIdle(t, resolved, driver, want)
 }
 
-func wantIdle(t *testing.T, resolved Resolved, driver Driver, runs bool) {
+func wantIdle(t *testing.T, resolved Resolved, driver Driver, mode scaling.Mode) {
 	t.Helper()
+
+	runs := mode != scaling.None
 
 	if got := len(resolved.Workers()) == 1; got != runs {
 		t.Errorf("%s runs workers = %v, want %v", driver, got, runs)
@@ -327,14 +336,28 @@ func TestLoadConnectionRejectsAConnectionWithoutWorkers(t *testing.T) {
 	}
 }
 
-func TestResolveRejectsAnUnprobedDriver(t *testing.T) {
+func TestResolveRunsFixedWorkersOnADriverWithoutAProbe(t *testing.T) {
 	t.Parallel()
 
-	p := newProject(t, `['connections' => ['sqs' => ['driver' => 'sqs']]]`, `[]`)
+	for _, driver := range []Driver{"sqs", "beanstalkd", "rabbitmq"} {
+		wantResolved(t, driver, scaling.Fixed)
 
-	_, err := Resolve(p, "sqs")
-	if !errors.Is(err, errNoProbe) || !strings.Contains(err.Error(), `"sqs"`) {
-		t.Fatalf("Resolve(sqs) = %v, want errNoProbe naming the driver", err)
+		project := newProject(t, `['connections' => ['jobs' => ['driver' => '`+string(driver)+`']]]`, `[]`)
+
+		conn, err := LoadConnection(project, "jobs")
+		if err != nil {
+			t.Fatalf("LoadConnection(%s): %v", driver, err)
+		}
+
+		if _, probed := conn.Probed(); probed {
+			t.Errorf("%s connection is probed, want fixed workers", driver)
+		}
+
+		var deps WakeDeps
+
+		if _, woken := NewWake(project, conn, []string{testQueue}, deps); woken {
+			t.Errorf("%s connection has a wake, want none", driver)
+		}
 	}
 }
 

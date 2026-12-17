@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 )
 
 // Driver is a queue driver as config/queue.php names it.
@@ -24,18 +25,6 @@ const (
 	DriverBackground Driver = "background"
 )
 
-// Scaling is how laraveld runs the workers of a queue connection.
-type Scaling string
-
-const (
-	// ScalingNone is a connection whose jobs never wait for a worker, so
-	// none runs.
-	ScalingNone Scaling = "none"
-	// ScalingAuto is a connection whose backlog laraveld reads: its workers
-	// follow the backlog.
-	ScalingAuto Scaling = "autoscaled"
-)
-
 // nullConnection is the connection name Laravel's QueueManager resolves to
 // the null driver without reading its config.
 const nullConnection = string(DriverNull)
@@ -44,7 +33,6 @@ var (
 	// ErrNoConnection is an app that names no queue connection.
 	ErrNoConnection  = errors.New("no queue connection: " + DefaultConnectionKey + " is empty")
 	errNotConfigured = errors.New("is not configured")
-	errNoProbe       = errors.New("laraveld has no probe for queue driver")
 	errNoWorkers     = errors.New("runs no workers")
 )
 
@@ -52,6 +40,7 @@ var (
 // a resolution for a connection called name with the driver and its config.
 type driverKind interface {
 	resolve(res *resolution, name string, driver Driver, cfg map[string]any) error
+	mode() scaling.Mode
 }
 
 // noWorker is a driver whose jobs run without a worker, for the reason why.
@@ -59,10 +48,20 @@ type noWorker struct {
 	why string
 }
 
-// unprobed is a driver laraveld cannot read the backlog of.
-type unprobed struct{}
+// fixedWorkers is the spec of every driver laraveld has no probe for, such as
+// sqs, beanstalkd or a package's driver: workers listen on every queue of
+// their group and are never recycled.
+//
+//nolint:gochecknoglobals // the kind of every driver the table does not name
+var fixedWorkers = driverSpec{
+	open:           nil,
+	defaultMaxTime: 0,
+	workerQueues:   allQueues,
+	openWake:       nil,
+	why:            "has no probe in laraveld: each group runs its min workers, at least one, without autoscaling or wake",
+}
 
-// drivers is every driver laraveld does not treat as unprobed, as
+// drivers is every driver laraveld treats apart from fixedWorkers, as
 // laravel/framework 12.x's QueueServiceProvider::registerConnectors
 // registers them: SyncQueue runs a job as it is pushed, NullQueue drops it,
 // DeferredQueue runs it through defer() once the response is sent and
@@ -82,6 +81,7 @@ var drivers = map[Driver]driverKind{
 		defaultMaxTime: 0,
 		workerQueues:   allQueues,
 		openWake:       openRedisWake,
+		why:            "",
 	},
 	DriverDatabase: driverSpec{
 		open: func(ctx context.Context, p *laravel.Project, conn Connection) (Probe, error) {
@@ -95,6 +95,7 @@ var drivers = map[Driver]driverKind{
 		defaultMaxTime: databaseMaxTime,
 		workerQueues:   pendingQueues,
 		openWake:       nil,
+		why:            "",
 	},
 }
 
@@ -102,18 +103,19 @@ var drivers = map[Driver]driverKind{
 func kindOf(driver Driver) driverKind {
 	kind, ok := drivers[driver]
 	if !ok {
-		return unprobed{}
+		return fixedWorkers
 	}
 
 	return kind
 }
 
-// NoWorkerDrivers is every driver whose jobs never wait for a worker, sorted.
-func NoWorkerDrivers() []Driver {
+// DriversWith is every driver the table names whose connections run their
+// workers as mode says, sorted.
+func DriversWith(mode scaling.Mode) []Driver {
 	var out []Driver
 
 	for driver, kind := range drivers {
-		if _, ok := kind.(noWorker); ok {
+		if kind.mode() == mode {
 			out = append(out, driver)
 		}
 	}
@@ -126,16 +128,34 @@ func NoWorkerDrivers() []Driver {
 // Route is a queue connection a job pushed on the app's connection runs on,
 // and how laraveld runs its workers.
 type Route struct {
-	Connection string  `json:"connection"`
-	Driver     Driver  `json:"driver"`
-	Scaling    Scaling `json:"scaling"`
+	Connection string       `json:"connection"`
+	Driver     Driver       `json:"driver"`
+	Scaling    scaling.Mode `json:"scaling"`
 
-	why string
+	why    string
+	probed *Probed
 }
 
-// Why says what the route's driver does with a job instead of queuing it
-// for a worker; empty when workers run on the route.
-func (r Route) Why() string { return r.why }
+// Note says, for a route laraveld reads no backlog of, which driver its
+// connection uses and what that driver does; empty otherwise.
+func (r Route) Note() string {
+	if r.why == "" {
+		return ""
+	}
+
+	return fmt.Sprintf("queue connection %q uses the %s driver, which %s", r.Connection, r.Driver, r.why)
+}
+
+// Probed is the route's connection when laraveld reads its backlog.
+func (r Route) Probed() (Probed, bool) {
+	if r.probed == nil {
+		var none Probed
+
+		return none, false
+	}
+
+	return *r.probed, true
+}
 
 // Resolved is a queue connection of the app resolved to the connections its
 // jobs run on.
@@ -159,12 +179,7 @@ func (r Resolved) Idle() string {
 
 	reasons := make([]string, len(r.routes))
 	for i, route := range r.routes {
-		reasons[i] = fmt.Sprintf(
-			"queue connection %q uses the %s driver, which %s",
-			route.Connection,
-			route.Driver,
-			route.why,
-		)
+		reasons[i] = route.Note()
 	}
 
 	return strings.Join(reasons, "; ")
@@ -217,15 +232,18 @@ func connectionOf(project *laravel.Project, name string) (Driver, map[string]any
 	return driver, cfg, nil
 }
 
+func (noWorker) mode() scaling.Mode { return scaling.None }
+
 func (k noWorker) resolve(res *resolution, name string, driver Driver, _ map[string]any) error {
-	res.out.routes = append(res.out.routes, Route{Connection: name, Driver: driver, Scaling: ScalingNone, why: k.why})
+	res.out.routes = append(
+		res.out.routes,
+		Route{Connection: name, Driver: driver, Scaling: scaling.None, why: k.why, probed: nil},
+	)
 
 	return nil
 }
 
-func (unprobed) resolve(_ *resolution, name string, driver Driver, _ map[string]any) error {
-	return fmt.Errorf("queue connection %q: %w %q", name, errNoProbe, driver)
-}
+func (s driverSpec) mode() scaling.Mode { return s.scaling() }
 
 func (s driverSpec) resolve(res *resolution, name string, driver Driver, cfg map[string]any) error {
 	conn, err := newConnection(name, driver, cfg, s)

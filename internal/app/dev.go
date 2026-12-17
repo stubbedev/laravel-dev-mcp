@@ -45,6 +45,8 @@ type queueBacklog struct {
 
 type backlogReader func(ctx context.Context) (queueBacklog, error)
 
+var errNoBacklog = errors.New("cannot read the backlog")
+
 func devDir(ctx context.Context, req *mcp.CallToolRequest) (*laravel.Project, string, error) {
 	proj, err := resolveProject(ctx, req, liveEnv)
 	if err != nil {
@@ -234,7 +236,12 @@ func probeBacklog(proj *laravel.Project, cfg devconfig.Queue) backlogReader {
 		backlog := queueBacklog{connection: name, pending: 0, idle: resolved.Idle()}
 
 		for _, conn := range resolved.Workers() {
-			pending, err := pendingOn(ctx, proj, cfg, conn)
+			probed, ok := conn.Probed()
+			if !ok {
+				return queueBacklog{}, fmt.Errorf("%w: %s", errNoBacklog, conn.Route().Note())
+			}
+
+			pending, err := pendingOn(ctx, proj, cfg, probed)
 			if err != nil {
 				return queueBacklog{}, err
 			}
@@ -247,8 +254,8 @@ func probeBacklog(proj *laravel.Project, cfg devconfig.Queue) backlogReader {
 }
 
 // pendingOn is the jobs pending on the queues of cfg's groups on conn.
-func pendingOn(ctx context.Context, proj *laravel.Project, cfg devconfig.Queue, conn queue.Connection) (int64, error) {
-	groups, err := queueGroups(cfg, conn)
+func pendingOn(ctx context.Context, proj *laravel.Project, cfg devconfig.Queue, conn queue.Probed) (int64, error) {
+	groups, err := queueGroups(cfg, conn.Connection())
 	if err != nil {
 		return 0, err
 	}

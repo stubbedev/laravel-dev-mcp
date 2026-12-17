@@ -164,7 +164,7 @@ Flags:
 
 Run queue:work workers per queue group, as many as the backlog needs and none while idle.
 
-With group names, run those groups of laraveld.yaml; without, all of its groups. With none configured, an app with laravel/horizon gets one group per supervisor of config/horizon.php merged over vendor/laravel/horizon/config/horizon.php (alone when the config is not published) for its environment, any other one group "default" on the connection's default queue. A connection whose driver runs no worker (background, deferred, null, sync) has nothing to run: the command says why and exits 1.
+With group names, run those groups of laraveld.yaml; without, all of its groups. With none configured, an app with laravel/horizon gets one group per supervisor of config/horizon.php merged over vendor/laravel/horizon/config/horizon.php (alone when the config is not published) for its environment, any other one group "default" on the connection's default queue. A connection whose driver runs no worker (background, deferred, null, sync) has nothing to run: the command says why and exits 1. A driver laraveld has no probe for (it has one for database, redis; not for sqs, beanstalkd or a package's driver) runs each group's min workers, at least one, without autoscaling or wake, says so once at start, and marks its status "fixed"; max, jobs\_per\_worker, poll, cooldown have no effect there, and a group that sets them is warned about.
 Every group setting is a flag too (--queues, --min, --max, --jobs-per-worker, --poll, --cooldown, --memory, --timeout, --tries, --sleep, --max-time); any of them defines one ad-hoc group "default" instead, the settings it does not give at their defaults.
 
 With the redis driver, a push to a watched queue starts the first worker at once and idle groups read their backlog every 30s, unless --no-wake or queue.wake is false.
@@ -292,7 +292,7 @@ Flags:
 
 ## laraveld status
 
-Show every part that up, serve, queue, ws or run runs for the app, from another shell: its state, pid or workers, port, restarts, reloads and the reason of the last restart or reload. With --json, the state of every running command.
+Show every part that up, serve, queue, ws or run runs for the app, from another shell: its state, pid or workers (with a queue group's pending jobs, or "fixed" where laraveld has no probe), port, restarts, reloads and the reason of the last restart or reload. With --json, the state of every running command.
 
 Exits 0 when every part is running, 1 when a part is not, and 4 when nothing runs for the app.
 --wait first waits until every part is running and every listening part accepts connections, and exits 5 after --timeout.

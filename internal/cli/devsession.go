@@ -253,11 +253,18 @@ func queueChange(event groupEvent) (partChange, bool) {
 	switch {
 	case event.Status != nil:
 		counts := rundir.QueueCounts{
-			Workers:  event.Workers,
-			Draining: event.Draining,
-			Pending:  event.Pending,
-			Reserved: event.Running,
-			Delayed:  event.Delayed,
+			QueueBacklog: nil,
+			Scaling:      event.Scaling,
+			Workers:      event.Workers,
+			Draining:     event.Draining,
+		}
+
+		if event.Backlog != nil {
+			counts.QueueBacklog = &rundir.QueueBacklog{
+				Pending:  event.Pending,
+				Reserved: event.Running,
+				Delayed:  event.Delayed,
+			}
 		}
 
 		return partChange{

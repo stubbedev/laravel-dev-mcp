@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/supervise"
 )
 
@@ -187,7 +189,7 @@ func (f *fakeProc) exit(code int) {
 
 type harness struct {
 	t      *testing.T
-	now    time.Time
+	clock  *clocktest.Fake
 	procs  []*fakeProc
 	argvs  [][]string
 	events []Event
@@ -197,13 +199,9 @@ type harness struct {
 func newHarness(t *testing.T, group Group) *harness {
 	t.Helper()
 
-	rig := &harness{t: t, now: time.Unix(testNow, 0), procs: nil, argvs: nil, events: nil, scaler: nil}
+	rig := &harness{t: t, clock: clocktest.New(time.Unix(testNow, 0)), procs: nil, argvs: nil, events: nil, scaler: nil}
 	workers := Workers{Command: testCommand(), Connection: testConnection(DriverRedis), EnvName: ""}
-	rig.scaler = NewScaler(
-		group,
-		workers,
-		Deps{Start: rig.start, Now: func() time.Time { return rig.now }, Emit: rig.emit},
-	)
+	rig.scaler = NewScaler(group, workers, rig.deps())
 
 	t.Cleanup(func() {
 		for _, proc := range rig.procs {
@@ -232,6 +230,8 @@ func (h *harness) start(argv []string) (Process, error) {
 
 func (h *harness) emit(event Event) { h.events = append(h.events, event) }
 
+func (h *harness) deps() Deps { return Deps{Start: h.start, Clock: h.clock, Emit: h.emit} }
+
 func (h *harness) observe(pending, reserved int64) {
 	h.t.Helper()
 
@@ -252,7 +252,7 @@ func (h *harness) observeError() {
 	}
 }
 
-func (h *harness) advance(d time.Duration) { h.now = h.now.Add(d) }
+func (h *harness) advance(d time.Duration) { h.clock.Advance(d) }
 
 // signalled lists the pid of every signal sent, in pid order.
 func (h *harness) signalled() []int {
@@ -542,13 +542,18 @@ func TestStatusLine(t *testing.T) {
 	t.Parallel()
 
 	event := Event{
-		Status: &Status{Workers: 2, Draining: 1, Pending: 37, Running: 2, Delayed: 5},
-		Exit:   nil,
-		At:     time.Unix(testNow, 0),
-		Kind:   EventStatus,
-		Group:  testGroupName,
-		PID:    0,
-		Delay:  0,
+		Status: &Status{
+			Backlog:  &Backlog{Pending: 37, Running: 2, Delayed: 5},
+			Scaling:  scaling.Auto,
+			Workers:  2,
+			Draining: 1,
+		},
+		Exit:  nil,
+		At:    time.Unix(testNow, 0),
+		Kind:  EventStatus,
+		Group: testGroupName,
+		PID:   0,
+		Delay: 0,
 	}
 
 	want := "queue default: 2 workers (1 draining), 37 pending, 2 running, 5 delayed"

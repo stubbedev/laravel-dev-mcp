@@ -12,6 +12,7 @@ import (
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 )
 
 // Depth is one queue's backlog at an instant.
@@ -67,6 +68,8 @@ var errRetryAfter = errors.New("retry_after is not a whole number of seconds")
 // driverSpec is how laraveld runs and probes the workers of a driver whose
 // jobs wait for one.
 type driverSpec struct {
+	// open opens the driver's probe; nil when laraveld has none, and the
+	// connection's workers are fixed.
 	open func(ctx context.Context, p *laravel.Project, conn Connection) (Probe, error)
 	// defaultMaxTime is queue:work --max-time when a group sets none; zero
 	// means no limit.
@@ -75,6 +78,16 @@ type driverSpec struct {
 	// queues and their depths.
 	workerQueues func(queues []string, depths []Depth) []string
 	openWake     func(p *laravel.Project, conn Connection, queues []string, deps WakeDeps) *Wake
+	// why says how workers run without a probe; empty with one.
+	why string
+}
+
+func (s driverSpec) scaling() scaling.Mode {
+	if s.open == nil {
+		return scaling.Fixed
+	}
+
+	return scaling.Auto
 }
 
 // ConnectionName is the app's queue connection: configured when set, such
@@ -126,15 +139,36 @@ func (c Connection) Queue() string { return c.queue }
 
 // Route is the connection as a route of jobs.
 func (c Connection) Route() Route {
-	return Route{Connection: c.name, Driver: c.driver, Scaling: ScalingAuto, why: ""}
+	route := Route{Connection: c.name, Driver: c.driver, Scaling: c.spec.scaling(), why: c.spec.why, probed: nil}
+
+	if probed, ok := c.Probed(); ok {
+		route.probed = &probed
+	}
+
+	return route
 }
+
+// Probed is a connection laraveld reads the backlog of; Connection.Probed is
+// the only way to one, so nothing probes a connection with fixed workers.
+type Probed struct {
+	conn Connection
+}
+
+// Probed is c as a connection laraveld reads the backlog of, or false when
+// laraveld has no probe for its driver.
+func (c Connection) Probed() (Probed, bool) {
+	return Probed{conn: c}, c.spec.open != nil
+}
+
+// Connection is the probed connection.
+func (p Probed) Connection() Connection { return p.conn }
 
 // NewProbe returns the probe for conn's driver. A redis probe connects lazily,
 // on the first Depths call.
 //
 //nolint:ireturn // the probe is chosen by the connection's driver at run time
-func NewProbe(ctx context.Context, p *laravel.Project, conn Connection) (Probe, error) {
-	return conn.spec.open(ctx, p, conn)
+func NewProbe(ctx context.Context, p *laravel.Project, conn Probed) (Probe, error) {
+	return conn.conn.spec.open(ctx, p, conn.conn)
 }
 
 func parseRetryAfter(value any) (time.Duration, error) {

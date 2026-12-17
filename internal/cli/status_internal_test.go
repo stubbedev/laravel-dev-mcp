@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/rundir"
+	"github.com/stubbedev/laraveld/internal/stack"
 )
 
 func TestStatusLastColumnShowsTheNewerOfRestartAndReload(t *testing.T) {
@@ -40,5 +42,34 @@ func TestStatusLastColumnShowsTheNewerOfRestartAndReload(t *testing.T) {
 
 	if got := strings.Fields(strings.Split(table.String(), "\n")[1]); got[4] != "1" || got[5] != "1" {
 		t.Fatalf("status row %q, want one restart and one reload", got)
+	}
+}
+
+func TestStatusProcessColumnShowsTheQueueGroupsScaling(t *testing.T) {
+	t.Parallel()
+
+	part := rundir.Starting(stack.QueuePartName(adHocGroup))
+
+	cases := []struct {
+		counts rundir.QueueCounts
+		want   string
+	}{
+		{
+			counts: rundir.QueueCounts{
+				QueueBacklog: &rundir.QueueBacklog{Pending: 7, Reserved: 1, Delayed: 0},
+				Scaling:      scaling.Auto, Workers: 2, Draining: 0,
+			},
+			want: "2 workers, 7 pending",
+		},
+		{
+			counts: rundir.QueueCounts{QueueBacklog: nil, Scaling: scaling.Fixed, Workers: 1, Draining: 0},
+			want:   "1 workers, fixed",
+		},
+	}
+
+	for _, test := range cases {
+		if got := processColumn(part.Measure(test.counts)); got != test.want {
+			t.Errorf("process column of %+v = %q, want %q", test.counts, got, test.want)
+		}
 	}
 }

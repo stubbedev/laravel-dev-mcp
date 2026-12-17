@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 )
 
 // Phase is where a part is in its lifecycle.
@@ -49,10 +51,18 @@ var (
 	ErrUnknownPart = errors.New("no such part")
 )
 
-// QueueCounts are the numbers of a queue group's part.
+// QueueCounts are the numbers of a queue group's part. QueueBacklog is nil
+// when laraveld cannot read the backlog of the group's connection.
 type QueueCounts struct {
-	Workers  int   `json:"workers"`
-	Draining int   `json:"draining"`
+	*QueueBacklog
+
+	Scaling  scaling.Mode `json:"scaling"`
+	Workers  int          `json:"workers"`
+	Draining int          `json:"draining"`
+}
+
+// QueueBacklog is the jobs of a queue group.
+type QueueBacklog struct {
 	Pending  int64 `json:"pending"`
 	Reserved int64 `json:"reserved"`
 	Delayed  int64 `json:"delayed"`

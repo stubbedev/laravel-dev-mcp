@@ -211,11 +211,25 @@ func TestProbeBacklogSaysWhyADriverNeedsNoWorker(t *testing.T) {
 	t.Parallel()
 
 	proj := laraveltest.Project(t, laraveltest.Files{
-		"config/queue.php": `<?php return ['default' => 'later', 'connections' => ['later' => ['driver' => 'deferred']]];`,
+		testConfigFile("queue"): `<?php return ['default' => 'later', ` +
+			`'connections' => ['later' => ['driver' => 'deferred']]];`,
 	})
 
 	read, err := probeBacklog(proj, devconfig.Defaults().Queue)(t.Context())
 	if err != nil || !strings.Contains(read.idle, `"later" uses the deferred driver`) {
 		t.Fatalf("backlog %+v, %v; want why the deferred driver needs no worker", read, err)
+	}
+}
+
+func TestProbeBacklogCannotReadADriverWithoutAProbe(t *testing.T) {
+	t.Parallel()
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		testConfigFile("queue"): `<?php return ['default' => 'aws', 'connections' => ['aws' => ['driver' => 'sqs']]];`,
+	})
+
+	_, err := probeBacklog(proj, devconfig.Defaults().Queue)(t.Context())
+	if !errors.Is(err, errNoBacklog) || !strings.Contains(err.Error(), "sqs") {
+		t.Fatalf("backlog error %v, want errNoBacklog naming the sqs driver", err)
 	}
 }

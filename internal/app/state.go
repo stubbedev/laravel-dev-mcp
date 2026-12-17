@@ -359,13 +359,14 @@ func stateQueueRoute(ctx context.Context, proj *laravel.Project, route queue.Rou
 		stateKeyScaling:       route.Scaling,
 	}
 
-	switch route.Scaling {
-	case queue.ScalingNone:
-		out[keyNote] = "the " + string(route.Driver) + " driver " + route.Why() + "; nothing waits for a worker"
-	case queue.ScalingAuto:
-		maps.Copy(out, stateQueueJobs(ctx, proj, route.Connection, arg))
-	default:
+	probed, ok := route.Probed()
+	if !ok {
+		out[keyNote] = route.Note()
+
+		return out
 	}
+
+	maps.Copy(out, stateQueueJobs(ctx, proj, probed, arg))
 
 	return out
 }
@@ -443,16 +444,12 @@ func failedJobsRead(config map[string]any) (tableRead, error) {
 
 // stateQueueJobs is the depths and the first waiting jobs of the queues named
 // in arg, comma-separated; of the connection's own queue when arg names none.
-func stateQueueJobs(ctx context.Context, proj *laravel.Project, name, arg string) map[string]any {
-	conn, err := queue.LoadConnection(proj, name)
-	if err != nil {
-		return map[string]any{stateKeyDepthsError: err.Error()}
-	}
-
+func stateQueueJobs(ctx context.Context, proj *laravel.Project, probed queue.Probed, arg string) map[string]any {
+	conn := probed.Connection()
 	names := queueNames(arg, conn.Queue())
 	out := map[string]any{}
 
-	depths, err := queueDepths(ctx, proj, conn, names)
+	depths, err := queueDepths(ctx, proj, probed, names)
 	if err != nil {
 		out[stateKeyDepthsError] = err.Error()
 	} else {
@@ -507,7 +504,7 @@ func probeDepths(ctx context.Context, probe queue.Probe, queues []string) ([]que
 func queueDepths(
 	ctx context.Context,
 	proj *laravel.Project,
-	conn queue.Connection,
+	conn queue.Probed,
 	names []string,
 ) ([]queue.Depth, error) {
 	probe, err := queue.NewProbe(ctx, proj, conn)

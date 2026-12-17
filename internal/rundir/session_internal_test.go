@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
@@ -61,7 +62,12 @@ func TestEveryStateFileReadIsComplete(t *testing.T) {
 	reader.Go(func() { readWholeStates(t, statePath(dir, os.Getpid()), done) })
 
 	for update := range testUpdates {
-		counts := QueueCounts{Workers: 0, Draining: 0, Pending: int64(update), Reserved: 0, Delayed: 0}
+		counts := QueueCounts{
+			QueueBacklog: &QueueBacklog{Pending: int64(update), Reserved: 0, Delayed: 0},
+			Scaling:      scaling.Auto,
+			Workers:      0,
+			Draining:     0,
+		}
 
 		err := session.State().Update(testQueue, func(p Part) Part { return p.Measure(counts) })
 		if err != nil {

@@ -21,10 +21,10 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/procgroup"
 	"github.com/stubbedev/laraveld/internal/queue"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/supervise"
-	"github.com/stubbedev/laraveld/internal/watch"
 	"github.com/stubbedev/laraveld/version"
 )
 
@@ -77,14 +77,20 @@ type queueRequest struct {
 
 type queuePlan struct {
 	project *laravel.Project
-	groups  []queue.Group
-	workers queue.Workers
-	spec    procgroup.Spec
+	conns   []connectionPlan
 	starts  *groupSet
 	grace   time.Duration
 	wake    bool
 	claims  rundir.Claims
 	clock   clock.Clock
+}
+
+// connectionPlan is the groups that run on one queue connection and how
+// their workers start.
+type connectionPlan struct {
+	groups  []queue.Group
+	workers queue.Workers
+	spec    procgroup.Spec
 }
 
 type groupEvent struct {
@@ -104,8 +110,14 @@ func newQueueCmd(env *Env) *cobra.Command {
 		"configured, an app with " + laravel.HorizonPackage + " gets one group per supervisor of " +
 		queue.HorizonConfigFile() + " merged over " + queue.HorizonPackageConfigFile() +
 		" (alone when the config is not published) for its environment, any other one group " + strconv.Quote(adHocGroup) +
-		" on the connection's default queue. A connection whose driver runs no worker (" + noWorkerDrivers() +
-		") has nothing to run: the command says why and exits 1.\n" +
+		" on the connection's default queue. A connection whose driver runs no worker (" + driversWith(scaling.None) +
+		") has nothing to run: the command says why and exits 1. A driver laraveld has no probe for (it has one for " +
+		driversWith(
+			scaling.Auto,
+		) + "; not for sqs, beanstalkd or a package's driver) runs each group's min workers, at " +
+		"least one, without autoscaling or wake, says so once at start, and marks its status " +
+		strconv.Quote(string(scaling.Fixed)) + "; " + strings.Join(devconfig.AutoscalingKeys(), ", ") +
+		" have no effect there, and a group that sets them is warned about.\n" +
 		"Every group setting is a flag too (" + flagList(flags.adHoc) + "); any of them defines one ad-hoc group " +
 		strconv.Quote(adHocGroup) + " instead, the settings it does not give at their defaults.\n\n" +
 		"With the redis driver, a push to a watched queue starts the first worker at once and idle groups read " +
@@ -124,8 +136,8 @@ func newQueueCmd(env *Env) *cobra.Command {
 	return cmd
 }
 
-func noWorkerDrivers() string {
-	drivers := queue.NoWorkerDrivers()
+func driversWith(mode scaling.Mode) string {
+	drivers := queue.DriversWith(mode)
 
 	names := make([]string, len(drivers))
 	for i, driver := range drivers {
@@ -287,19 +299,19 @@ func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (
 		return queuePlan{}, fmt.Errorf("%w: %s", errNothingToRun, idle)
 	}
 
-	conn := resolved.Workers()[0]
-
-	groups := make([]queue.Group, len(req.groups))
-	for i, group := range req.groups {
-		groups[i], err = queue.NewGroup(group.name, group.cfg, conn)
-		if err != nil {
-			return queuePlan{}, fmt.Errorf("%s: %w", devconfig.FileName, err)
-		}
-	}
-
 	command := cfg.Worker
 	if command == nil {
 		command = laravel.ArtisanCommand(app.php)
+	}
+
+	conns := make([]connectionPlan, len(resolved.Workers()))
+	for i, conn := range resolved.Workers() {
+		conns[i], err = planConnection(env, app.root, queue.Workers{
+			Command: command, Connection: conn, EnvName: env.EnvName(),
+		}, req.groups)
+		if err != nil {
+			return queuePlan{}, err
+		}
 	}
 
 	stateHome, err := rundir.StateHome(env.process.getenv)
@@ -312,21 +324,38 @@ func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (
 		return queuePlan{}, fmt.Errorf("record keyspace notification claims: %w", err)
 	}
 
-	workers := queue.Workers{Command: command, Connection: conn, EnvName: env.EnvName()}
-	spec := childSpec(env, app.root, nil, nil)
-	spec.Env = workers.Env(spec.Env)
-
 	return queuePlan{
 		project: app.project,
-		groups:  groups,
-		workers: workers,
-		spec:    spec,
+		conns:   conns,
 		starts:  env.process.groups,
 		grace:   req.grace,
 		wake:    req.wake,
 		claims:  claims,
 		clock:   env.process.clock,
 	}, nil
+}
+
+func planConnection(env *Env, root string, workers queue.Workers, named []namedGroup) (connectionPlan, error) {
+	groups := make([]queue.Group, len(named))
+
+	for i, group := range named {
+		var err error
+
+		groups[i], err = queue.NewGroup(group.name, group.cfg, workers.Connection)
+		if err != nil {
+			return connectionPlan{}, fmt.Errorf("%s: %w", devconfig.FileName, err)
+		}
+	}
+
+	spec := childSpec(env, root, nil, nil)
+	spec.Env = workers.Env(spec.Env)
+
+	return connectionPlan{groups: groups, workers: workers, spec: spec}, nil
+}
+
+// partName is the name of the part running group.
+func (connectionPlan) partName(group queue.Group) string {
+	return stack.QueuePartName(group.Name())
 }
 
 func selectGroups(args []string, cfg devconfig.Queue) ([]namedGroup, error) {
@@ -374,38 +403,18 @@ type queueOutput struct {
 	outputs partOutputs
 	status  Output
 	err     error
-	probe   repeatedError
-	wake    repeatedError
 }
 
 func newQueueOutput(outputs partOutputs, status Output) *queueOutput {
-	return &queueOutput{
-		mu:      sync.Mutex{},
-		outputs: outputs,
-		status:  status,
-		err:     nil,
-		probe:   repeatedError{last: ""},
-		wake:    repeatedError{last: ""},
-	}
+	return &queueOutput{mu: sync.Mutex{}, outputs: outputs, status: status, err: nil}
 }
 
-func (o *queueOutput) event(event queue.Event) {
+func (o *queueOutput) event(part string, event queue.Event) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	name := stack.QueuePartName(event.Group)
-	o.err = cmp.Or(o.err, o.outputs(name).Event(groupEvent{Event: event, Name: name}))
+	o.err = cmp.Or(o.err, o.outputs(part).Event(groupEvent{Event: event, Name: part}))
 }
-
-func (o *queueOutput) probeFailed(err error) { o.reportChanged(&o.probe, err) }
-
-func (o *queueOutput) probeRecovered() { o.forget(&o.probe) }
-
-func (o *queueOutput) wakeLost(err error) {
-	o.reportChanged(&o.wake, fmt.Errorf("%s: %w", wakeLost, err))
-}
-
-func (o *queueOutput) wakeRecovered() { o.forget(&o.wake) }
 
 func (o *queueOutput) wakeReleased(msg string) {
 	o.mu.Lock()
@@ -441,6 +450,28 @@ func (o *queueOutput) statusLine(err error) {
 	o.status.Statusf("%s: %v", queueName, err)
 }
 
+// announce says, once, how every connection without a probe runs its
+// workers, and which settings of its groups have no effect there.
+func (o *queueOutput) announce(conns []connectionPlan) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	for _, conn := range conns {
+		if _, probed := conn.workers.Connection.Probed(); probed {
+			continue
+		}
+
+		o.status.Statusf("%s: %s", queueName, conn.workers.Connection.Route().Note())
+
+		for _, group := range conn.groups {
+			if ignored := group.Ignored(); len(ignored) > 0 {
+				o.status.Statusf("%s: group %s sets %s, which have no effect with fixed workers",
+					queueName, group.Name(), strings.Join(ignored, ", "))
+			}
+		}
+	}
+}
+
 // pacing is how often an idle group reads its backlog: on its own poll
 // interval, or stretched to queue.WakeIdlePoll while a wake source announces
 // pushes.
@@ -453,6 +484,7 @@ const (
 
 type groupRun struct {
 	group    queue.Group
+	part     string
 	scaler   *queue.Scaler
 	readings chan queue.Reading
 	drains   chan struct{}
@@ -463,7 +495,7 @@ type groupRun struct {
 
 func (r *groupRun) emitTo(out *queueOutput, idled chan<- struct{}) func(queue.Event) {
 	return func(event queue.Event) {
-		out.event(event)
+		out.event(r.part, event)
 
 		if event.Status == nil {
 			return
@@ -479,10 +511,6 @@ func (r *groupRun) emitTo(out *queueOutput, idled chan<- struct{}) func(queue.Ev
 		default:
 		}
 	}
-}
-
-func (r *groupRun) partName() string {
-	return stack.QueuePartName(r.group.Name())
 }
 
 func (r *groupRun) interval(pace pacing) time.Duration {
@@ -529,95 +557,259 @@ func earliestDue(depths []queue.Depth, now time.Time) time.Time {
 }
 
 type pollFeeds struct {
-	changes  <-chan watch.Batch
-	restarts <-chan stack.Restart
-	wakes    <-chan []string
-	ended    <-chan error
+	wakes <-chan []string
+	ended <-chan error
 }
 
 type poller struct {
-	probe   queue.Probe
-	runs    []*groupRun
-	timeout time.Duration
-	out     *queueOutput
-	clock   clock.Clock
-	idled   <-chan struct{}
+	probe    queue.Probe
+	runs     []*groupRun
+	timeout  time.Duration
+	out      *queueOutput
+	clock    clock.Clock
+	idled    <-chan struct{}
+	probeErr repeatedError
+	wakeErr  repeatedError
+}
+
+// drainTarget is the drain requests of the part called name.
+type drainTarget struct {
+	name   string
+	drains chan<- struct{}
+}
+
+// queueUnit is the groups of one connection: their drain targets, and what
+// runs them until ctx ends, calling fail when a group cannot go on.
+type queueUnit struct {
+	targets []drainTarget
+	run     func(ctx context.Context, fail context.CancelFunc) error
 }
 
 func (p queuePlan) part() plannedPart {
-	parts := make([]rundir.Part, len(p.groups))
-	for i, group := range p.groups {
-		parts[i] = rundir.Starting(stack.QueuePartName(group.Name()))
+	var parts []rundir.Part
+
+	for _, conn := range p.conns {
+		for _, group := range conn.groups {
+			parts = append(parts, rundir.Starting(conn.partName(group)))
+		}
 	}
 
 	return plannedPart{parts: parts, run: p.run}
 }
 
 func (p queuePlan) run(ctx context.Context, outputs partOutputs, feed stack.Feed) error {
-	probe, err := queue.NewProbe(ctx, p.project, p.workers.Connection)
+	first := p.conns[0]
+	out := newQueueOutput(outputs, outputs(first.partName(first.groups[0])))
+
+	units, err := p.units(ctx, out)
 	if err != nil {
-		return fmt.Errorf("read the backlog of %s: %w", p.workers.Connection.Name(), err)
+		return err
 	}
+
+	out.announce(p.conns)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	out := newQueueOutput(outputs, outputs(stack.QueuePartName(p.groups[0].Name())))
-	idled := make(chan struct{}, 1)
-	runs := p.groupRuns(out, idled)
-	errs := make([]error, len(runs))
-	feeds := pollFeeds{changes: feed.Changes, restarts: feed.Restarts, wakes: nil, ended: nil}
+	var (
+		running sync.WaitGroup
+		targets []drainTarget
+	)
 
-	var running sync.WaitGroup
+	errs := make([]error, len(units))
 
-	for slot, run := range runs {
-		running.Go(func() {
-			errs[slot] = errors.Join(
-				run.scaler.Run(ctx, run.readings, run.drains),
-				run.scaler.Shutdown(context.WithoutCancel(ctx), p.grace),
-			)
-			if errs[slot] != nil {
-				cancel()
-			}
-		})
+	for slot, unit := range units {
+		targets = append(targets, unit.targets...)
+
+		running.Go(func() { errs[slot] = unit.run(ctx, cancel) })
 	}
 
-	if wake, ok := p.newWake(out); ok {
-		ended := make(chan error, 1)
-		feeds.wakes, feeds.ended = wake.Wakes(), ended
-
-		running.Go(func() { ended <- wake.Run(ctx) })
-	}
-
-	pollErr := p.poller(probe, runs, out, idled).run(ctx, feeds)
+	dispatchErr := dispatch(ctx, feed, targets)
 
 	cancel()
 	running.Wait()
 
-	stopErrs := make([]error, len(runs))
-	for i, run := range runs {
-		stopErrs[i] = outputs(run.partName()).Event(partEvent(p.clock, supervise.Stopped, run.partName()))
+	stopErrs := make([]error, len(targets))
+	for i, target := range targets {
+		stopErrs[i] = outputs(target.name).Event(partEvent(p.clock, supervise.Stopped, target.name))
 	}
 
-	return errors.Join(pollErr, errors.Join(errs...), out.err, errors.Join(stopErrs...), probe.Close())
+	return errors.Join(dispatchErr, errors.Join(errs...), out.err, errors.Join(stopErrs...))
 }
 
-func (p queuePlan) newWake(out *queueOutput) (*queue.Wake, bool) {
+// units is one unit per connection: autoscaled on the probe of a probed
+// connection, fixed otherwise. It opens every probe first, so a connection
+// that cannot be read starts no worker anywhere.
+func (p queuePlan) units(ctx context.Context, out *queueOutput) ([]queueUnit, error) {
+	units := make([]queueUnit, 0, len(p.conns))
+	probes := make([]queue.Probe, 0, len(p.conns))
+
+	for _, conn := range p.conns {
+		probed, ok := conn.workers.Connection.Probed()
+		if !ok {
+			units = append(units, p.fixedUnit(conn, out))
+
+			continue
+		}
+
+		probe, err := queue.NewProbe(ctx, p.project, probed)
+		if err != nil {
+			closeErrs := make([]error, len(probes))
+			for slot, opened := range probes {
+				closeErrs[slot] = opened.Close()
+			}
+
+			return nil, errors.Join(
+				fmt.Errorf("read the backlog of %s: %w", probed.Connection().Name(), err),
+				errors.Join(closeErrs...),
+			)
+		}
+
+		probes = append(probes, probe)
+		units = append(units, p.probedUnit(conn, probe, out))
+	}
+
+	return units, nil
+}
+
+func (p queuePlan) fixedUnit(conn connectionPlan, out *queueOutput) queueUnit {
+	targets := make([]drainTarget, len(conn.groups))
+	runs := make([]func(ctx context.Context) error, len(conn.groups))
+
+	for slot, group := range conn.groups {
+		part := conn.partName(group)
+		drains := make(chan struct{}, 1)
+		fixed := queue.NewFixed(group, conn.workers, queue.Deps{
+			Start: p.starter(conn.spec, out.outputs(part)),
+			Clock: p.clock,
+			Emit:  func(event queue.Event) { out.event(part, event) },
+		})
+
+		targets[slot] = drainTarget{name: part, drains: drains}
+		runs[slot] = func(ctx context.Context) error {
+			return errors.Join(fixed.Run(ctx, drains), fixed.Shutdown(context.WithoutCancel(ctx), p.grace))
+		}
+	}
+
+	return queueUnit{targets: targets, run: func(ctx context.Context, fail context.CancelFunc) error {
+		return runAll(ctx, fail, runs)
+	}}
+}
+
+func (p queuePlan) probedUnit(conn connectionPlan, probe queue.Probe, out *queueOutput) queueUnit {
+	idled := make(chan struct{}, 1)
+	runs := make([]*groupRun, len(conn.groups))
+	targets := make([]drainTarget, len(conn.groups))
+
+	for i, group := range conn.groups {
+		runs[i] = p.groupRun(conn, group, out, idled)
+		targets[i] = drainTarget{name: runs[i].part, drains: runs[i].drains}
+	}
+
+	poll := newPoller(probe, runs, out, p.clock, idled)
+
+	return queueUnit{targets: targets, run: func(ctx context.Context, fail context.CancelFunc) error {
+		scale := make([]func(ctx context.Context) error, 0, len(runs)+1)
+		for _, run := range runs {
+			scale = append(scale, func(ctx context.Context) error {
+				return errors.Join(
+					run.scaler.Run(ctx, run.readings, run.drains),
+					run.scaler.Shutdown(context.WithoutCancel(ctx), p.grace),
+				)
+			})
+		}
+
+		if wake, ok := p.newWake(conn, poll); ok {
+			ended := make(chan error, 1)
+
+			scale = append(scale, func(ctx context.Context) error {
+				ended <- wake.Run(ctx)
+
+				return nil
+			})
+
+			return errors.Join(runWhile(ctx, fail, scale, func(ctx context.Context) {
+				poll.run(ctx, pollFeeds{wakes: wake.Wakes(), ended: ended})
+			}), probe.Close())
+		}
+
+		return errors.Join(runWhile(ctx, fail, scale, func(ctx context.Context) {
+			poll.run(ctx, pollFeeds{wakes: nil, ended: nil})
+		}), probe.Close())
+	}}
+}
+
+// runAll runs every one of runs until ctx ends, calling fail as soon as one
+// of them fails.
+func runAll(ctx context.Context, fail context.CancelFunc, runs []func(ctx context.Context) error) error {
+	return runWhile(ctx, fail, runs, func(ctx context.Context) { <-ctx.Done() })
+}
+
+// runWhile runs every one of runs, and lead alongside them, until ctx ends;
+// it calls fail as soon as one of runs fails, then waits for all of them.
+func runWhile(
+	ctx context.Context,
+	fail context.CancelFunc,
+	runs []func(ctx context.Context) error,
+	lead func(ctx context.Context),
+) error {
+	var running sync.WaitGroup
+
+	errs := make([]error, len(runs))
+
+	for slot, run := range runs {
+		running.Go(func() {
+			errs[slot] = run(ctx)
+			if errs[slot] != nil {
+				fail()
+			}
+		})
+	}
+
+	lead(ctx)
+	running.Wait()
+
+	return errors.Join(errs...)
+}
+
+func (p queuePlan) newWake(conn connectionPlan, poll *poller) (*queue.Wake, bool) {
 	if !p.wake {
 		return nil, false
 	}
 
-	return queue.NewWake(p.project, p.workers.Connection, queue.QueuesOf(p.groups),
-		queue.WakeDeps{Clock: p.clock, Lost: out.wakeLost, Claims: p.claims, Released: out.wakeReleased})
+	return queue.NewWake(p.project, conn.workers.Connection, queue.QueuesOf(conn.groups), queue.WakeDeps{
+		Clock:    p.clock,
+		Lost:     poll.wakeLost,
+		Claims:   p.claims,
+		Released: poll.out.wakeReleased,
+	})
 }
 
-func (p queuePlan) poller(probe queue.Probe, runs []*groupRun, out *queueOutput, idled <-chan struct{}) *poller {
-	shortest := slices.MinFunc(p.groups, func(a, b queue.Group) int { return cmp.Compare(a.Poll(), b.Poll()) })
+func newPoller(
+	probe queue.Probe,
+	runs []*groupRun,
+	out *queueOutput,
+	clk clock.Clock,
+	idled <-chan struct{},
+) *poller {
+	shortest := slices.MinFunc(runs, func(a, b *groupRun) int { return cmp.Compare(a.group.Poll(), b.group.Poll()) })
 
-	return &poller{probe: probe, runs: runs, timeout: shortest.Poll(), out: out, clock: p.clock, idled: idled}
+	return &poller{
+		probe:    probe,
+		runs:     runs,
+		timeout:  shortest.group.Poll(),
+		out:      out,
+		clock:    clk,
+		idled:    idled,
+		probeErr: repeatedError{last: ""},
+		wakeErr:  repeatedError{last: ""},
+	}
 }
 
-func (p queuePlan) starter(spec procgroup.Spec) func([]string) (queue.Process, error) {
+func (p queuePlan) starter(spec procgroup.Spec, output Output) func([]string) (queue.Process, error) {
+	spec.Stdout = output.ChildStdout()
+	spec.Stderr = output.ChildStderr()
+
 	return func(argv []string) (queue.Process, error) {
 		spec.Argv = argv
 
@@ -630,23 +822,16 @@ func (p queuePlan) starter(spec procgroup.Spec) func([]string) (queue.Process, e
 	}
 }
 
-func (p queuePlan) groupRuns(out *queueOutput, idled chan<- struct{}) []*groupRun {
-	runs := make([]*groupRun, 0, len(p.groups))
-	for _, group := range p.groups {
-		runs = append(runs, p.groupRun(group, out, idled))
-	}
-
-	return runs
-}
-
-func (p queuePlan) groupRun(group queue.Group, out *queueOutput, idled chan<- struct{}) *groupRun {
-	output := out.outputs(stack.QueuePartName(group.Name()))
-	spec := p.spec
-	spec.Stdout = output.ChildStdout()
-	spec.Stderr = output.ChildStderr()
-
+func (p queuePlan) groupRun(
+	conn connectionPlan,
+	group queue.Group,
+	out *queueOutput,
+	idled chan<- struct{},
+) *groupRun {
+	part := conn.partName(group)
 	run := &groupRun{
 		group:    group,
+		part:     part,
 		scaler:   nil,
 		readings: make(chan queue.Reading),
 		drains:   make(chan struct{}, 1),
@@ -654,28 +839,61 @@ func (p queuePlan) groupRun(group queue.Group, out *queueOutput, idled chan<- st
 		polled:   time.Time{},
 		nextDue:  time.Time{},
 	}
-	run.scaler = queue.NewScaler(group, p.workers, queue.Deps{
-		Start: p.starter(spec),
-		Now:   p.clock.Now,
+	run.scaler = queue.NewScaler(group, conn.workers, queue.Deps{
+		Start: p.starter(conn.spec, out.outputs(part)),
+		Clock: p.clock,
 		Emit:  run.emitTo(out, idled),
 	})
 
 	return run
 }
 
-func (p *poller) run(ctx context.Context, feeds pollFeeds) error {
+// dispatch drains the parts a restart names, and every part on a change,
+// until ctx ends or watching for changes fails.
+func dispatch(ctx context.Context, feed stack.Feed, targets []drainTarget) error {
+	changes := feed.Changes
+
 	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case restart := <-feed.Restarts:
+			drain(slices.DeleteFunc(slices.Clone(targets), func(target drainTarget) bool {
+				return target.name != restart.Name
+			}))
+			close(restart.Done)
+		case batch, ok := <-changes:
+			if !ok {
+				changes = nil
+
+				continue
+			}
+
+			if batch.Err != nil {
+				return fmt.Errorf("watch for changes: %w", batch.Err)
+			}
+
+			drain(targets)
+		}
+	}
+}
+
+func drain(targets []drainTarget) {
+	for _, target := range targets {
+		select {
+		case target.drains <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (p *poller) run(ctx context.Context, feeds pollFeeds) {
+	for ctx.Err() == nil {
 		fired, stop := p.clock.Timer(p.earliest(feeds.pacing()).Sub(p.clock.Now()))
 
-		next, err := p.step(ctx, fired, feeds)
+		feeds = p.step(ctx, fired, feeds)
 
 		stop()
-
-		if err != nil || ctx.Err() != nil {
-			return err
-		}
-
-		feeds = next
 	}
 }
 
@@ -687,7 +905,7 @@ func (f pollFeeds) pacing() pacing {
 	return pollOnInterval
 }
 
-func (p *poller) step(ctx context.Context, fired <-chan time.Time, feeds pollFeeds) (pollFeeds, error) {
+func (p *poller) step(ctx context.Context, fired <-chan time.Time, feeds pollFeeds) pollFeeds {
 	pace := feeds.pacing()
 
 	select {
@@ -696,25 +914,18 @@ func (p *poller) step(ctx context.Context, fired <-chan time.Time, feeds pollFee
 		now := p.clock.Now()
 		p.poll(ctx, p.selectRuns(func(run *groupRun) bool { return !run.due(pace).After(now) }), pace)
 	case queues := <-feeds.wakes:
-		p.out.wakeRecovered()
+		p.out.forget(&p.wakeErr)
 		p.poll(ctx, p.selectRuns(func(run *groupRun) bool { return run.owns(queues) }), pace)
 	case err := <-feeds.ended:
-		return p.wakeEnded(feeds, err), nil
+		return p.wakeEnded(feeds, err)
 	case <-p.idled:
-	case restart := <-feeds.restarts:
-		drain(p.selectRuns(func(run *groupRun) bool { return run.partName() == restart.Name }))
-		close(restart.Done)
-	case batch, ok := <-feeds.changes:
-		if !ok {
-			feeds.changes = nil
-
-			return feeds, nil
-		}
-
-		return feeds, p.changed(batch)
 	}
 
-	return feeds, nil
+	return feeds
+}
+
+func (p *poller) wakeLost(err error) {
+	p.out.reportChanged(&p.wakeErr, fmt.Errorf("%s: %w", wakeLost, err))
 }
 
 func (p *poller) wakeEnded(feeds pollFeeds, err error) pollFeeds {
@@ -727,16 +938,6 @@ func (p *poller) wakeEnded(feeds pollFeeds, err error) pollFeeds {
 	return feeds
 }
 
-func (p *poller) changed(batch watch.Batch) error {
-	if batch.Err != nil {
-		return fmt.Errorf("watch for changes: %w", batch.Err)
-	}
-
-	drain(p.runs)
-
-	return nil
-}
-
 func (p *poller) earliest(pace pacing) time.Time {
 	return slices.MinFunc(p.runs, func(a, b *groupRun) int {
 		return a.due(pace).Compare(b.due(pace))
@@ -745,15 +946,6 @@ func (p *poller) earliest(pace pacing) time.Time {
 
 func (p *poller) selectRuns(keep func(*groupRun) bool) []*groupRun {
 	return slices.DeleteFunc(slices.Clone(p.runs), func(run *groupRun) bool { return !keep(run) })
-}
-
-func drain(runs []*groupRun) {
-	for _, run := range runs {
-		select {
-		case run.drains <- struct{}{}:
-		default:
-		}
-	}
 }
 
 func (p *poller) poll(ctx context.Context, runs []*groupRun, pace pacing) {
@@ -778,9 +970,9 @@ func (p *poller) poll(ctx context.Context, runs []*groupRun, pace pacing) {
 	}
 
 	if err != nil {
-		p.out.probeFailed(err)
+		p.out.reportChanged(&p.probeErr, err)
 	} else {
-		p.out.probeRecovered()
+		p.out.forget(&p.probeErr)
 	}
 
 	byQueue := make(map[string]queue.Depth, len(depths))

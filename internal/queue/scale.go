@@ -11,7 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/supervise"
 )
 
@@ -39,11 +41,13 @@ type Group struct {
 	tries         int
 	sleep         devconfig.Seconds
 	maxTime       devconfig.Seconds
+	ignored       []string
 }
 
 // NewGroup checks cfg with devconfig.Group.Validate and resolves its
 // defaults against conn: the connection's own queue when cfg names none, and
-// the driver's --max-time when cfg sets none.
+// the driver's --max-time when cfg sets none. On a connection with fixed
+// workers, the autoscaling settings cfg sets are Ignored.
 func NewGroup(name string, cfg devconfig.Group, conn Connection) (Group, error) {
 	err := cfg.Validate()
 	if err != nil {
@@ -63,6 +67,11 @@ func NewGroup(name string, cfg devconfig.Group, conn Connection) (Group, error) 
 		tries:         cfg.Tries,
 		sleep:         cfg.Sleep,
 		maxTime:       conn.spec.defaultMaxTime,
+		ignored:       nil,
+	}
+
+	if conn.spec.scaling() == scaling.Fixed {
+		group.ignored = devconfig.AutoscalingSettingsSet(cfg)
 	}
 
 	if len(group.queues) == 0 {
@@ -84,6 +93,14 @@ func (g Group) Queues() []string { return g.queues }
 
 // Poll is how often the group wants its backlog read.
 func (g Group) Poll() time.Duration { return g.poll }
+
+// Ignored is the keys of the settings the group sets that have no effect on
+// its connection: the autoscaling ones, when its workers are fixed.
+func (g Group) Ignored() []string { return g.ignored }
+
+// Fixed is how many workers the group runs when they are fixed: its min, at
+// least one.
+func (g Group) Fixed() int { return max(g.min, 1) }
 
 // QueuesOf is every queue of groups once, in the order the groups list them.
 func QueuesOf(groups []Group) []string {
@@ -148,12 +165,12 @@ type Process interface {
 	Stop(ctx context.Context, grace time.Duration) error
 }
 
-// Deps are a Scaler's effects.
+// Deps are the effects of a Scaler or a Fixed.
 type Deps struct {
 	// Start starts a worker with argv.
 	Start func(argv []string) (Process, error)
-	// Now is the current time.
-	Now func() time.Time
+	// Clock tells the time and times the end of a crash pause.
+	Clock clock.Clock
 	// Emit reports an event.
 	Emit func(Event)
 }
@@ -171,40 +188,49 @@ type worker struct {
 	draining bool
 }
 
-// Scaler owns one group's workers: it starts and drains them as the backlog
-// changes. It is not safe for concurrent use; Run drives it from one
-// goroutine.
-type Scaler struct {
+// pool is one group's live workers and what scaling them up or down has in
+// common: starting, draining, reaping, crash pauses and status reports. It
+// is not safe for concurrent use.
+type pool struct {
 	group   Group
 	workers Workers
 	deps    Deps
 	// live holds every worker that has not exited, draining ones
 	// included, oldest first.
 	live        []*worker
-	below       int
 	crashes     int
 	pausedUntil time.Time
-	totals      Totals
-	measured    bool
 	reported    *Status
 	exited      chan struct{}
 }
 
-// NewScaler returns the scaler of group, starting workers as workers says.
-func NewScaler(group Group, workers Workers, deps Deps) *Scaler {
-	return &Scaler{
+func newPool(group Group, workers Workers, deps Deps) pool {
+	return pool{
 		group:       group,
 		workers:     workers,
 		deps:        deps,
 		live:        nil,
-		below:       0,
 		crashes:     0,
 		pausedUntil: time.Time{},
-		totals:      Totals{Pending: 0, Reserved: 0, Delayed: 0},
-		measured:    false,
 		reported:    nil,
 		exited:      make(chan struct{}, 1),
 	}
+}
+
+// Scaler owns the workers of one group on a probed connection: it starts and
+// drains them as the backlog changes. It is not safe for concurrent use; Run
+// drives it from one goroutine.
+type Scaler struct {
+	pool
+
+	below int
+	// backlog is the last reading's backlog; nil before the first.
+	backlog *Backlog
+}
+
+// NewScaler returns the scaler of group, starting workers as workers says.
+func NewScaler(group Group, workers Workers, deps Deps) *Scaler {
+	return &Scaler{pool: newPool(group, workers, deps), below: 0, backlog: nil}
 }
 
 // Run applies every reading and drain request until ctx is done or starting
@@ -232,6 +258,15 @@ func (s *Scaler) Run(ctx context.Context, readings <-chan Reading, drains <-chan
 	}
 }
 
+// DrainAll asks every worker that is not draining yet to finish its current
+// job and exit, as after a code change. Readings start fresh workers as
+// needed.
+func (s *Scaler) DrainAll() error {
+	defer s.report()
+
+	return s.drainAll()
+}
+
 // Observe takes note of exited workers, then scales to a reading: up at once,
 // down by one worker per reading once cooldown readings in a row wanted
 // fewer. A reading that failed changes nothing.
@@ -243,10 +278,11 @@ func (s *Scaler) Observe(reading Reading) error {
 		return nil
 	}
 
-	s.totals, s.measured = TotalsOf(reading.Depths), true
+	totals := TotalsOf(reading.Depths)
+	s.backlog = &Backlog{Pending: totals.Pending, Running: totals.Reserved, Delayed: totals.Delayed}
 
 	live := len(s.live)
-	want := Target(s.totals, live, s.group)
+	want := Target(totals, live, s.group)
 
 	switch {
 	case want > live:
@@ -265,12 +301,7 @@ func (s *Scaler) Observe(reading Reading) error {
 	return nil
 }
 
-// DrainAll asks every worker that is not draining yet to finish its current
-// job and exit, as after a code change. Readings start fresh workers as
-// needed.
-func (s *Scaler) DrainAll() error {
-	defer s.report()
-
+func (s *pool) drainAll() error {
 	for _, w := range s.live {
 		if w.draining {
 			continue
@@ -288,6 +319,12 @@ func (s *Scaler) DrainAll() error {
 // Shutdown sends SIGTERM to every worker not draining yet, waits up to grace
 // for all of them or until ctx ends, then kills what is left.
 func (s *Scaler) Shutdown(ctx context.Context, grace time.Duration) error {
+	defer s.report()
+
+	return s.shutdown(ctx, grace)
+}
+
+func (s *pool) shutdown(ctx context.Context, grace time.Duration) error {
 	errs := make([]error, len(s.live))
 
 	var stopping sync.WaitGroup
@@ -306,7 +343,6 @@ func (s *Scaler) Shutdown(ctx context.Context, grace time.Duration) error {
 
 	stopping.Wait()
 	s.reap()
-	s.report()
 
 	err := errors.Join(errs...)
 	if err != nil {
@@ -348,8 +384,8 @@ func killAfter(ctx context.Context, proc Process, grace time.Duration) error {
 	return nil
 }
 
-func (s *Scaler) startWorkers(n int, depths []Depth) error {
-	if s.deps.Now().Before(s.pausedUntil) {
+func (s *pool) startWorkers(n int, depths []Depth) error {
+	if s.paused() {
 		return nil
 	}
 
@@ -361,7 +397,7 @@ func (s *Scaler) startWorkers(n int, depths []Depth) error {
 			return fmt.Errorf("start a worker of queue group %q: %w", s.group.name, err)
 		}
 
-		started := s.deps.Now()
+		started := s.deps.Clock.Now()
 		s.live = append(s.live, &worker{proc: proc, started: started, draining: false})
 
 		go s.notifyExit(proc)
@@ -374,7 +410,7 @@ func (s *Scaler) startWorkers(n int, depths []Depth) error {
 	return nil
 }
 
-func (s *Scaler) notifyExit(proc Process) {
+func (s *pool) notifyExit(proc Process) {
 	<-proc.Done()
 
 	select {
@@ -383,7 +419,7 @@ func (s *Scaler) notifyExit(proc Process) {
 	}
 }
 
-func (s *Scaler) drainNewest() error {
+func (s *pool) drainNewest() error {
 	for _, live := range slices.Backward(s.live) {
 		if !live.draining {
 			return s.drain(live)
@@ -393,7 +429,7 @@ func (s *Scaler) drainNewest() error {
 	return nil
 }
 
-func (s *Scaler) drain(target *worker) error {
+func (s *pool) drain(target *worker) error {
 	err := target.proc.Signal(syscall.SIGTERM)
 	if err != nil && !errors.Is(err, syscall.ESRCH) {
 		return fmt.Errorf("drain a worker of queue group %q: %w", s.group.name, err)
@@ -401,7 +437,7 @@ func (s *Scaler) drain(target *worker) error {
 
 	target.draining = true
 
-	event := s.event(EventWorkerDraining, s.deps.Now())
+	event := s.event(EventWorkerDraining, s.deps.Clock.Now())
 	event.PID = target.proc.PID()
 	s.deps.Emit(event)
 
@@ -411,8 +447,8 @@ func (s *Scaler) drain(target *worker) error {
 // reap drops the workers that have exited and counts crashes: exits of
 // workers that were not draining, within supervise.HealthyUptime of their
 // start.
-func (s *Scaler) reap() {
-	now := s.deps.Now()
+func (s *pool) reap() {
+	now := s.deps.Clock.Now()
 	kept := s.live[:0]
 
 	for _, w := range s.live {
@@ -428,7 +464,7 @@ func (s *Scaler) reap() {
 	s.live = kept
 }
 
-func (s *Scaler) exit(gone *worker, now time.Time) {
+func (s *pool) exit(gone *worker, now time.Time) {
 	uptime := now.Sub(gone.started)
 
 	exited := s.event(EventWorkerExited, now)
@@ -457,7 +493,11 @@ func (s *Scaler) exit(gone *worker, now time.Time) {
 	s.deps.Emit(paused)
 }
 
-func (s *Scaler) status() Status {
+func (s *pool) paused() bool {
+	return s.deps.Clock.Now().Before(s.pausedUntil)
+}
+
+func (s *pool) status(mode scaling.Mode, backlog *Backlog) Status {
 	draining := 0
 
 	for _, w := range s.live {
@@ -466,34 +506,33 @@ func (s *Scaler) status() Status {
 		}
 	}
 
-	return Status{
-		Workers:  len(s.live),
-		Draining: draining,
-		Pending:  s.totals.Pending,
-		Running:  s.totals.Reserved,
-		Delayed:  s.totals.Delayed,
-	}
+	return Status{Backlog: backlog, Scaling: mode, Workers: len(s.live), Draining: draining}
 }
 
-// report emits the group's status when it differs from the last one
-// emitted. Nothing is reported before the first successful reading.
-func (s *Scaler) report() {
-	if !s.measured {
-		return
-	}
-
-	status := s.status()
-	if s.reported != nil && *s.reported == status {
+// publish emits status when it differs from the last one emitted.
+func (s *pool) publish(status Status) {
+	if status.equal(s.reported) {
 		return
 	}
 
 	s.reported = &status
 
-	event := s.event(EventStatus, s.deps.Now())
+	event := s.event(EventStatus, s.deps.Clock.Now())
 	event.Status = &status
 	s.deps.Emit(event)
 }
 
-func (s *Scaler) event(kind EventKind, at time.Time) Event {
+// report emits the group's status when it changed. Nothing is reported
+// before the first successful reading.
+func (s *Scaler) report() {
+	if s.backlog == nil {
+		return
+	}
+
+	backlog := *s.backlog
+	s.publish(s.status(scaling.Auto, &backlog))
+}
+
+func (s *pool) event(kind EventKind, at time.Time) Event {
 	return Event{Status: nil, Exit: nil, At: at, Kind: kind, Group: s.group.name, PID: 0, Delay: 0}
 }

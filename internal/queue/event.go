@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/supervise"
 )
 
@@ -29,13 +30,20 @@ const (
 )
 
 // Status is a group's numbers at one moment. Draining workers count in
-// Workers.
+// Workers. Backlog is nil when laraveld cannot read the connection's backlog.
 type Status struct {
-	Workers  int   `json:"workers"`
-	Draining int   `json:"draining"`
-	Pending  int64 `json:"pending"`
-	Running  int64 `json:"running"`
-	Delayed  int64 `json:"delayed"`
+	*Backlog
+
+	Scaling  scaling.Mode `json:"scaling"`
+	Workers  int          `json:"workers"`
+	Draining int          `json:"draining"`
+}
+
+// Backlog is a group's jobs at one moment.
+type Backlog struct {
+	Pending int64 `json:"pending"`
+	Running int64 `json:"running"`
+	Delayed int64 `json:"delayed"`
 }
 
 // Event is one event of a worker group. Fields that do not apply to Kind are
@@ -88,9 +96,16 @@ func (e Event) String() string {
 }
 
 // Idle reports whether the group has no worker and no job to run: only a
-// push or a delayed job falling due gives it work.
+// push or a delayed job falling due gives it work. A group whose backlog is
+// unknown is never idle.
 func (s *Status) Idle() bool {
-	return s.Workers == 0 && s.Pending == 0 && s.Running == 0
+	return s.Workers == 0 && s.Backlog != nil && s.Pending == 0 && s.Running == 0
+}
+
+func (s *Status) equal(other *Status) bool {
+	return other != nil && s.Scaling == other.Scaling && s.Workers == other.Workers &&
+		s.Draining == other.Draining && (s.Backlog == nil) == (other.Backlog == nil) &&
+		(s.Backlog == nil || *s.Backlog == *other.Backlog)
 }
 
 func (s *Status) write(out *strings.Builder) {
@@ -103,6 +118,12 @@ func (s *Status) write(out *strings.Builder) {
 
 	if s.Draining > 0 {
 		out.WriteString(" (" + strconv.Itoa(s.Draining) + " draining)")
+	}
+
+	if s.Backlog == nil {
+		out.WriteString(", " + string(s.Scaling))
+
+		return
 	}
 
 	out.WriteString(", " + strconv.FormatInt(s.Pending, 10) + " pending")

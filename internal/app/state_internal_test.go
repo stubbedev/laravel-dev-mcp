@@ -18,6 +18,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/queue"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/testfs"
@@ -159,7 +160,7 @@ func insertFailedJobs(t *testing.T, sqlDB *sql.DB, table string, uuids ...string
 
 type stateQueueResult struct {
 	Driver          queue.Driver     `json:"driver"`
-	Scaling         queue.Scaling    `json:"scaling"`
+	Scaling         scaling.Mode     `json:"scaling"`
 	Note            string           `json:"note"`
 	ConnectionError string           `json:"connection_error"`
 	Queues          []queue.Depth    `json:"queues"`
@@ -191,24 +192,29 @@ func runStateQueue(t *testing.T, proj *laravel.Project, connection string) state
 	return out
 }
 
-func TestStateQueueSaysWhyNoWorkerRuns(t *testing.T) {
+func TestStateQueueSaysWhyItReadsNoBacklog(t *testing.T) {
 	t.Parallel()
 
 	proj := laraveltest.Project(t, laraveltest.Files{
-		testConfigFile("queue"): `<?php return ['connections' => ['forked' => ['driver' => 'background']]];`,
+		testConfigFile("queue"): `<?php return ['connections' => [` +
+			`'forked' => ['driver' => 'background'], 'aws' => ['driver' => 'sqs']]];`,
 	})
 
-	cases := map[string]queue.Driver{"forked": queue.DriverBackground, "null": queue.DriverNull}
-	for connection, driver := range cases {
+	cases := map[string]struct {
+		driver queue.Driver
+		mode   scaling.Mode
+		note   string
+	}{
+		"forked": {driver: queue.DriverBackground, mode: scaling.None, note: "background PHP process"},
+		"null":   {driver: queue.DriverNull, mode: scaling.None, note: "discards every job"},
+		"aws":    {driver: "sqs", mode: scaling.Fixed, note: "has no probe in laraveld"},
+	}
+
+	for connection, want := range cases {
 		out := runStateQueue(t, proj, connection)
-		if out.Driver != driver || out.Scaling != queue.ScalingNone || !strings.Contains(out.Note, string(driver)) ||
+		if out.Driver != want.driver || out.Scaling != want.mode || !strings.Contains(out.Note, want.note) ||
 			out.Queues != nil {
-			t.Errorf(
-				"state queue %s = %+v, want the %s driver, no workers, a note and no depths",
-				connection,
-				out,
-				driver,
-			)
+			t.Errorf("state queue %s = %+v, want %+v and no depths", connection, out, want)
 		}
 	}
 }

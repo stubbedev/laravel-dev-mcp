@@ -57,17 +57,17 @@ type Queue struct {
 //
 //nolint:lll // struct tags cannot be wrapped
 type Group struct {
-	Queues        []string `json:"queues,omitzero"   jsonschema:"Queues in priority order; unset means the connection's default."`
-	Min           int      `json:"min"               jsonschema:"Workers kept while idle."                                        minimum:"0"`
-	Max           int      `json:"max"               jsonschema:"Upper bound on workers."                                         minimum:"1"`
-	JobsPerWorker int      `json:"jobs_per_worker"   jsonschema:"Pending jobs that justify one worker."                           minimum:"1"`
-	Poll          Duration `json:"poll"              jsonschema:"How often the backlog is read."`
-	Cooldown      int      `json:"cooldown"          jsonschema:"Consecutive polls below the current size before scaling down."   minimum:"1"`
-	Memory        int      `json:"memory"            jsonschema:"queue:work --memory, in megabytes."                              minimum:"1"`
-	Timeout       Seconds  `json:"timeout"           jsonschema:"queue:work --timeout."`
-	Tries         int      `json:"tries"             jsonschema:"queue:work --tries."                                             minimum:"0"`
-	Sleep         Seconds  `json:"sleep"             jsonschema:"queue:work --sleep."`
-	MaxTime       *Seconds `json:"max_time,omitzero" jsonschema:"queue:work --max-time; unset: none, or 60s for database queues."`
+	Queues        []string `json:"queues,omitzero"   jsonschema:"Queues in priority order; unset means the connection's default." laraveld:"any"`
+	Min           int      `json:"min"               jsonschema:"Workers kept while idle."                                        laraveld:"any"         minimum:"0"`
+	Max           int      `json:"max"               jsonschema:"Upper bound on workers."                                         laraveld:"autoscaling" minimum:"1"`
+	JobsPerWorker int      `json:"jobs_per_worker"   jsonschema:"Pending jobs that justify one worker."                           laraveld:"autoscaling" minimum:"1"`
+	Poll          Duration `json:"poll"              jsonschema:"How often the backlog is read."                                  laraveld:"autoscaling"`
+	Cooldown      int      `json:"cooldown"          jsonschema:"Consecutive polls below the current size before scaling down."   laraveld:"autoscaling" minimum:"1"`
+	Memory        int      `json:"memory"            jsonschema:"queue:work --memory, in megabytes."                              laraveld:"any"         minimum:"1"`
+	Timeout       Seconds  `json:"timeout"           jsonschema:"queue:work --timeout."                                           laraveld:"any"`
+	Tries         int      `json:"tries"             jsonschema:"queue:work --tries."                                             laraveld:"any"         minimum:"0"`
+	Sleep         Seconds  `json:"sleep"             jsonschema:"queue:work --sleep."                                             laraveld:"any"`
+	MaxTime       *Seconds `json:"max_time,omitzero" jsonschema:"queue:work --max-time; unset: none, or 60s for database queues." laraveld:"any"`
 }
 
 // DefaultGroup is the configuration of a queue group that sets no keys.

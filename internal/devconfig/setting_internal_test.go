@@ -143,3 +143,25 @@ func TestGroupSettingPointerIsWhereValidateReports(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoscalingSettingsSetNamesOnlyChangedAutoscalingSettings(t *testing.T) {
+	t.Parallel()
+
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[Group]()) {
+		if reader := field.Tag.Get(readerTag); reader != autoscalingOnly && reader != anyScaling {
+			t.Errorf("%s reads %s %q, want %q or %q", field.Name, readerTag, reader, autoscalingOnly, anyScaling)
+		}
+	}
+
+	group := DefaultGroup()
+	if got := AutoscalingSettingsSet(group); len(got) != 0 {
+		t.Fatalf("defaults set %v, want none", got)
+	}
+
+	group.Min, group.Max, group.Cooldown, group.Memory = 2, 4, 9, 512
+
+	want := []string{"max", "cooldown"}
+	if got := AutoscalingSettingsSet(group); !slices.Equal(got, want) {
+		t.Fatalf("AutoscalingSettingsSet = %v, want %v", got, want)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/version"
 )
@@ -48,7 +49,8 @@ func newStatusCmd(env *Env) *cobra.Command {
 	cmd.Use = statusName + " [--" + waitFlag + " [--" + timeoutFlag + " 60s]]"
 	cmd.Short = "Show what runs for the app and in which state"
 	cmd.Long = "Show every part that " + upName + ", " + serveName + ", " + queueName + ", " + wsName + " or " +
-		runName + " runs for the app, from another shell: its state, pid or workers, port, restarts, reloads " +
+		runName + " runs for the app, from another shell: its state, pid or workers (with a queue group's pending " +
+		"jobs, or " + strconv.Quote(string(scaling.Fixed)) + " where laraveld has no probe), port, restarts, reloads " +
 		"and the reason of the last restart or reload. With --" + jsonFlag + ", the state of every running command.\n\n" +
 		"Exits 0 when every part is running, 1 when a part is not, and 4 when nothing runs for the app.\n" +
 		"--" + waitFlag + " first waits until every part is running and every listening part accepts " +
@@ -224,7 +226,11 @@ func writeParts(w io.Writer, parts []rundir.Part) {
 }
 
 func processColumn(part rundir.Part) string {
-	if part.QueueCounts != nil {
+	switch {
+	case part.QueueCounts == nil:
+	case part.QueueBacklog == nil:
+		return strconv.Itoa(part.Workers) + " workers, " + string(part.Scaling)
+	default:
 		return strconv.Itoa(part.Workers) + " workers, " + strconv.FormatInt(part.Pending, 10) + " pending"
 	}
 

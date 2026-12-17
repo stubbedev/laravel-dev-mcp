@@ -17,6 +17,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/queue"
+	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
 	"github.com/stubbedev/laraveld/internal/serve"
@@ -42,11 +43,13 @@ const (
 )
 
 type queueEvent struct {
-	Event   queue.EventKind `json:"event"`
-	Workers *int            `json:"workers"`
-	Pending int64           `json:"pending"`
-	Delayed int64           `json:"delayed"`
-	Name    string          `json:"name"`
+	Event    queue.EventKind `json:"event"`
+	Scaling  scaling.Mode    `json:"scaling"`
+	Workers  *int            `json:"workers"`
+	Draining int             `json:"draining"`
+	Pending  *int64          `json:"pending"`
+	Delayed  int64           `json:"delayed"`
+	Name     string          `json:"name"`
 }
 
 func queueApp(t *testing.T, redisPort string) string {
@@ -119,7 +122,7 @@ func TestQueueScalesUpToTheBacklogAndDrainsToZero(t *testing.T) {
 	root := queueApp(t, srv.Port())
 	live := startRun(t, "-C", root, jsonArg, queueName, adHocGroup, "--"+noWatchFlag, testGrace)
 
-	up := live.untilStatus(func(e queueEvent) bool { return *e.Workers == testMaxWorkers && e.Pending == testJobs })
+	up := live.untilStatus(func(e queueEvent) bool { return *e.Workers == testMaxWorkers && *e.Pending == testJobs })
 	if up[queue.EventWorkerStarted] != testMaxWorkers {
 		t.Fatalf("events up to %d workers: %v", testMaxWorkers, up)
 	}
@@ -180,6 +183,86 @@ func TestQueueSaysWhyItHasNothingToRun(t *testing.T) {
 		!strings.Contains(got.stderr, errNothingToRun.Error()+`: queue connection "later" uses `+
 			`the deferred driver, which runs each job after the response is sent`) {
 		t.Fatalf("exit = %d, stderr = %s; want %d and why nothing runs", got.exit, got.stderr, exitFailure)
+	}
+}
+
+func fixedQueueApp(t *testing.T) string {
+	t.Helper()
+
+	root := watchedApp(t)
+
+	testfs.Mkdir(t, filepath.Join(root, "config"))
+	testfs.Write(t, filepath.Join(root, "config", "queue.php"),
+		`<?php return ['default' => 'rabbit', 'connections' => ['rabbit' => ['driver' => 'rabbitmq']]];`)
+
+	worker, err := json.Marshal(devconfig.Command{"sh", "-c", testWorkerEcho, testWorkerName})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	testfs.Write(t, filepath.Join(root, devconfig.FileName), "queue:\n  worker: "+string(worker)+"\n  groups:\n"+
+		"    "+adHocGroup+":\n      min: 2\n      max: 3\n      poll: 1s\n"+
+		"    "+mailGroup+":\n      queues: [mail]\n")
+
+	return root
+}
+
+// fixedStatuses is, by part name, the first status with running workers of
+// as many groups as groups says.
+func fixedStatuses(live *liveRun, groups int) map[string]queueEvent {
+	running := map[string]queueEvent{}
+	for len(running) < groups {
+		event := live.queueEvent()
+		if event.Event == queue.EventStatus && *event.Workers > 0 && event.Draining == 0 {
+			running[event.Name] = event
+		}
+	}
+
+	return running
+}
+
+func TestQueueRunsFixedWorkersOnADriverWithoutAProbe(t *testing.T) {
+	t.Parallel()
+
+	live := startRun(t, "-C", fixedQueueApp(t), jsonArg, queueName, testGrace)
+
+	running := fixedStatuses(live, 2)
+
+	for name, want := range map[string]int{stack.QueuePartName(adHocGroup): 2, stack.QueuePartName(mailGroup): 1} {
+		if got := running[name]; *got.Workers != want || got.Scaling != scaling.Fixed || got.Pending != nil {
+			t.Errorf("%s status %+v, want %d fixed workers and no backlog", name, got, want)
+		}
+	}
+
+	awaitStderr(t, live, `queue connection "rabbit" uses the rabbitmq driver, which has no probe in laraveld`)
+	awaitStderr(t, live, "group "+adHocGroup+" sets max, poll, which have no effect with fixed workers")
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
+	}
+
+	if strings.Contains(live.stderr.String(), "group "+mailGroup+" sets") {
+		t.Fatalf("stderr %s warns about the group that sets no autoscaling setting", live.stderr)
+	}
+}
+
+func TestQueueRestartsFixedWorkersOnACodeChange(t *testing.T) {
+	t.Parallel()
+
+	root := fixedQueueApp(t)
+	live := startRun(t, "-C", root, jsonArg, queueName, mailGroup, testGrace)
+
+	live.untilStatus(func(e queueEvent) bool { return *e.Workers == 1 })
+
+	testfs.Write(t, filepath.Join(root, changedPath), "<?php\n")
+
+	replaced := live.untilStatus(func(e queueEvent) bool { return *e.Workers == 1 && e.Draining == 0 })
+	if replaced[queue.EventWorkerDraining] != 1 || replaced[queue.EventWorkerStarted] != 1 {
+		t.Fatalf("events after the change: %v, want the worker drained and one started", replaced)
+	}
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 }
 
@@ -480,11 +563,11 @@ func TestQueueCoalescesPushesIntoOneWakeOnTheClock(t *testing.T) {
 	woken := live.untilStatus(func(e queueEvent) bool {
 		first = e
 
-		return e.Pending > 0
+		return *e.Pending > 0
 	})
-	if first.Pending != testBurst || woken[queue.EventWorkerStarted] != 1 {
+	if *first.Pending != testBurst || woken[queue.EventWorkerStarted] != 1 {
 		t.Fatalf("first status after the pushes reads %d pending with events %v; want the burst of %d in one wake "+
-			"starting one worker", first.Pending, woken, testBurst)
+			"starting one worker", *first.Pending, woken, testBurst)
 	}
 
 	if exit := live.stop(); exit != exitOK {
@@ -509,7 +592,7 @@ func TestQueueWakesAgainAfterTheSubscriptionIsLostAndTheBackoffPasses(t *testing
 	srv.RPush(testRedisList, "{}")
 	fake.Advance(clock.Backoff(1))
 
-	woken := live.untilStatus(func(e queueEvent) bool { return e.Pending == 1 })
+	woken := live.untilStatus(func(e queueEvent) bool { return *e.Pending == 1 })
 	if woken[queue.EventWorkerStarted] != 1 {
 		t.Fatalf("events once the subscription is back: %v, want one worker started", woken)
 	}

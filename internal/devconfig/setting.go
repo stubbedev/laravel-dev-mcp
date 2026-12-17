@@ -8,9 +8,12 @@ import (
 )
 
 const (
-	intType      = "int"
-	listType     = "strings"
-	durationType = "duration"
+	readerTag       = "laraveld"
+	autoscalingOnly = "autoscaling"
+	anyScaling      = "any"
+	intType         = "int"
+	listType        = "strings"
+	durationType    = "duration"
 )
 
 // SettingValue is a setting read from and written as text, as a
@@ -37,6 +40,9 @@ type GroupSetting struct {
 	Key string
 	// Description says what the setting does, as the schema does.
 	Description string
+	// AutoscalingOnly says whether only autoscaling reads the setting, so
+	// it has no effect on a group with fixed workers.
+	AutoscalingOnly bool
 	// Value reads and writes the setting in the group GroupSettings was
 	// given.
 	Value SettingValue
@@ -55,13 +61,48 @@ func GroupSettings(g *Group) []GroupSetting {
 	settings := make([]GroupSetting, len(fields))
 	for i, field := range fields {
 		settings[i] = GroupSetting{
-			Key:         jsonName(field),
-			Description: field.Tag.Get(descriptionTag),
-			Value:       settingValue(group.FieldByIndex(field.Index).Addr().Interface()),
+			Key:             jsonName(field),
+			Description:     field.Tag.Get(descriptionTag),
+			AutoscalingOnly: field.Tag.Get(readerTag) == autoscalingOnly,
+			Value:           settingValue(group.FieldByIndex(field.Index).Addr().Interface()),
 		}
 	}
 
 	return settings
+}
+
+// AutoscalingKeys is the keys of the group settings only autoscaling reads,
+// in the order Group declares them.
+func AutoscalingKeys() []string {
+	group := DefaultGroup()
+
+	var keys []string
+
+	for _, setting := range GroupSettings(&group) {
+		if setting.AutoscalingOnly {
+			keys = append(keys, setting.Key)
+		}
+	}
+
+	return keys
+}
+
+// AutoscalingSettingsSet is the keys of g's settings that only autoscaling
+// reads and that g sets to other than DefaultGroup's value, in the order Group
+// declares them.
+func AutoscalingSettingsSet(group Group) []string {
+	defaults := DefaultGroup()
+	base := GroupSettings(&defaults)
+
+	var keys []string
+
+	for i, setting := range GroupSettings(&group) {
+		if setting.AutoscalingOnly && setting.Value.String() != base[i].Value.String() {
+			keys = append(keys, setting.Key)
+		}
+	}
+
+	return keys
 }
 
 func settingValue(field any) SettingValue {
