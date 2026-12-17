@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/pflag"
 
@@ -171,7 +172,9 @@ func (e *Env) loadApp() (loadedApp, error) {
 		return loadedApp{}, fmt.Errorf("choose the PHP command: %w", err)
 	}
 
-	project := laravel.New(root, laravel.Options{EnvName: e.envName, PHP: php, Cache: nil})
+	project := laravel.New(root, laravel.Options{
+		EnvName: e.envName, PHP: php, Cache: nil, ProcessEnv: environLookup(e.process.environ()),
+	})
 
 	return loadedApp{
 		root:    root,
@@ -181,7 +184,7 @@ func (e *Env) loadApp() (loadedApp, error) {
 		php:     php,
 		project: project,
 		include: withEnvOverlay(cfg.Watch.Include, e.envName),
-		env:     appEnv(environLookup(e.process.environ()), project),
+		env:     appEnv(project),
 	}, nil
 }
 
@@ -207,5 +210,22 @@ func (e *Env) outputMode() outputMode {
 		return modeStyled
 	default:
 		return modePlain
+	}
+}
+
+func environLookup(environ []string) func(string) (string, bool) {
+	vars := make(map[string]string, len(environ))
+
+	for _, entry := range environ {
+		key, value, _ := strings.Cut(entry, "=")
+		if _, seen := vars[key]; !seen {
+			vars[key] = value
+		}
+	}
+
+	return func(key string) (string, bool) {
+		value, set := vars[key]
+
+		return value, set
 	}
 }

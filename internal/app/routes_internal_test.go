@@ -11,7 +11,7 @@ import (
 
 // testProject is a Project on dir's live environment with a fresh cache.
 func testProject(dir string) *laravel.Project {
-	return laravel.New(dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil})
+	return laravel.New(dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 }
 
 func TestResolveActionFile(t *testing.T) {

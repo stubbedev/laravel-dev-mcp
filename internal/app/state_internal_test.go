@@ -37,7 +37,7 @@ func TestStateQueueCountsDueDelayedRedisJobAsPending(t *testing.T) {
     'default' => ['host' => '127.0.0.1', 'port' => '`+srv.Port()+`'],
 ]];`)
 
-	proj := laravel.New(dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil})
+	proj := laravel.New(dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
 	res, err := stateQueue(
 		ctxWithFormat(t.Context(), formatJSON),

@@ -35,6 +35,11 @@ func toolCallIn(t *testing.T, root string, environ map[string]string) (context.C
 
 	env := newToolEnv(Config{DocsURL: "", AuthToken: "", StateHome: testfs.ShortTempDir(t)})
 	env.getenv = func(key string) string { return environ[key] }
+	env.processEnv = func(key string) (string, bool) {
+		value, set := environ[key]
+
+		return value, set
+	}
 
 	req := new(mcp.CallToolRequest)
 	req.Extra = new(mcp.RequestExtra)
