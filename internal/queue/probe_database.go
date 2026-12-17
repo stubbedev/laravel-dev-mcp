@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
@@ -56,21 +57,17 @@ func openDatabaseProbe(ctx context.Context, p *laravel.Project, conn Connection)
 	return &databaseProbe{db: handle, driver: handle.Driver, table: table, cut: conn.cut}, nil
 }
 
-// Depths counts every queue in one statement, served by Laravel's
-// jobs_queue_index on (queue).
+// Depths counts every queue in one statement, each queue an equality lookup
+// on Laravel's jobs_queue_index on (queue).
 func (d *databaseProbe) Depths(ctx context.Context, queues []string, now time.Time) ([]Depth, error) {
 	if len(queues) == 0 {
 		return []Depth{}, nil
 	}
 
-	args := make([]any, 0, len(queues)+depthQueryTimeArgs)
-	args = append(args, now.Unix(), d.cut.expiredBy(now), d.cut.liveAfter(now), now.Unix())
-
-	for _, queue := range queues {
-		args = append(args, queue)
-	}
-
-	rows, err := d.db.QueryContext(ctx, depthQuery(d.driver, d.table, len(queues)), args...)
+	rows, err := d.db.QueryContext(
+		ctx,
+		depthQuery(d.driver, d.table, len(queues)),
+		depthQueryArgs(queues, d.cut, now)...)
 	if err != nil {
 		return nil, fmt.Errorf("count jobs in %s: %w", d.table, err)
 	}
@@ -93,28 +90,40 @@ func (d *databaseProbe) Close() error {
 	return nil
 }
 
-// depthQueryTimeArgs is how many time parameters precede the queue names in
-// depthQuery: now, expiredBy, liveAfter, now.
-const depthQueryTimeArgs = 4
+// depthQueryArgsPerQueue is how many parameters depthQuery binds for each
+// queue: now, expiredBy, liveAfter, now, the queue.
+const depthQueryArgsPerQueue = 5
+
+// depthQueryArgs binds depthQuery's parameters for queues.
+func depthQueryArgs(queues []string, cut cutoffs, now time.Time) []any {
+	args := make([]any, 0, len(queues)*depthQueryArgsPerQueue)
+
+	for _, queue := range queues {
+		args = append(args, now.Unix(), cut.expiredBy(now), cut.liveAfter(now), now.Unix(), queue)
+	}
+
+	return args
+}
 
 // depthQuery counts, per queue, the rows a worker could take now (available
 // and due, or reserved at or before expiredBy), the rows reserved after
-// liveAfter, and the available rows not due yet.
+// liveAfter, and the available rows not due yet. Each queue is its own
+// UNION ALL branch with an equality on queue, so every branch reads only its
+// queue's rows through jobs_queue_index.
 func depthQuery(driver dbconn.Driver, table string, queues int) string {
 	queue := driver.QuoteIdent("queue")
 	reservedAt := driver.QuoteIdent("reserved_at")
 	availableAt := driver.QuoteIdent("available_at")
+	branch := "SELECT " + queue + "," +
+		" COUNT(CASE WHEN (" + reservedAt + " IS NULL AND " + availableAt + " <= ?)" +
+		" OR " + reservedAt + " <= ? THEN 1 END)," +
+		" COUNT(CASE WHEN " + reservedAt + " > ? THEN 1 END)," +
+		" COUNT(CASE WHEN " + reservedAt + " IS NULL AND " + availableAt + " > ? THEN 1 END)" +
+		" FROM " + driver.QuoteIdent(table) +
+		" WHERE " + queue + " = ?" +
+		" GROUP BY " + queue
 
-	return driver.Rebind(
-		"SELECT " + queue + "," +
-			" COUNT(CASE WHEN (" + reservedAt + " IS NULL AND " + availableAt + " <= ?)" +
-			" OR " + reservedAt + " <= ? THEN 1 END)," +
-			" COUNT(CASE WHEN " + reservedAt + " > ? THEN 1 END)," +
-			" COUNT(CASE WHEN " + reservedAt + " IS NULL AND " + availableAt + " > ? THEN 1 END)" +
-			" FROM " + driver.QuoteIdent(table) +
-			" WHERE " + queue + " IN (" + dbconn.Placeholders(queues) + ")" +
-			" GROUP BY " + queue,
-	)
+	return driver.Rebind(strings.Repeat(branch+" UNION ALL ", queues-1) + branch)
 }
 
 func scanDepths(rows *sql.Rows) (map[string]Depth, error) {

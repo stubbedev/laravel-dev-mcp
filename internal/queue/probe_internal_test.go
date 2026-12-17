@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
+	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
 )
 
@@ -32,9 +35,7 @@ const (
 	createJobsTable  = `CREATE TABLE "jobs" ("id" integer primary key autoincrement not null, ` +
 		`"queue" varchar not null, "payload" text not null, "attempts" integer not null, "reserved_at" integer, ` +
 		`"available_at" integer not null, "created_at" integer not null)`
-	createJobsIndex = `CREATE INDEX "` + jobsQueueIndex + `" on "jobs" ("queue")`
-	insertJob       = `INSERT INTO "jobs" ("queue", "payload", "attempts", "reserved_at", "available_at", ` +
-		`"created_at") VALUES (?, '{}', 0, ?, ?, ?)`
+	createJobsIndex   = `CREATE INDEX "` + jobsQueueIndex + `" on "jobs" ("queue")`
 	sqliteScanPrefix  = "SCAN "
 	sqliteUsingIndex  = "USING INDEX " + jobsQueueIndex
 	phpConfigOpenTag  = "<?php return "
@@ -57,11 +58,28 @@ func newProject(t *testing.T, queueConfig, databaseConfig string) *laravel.Proje
 func redisProject(t *testing.T, srv *resptest.Server, retryAfter string) *laravel.Project {
 	t.Helper()
 
+	return redisProjectOn(
+		t,
+		resp.Target{Addr: srv.Addr(), Username: "", Password: "", DB: 0},
+		testRedisPrefix,
+		retryAfter,
+	)
+}
+
+func redisProjectOn(t *testing.T, target resp.Target, prefix, retryAfter string) *laravel.Project {
+	t.Helper()
+
+	host, port, err := net.SplitHostPort(target.Addr)
+	if err != nil {
+		t.Fatalf("redis address %q: %v", target.Addr, err)
+	}
+
 	return newProject(
 		t,
 		`['connections' => ['redis' => ['driver' => 'redis', 'connection' => 'default', 'retry_after' => `+retryAfter+`]]]`,
-		`['redis' => ['options' => ['prefix' => '`+testRedisPrefix+`'], `+
-			`'default' => ['host' => '127.0.0.1', 'port' => '`+srv.Port()+`']]]`,
+		`['redis' => ['options' => ['prefix' => '`+prefix+`'], `+
+			`'default' => ['host' => '`+host+`', 'port' => '`+port+`', 'username' => '`+target.Username+
+			`', 'password' => '`+target.Password+`', 'database' => '`+strconv.Itoa(target.DB)+`']]]`,
 	)
 }
 
@@ -245,12 +263,7 @@ func sqliteJobs(t *testing.T, jobs ...job) (string, *sql.DB) {
 		}
 	}
 
-	for _, j := range jobs {
-		_, err = jobsDB.ExecContext(t.Context(), insertJob, j.queue, j.reservedAt, testNow+j.availableAt, testNow)
-		if err != nil {
-			t.Fatalf("insert %+v: %v", j, err)
-		}
-	}
+	insertJobs(t, jobsDB, dbconn.SQLite, jobs)
 
 	return path, jobsDB
 }
@@ -347,11 +360,11 @@ func TestDatabaseDepthQueryUsesJobsQueueIndex(t *testing.T) {
 	t.Parallel()
 
 	_, db := sqliteJobs(t)
-	queues := []any{testQueue, testOtherQueue, testEmptyQueue}
-	args := append([]any{testNow, testNow, testNow, testNow}, queues...)
+	queues := []string{testQueue, testOtherQueue, testEmptyQueue}
 
 	rows, err := db.QueryContext(t.Context(),
-		"EXPLAIN QUERY PLAN "+depthQuery(dbconn.SQLite, defaultJobsTable, len(queues)), args...)
+		"EXPLAIN QUERY PLAN "+depthQuery(dbconn.SQLite, defaultJobsTable, len(queues)),
+		depthQueryArgs(queues, testCutoffs(), testTime())...)
 	if err != nil {
 		t.Fatal(err)
 	}
