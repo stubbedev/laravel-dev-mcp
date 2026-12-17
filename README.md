@@ -21,7 +21,7 @@ Composer (no Node at runtime, handy when the host already has PHP):
 
 ```sh
 composer require --dev stubbedev/laraveld
-vendor/stubbedev/laraveld/bin/laraveld up
+vendor/bin/laraveld up
 ```
 
 Homebrew:
@@ -58,7 +58,19 @@ release's binary once per user, verify it against the release's
 `~/.cache` on Linux, `~/Library/Caches` on macOS) and hardlink it into every
 install, or copy it where the install is on another filesystem. Delete old
 version directories to reclaim their space. `LARAVELD_SKIP_DOWNLOAD=1` skips the
-download (and, for Composer, the `.mcp.json` write).
+download (and, for Composer, the `.mcp.json` write); `vendor/bin/laraveld`
+then fetches the binary on first run, as it does after an offline install. The
+Composer package needs Composer 2.2 or newer.
+
+Shell completions: the Homebrew formula and the Nix package install bash, zsh
+and fish completions. For other installs, generate them with
+`laraveld completion <shell>`:
+
+```sh
+laraveld completion bash > ~/.local/share/bash-completion/completions/laraveld
+laraveld completion zsh  > "${fpath[1]}/_laraveld"
+laraveld completion fish > ~/.config/fish/completions/laraveld.fish
+```
 
 ## Quick start
 
@@ -553,18 +565,18 @@ watch: read events for <root>: event queue overflowed: raise fs.inotify.max_queu
 
 ### Minimum versions
 
-The server commands assume these versions. They follow the flags each command
-passes and what the issues that introduced them recorded; they were not
-verified by running each version, and the ones marked "not recorded" were not
-checked at all:
+The server commands assume these versions, checked against each project's
+source at the tagged releases (not by running them):
 
 | Component | Minimum | Why |
 |---|---|---|
-| laravel/octane on Swoole or RoadRunner | 1.0 | `octane:start --workers` and `octane:reload --server` |
-| laravel/octane on FrankenPHP | 2.0 | Octane's FrankenPHP server |
+| laravel/octane on Swoole or RoadRunner | 1.0 | `octane:start --server --host --port --workers` and `octane:reload --server`; `OCTANE_PORT` is read since 1.3.6 |
+| laravel/octane on FrankenPHP | 2.2 | Octane's FrankenPHP server |
 | FrankenPHP (`frankenphp` server) | 1.0 | `frankenphp php-server --listen --root` |
-| Swoole, RoadRunner | not recorded | started by Octane, not by laraveld |
-| laravel/reverb | not recorded | `reverb:start --host --port --debug` |
+| RoadRunner | 2023.1 (Octane 2), 2.1.1 (Octane 1) | Octane's own requirement; started by Octane, not by laraveld |
+| Swoole | none enforced | started by Octane, not by laraveld |
+| laravel/reverb | 1.0 | `reverb:start --host --port --debug`, `REVERB_SERVER_HOST` and `REVERB_SERVER_PORT` |
+| Laravel | 8.0 | `queue:work --max-time` (database groups by default) and `artisan serve` restarting on `.env` changes |
 
 ## Development
 
