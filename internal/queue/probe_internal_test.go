@@ -32,7 +32,7 @@ const (
 	testOtherQueue   = "other"
 	testRedisConn    = "redis"
 	testDatabaseConn = "database"
-	testUnprobed     = Driver("sqs")
+	testUnprobed     = Driver("rabbitmq")
 	testFailover     = string(DriverFailover)
 	testHighQueue    = "high"
 	jobsQueueIndex   = "jobs_queue_index"
@@ -276,6 +276,7 @@ func TestResolveClassifiesTheFrameworkDrivers(t *testing.T) {
 		DriverRedis:      scaling.Auto,
 		DriverDatabase:   scaling.Auto,
 		DriverBeanstalkd: scaling.Auto,
+		DriverSQS:        scaling.Auto,
 		testUnprobed:     scaling.Fixed,
 	}
 
@@ -344,7 +345,7 @@ func TestResolveRejectsAnUnconfiguredConnection(t *testing.T) {
 func TestResolveRunsFixedWorkersOnADriverWithoutAProbe(t *testing.T) {
 	t.Parallel()
 
-	for _, driver := range []Driver{testUnprobed, "rabbitmq"} {
+	for _, driver := range []Driver{testUnprobed} {
 		wantResolved(t, driver, scaling.Fixed)
 
 		project := newProject(t, `['connections' => ['jobs' => ['driver' => '`+string(driver)+`']]]`, `[]`)
@@ -533,7 +534,7 @@ func failoverProject(t *testing.T, connections string) *laravel.Project {
 		'redis' => ['driver' => 'redis', 'queue' => '`+testHighQueue+`'],
 		'database' => ['driver' => 'database'],
 		'sync' => ['driver' => 'sync'],
-		'aws' => ['driver' => 'sqs'],
+		'rabbit' => ['driver' => 'rabbitmq'],
 	]]`, `[]`)
 }
 
@@ -541,7 +542,7 @@ func TestResolveExpandsAFailoverConnectionToItsConnections(t *testing.T) {
 	t.Parallel()
 
 	resolved, err := Resolve(
-		failoverProject(t, `['redis', 'database', 'redis', 'aws', 'sync']`),
+		failoverProject(t, `['redis', 'database', 'redis', 'rabbit', 'sync']`),
 		testFailover,
 	)
 	if err != nil {
@@ -564,7 +565,7 @@ func wantRoutes(t *testing.T, resolved Resolved) {
 	want := []Route{
 		{Connection: testRedisConn, Driver: DriverRedis, Scaling: scaling.Auto, why: "", probed: nil},
 		{Connection: testDatabaseConn, Driver: DriverDatabase, Scaling: scaling.Auto, why: "", probed: nil},
-		{Connection: "aws", Driver: testUnprobed, Scaling: scaling.Fixed, why: "", probed: nil},
+		{Connection: "rabbit", Driver: testUnprobed, Scaling: scaling.Fixed, why: "", probed: nil},
 		{Connection: string(DriverSync), Driver: DriverSync, Scaling: scaling.None, why: "", probed: nil},
 	}
 

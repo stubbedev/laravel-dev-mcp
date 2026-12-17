@@ -197,7 +197,7 @@ func TestStateQueueSaysWhyItReadsNoBacklog(t *testing.T) {
 
 	proj := laraveltest.Project(t, laraveltest.Files{
 		testConfigFile("queue"): `<?php return ['connections' => [` +
-			`'forked' => ['driver' => 'background'], 'aws' => ['driver' => 'sqs']]];`,
+			`'forked' => ['driver' => 'background'], 'rabbit' => ['driver' => 'rabbitmq']]];`,
 	})
 
 	cases := map[string]struct {
@@ -207,7 +207,7 @@ func TestStateQueueSaysWhyItReadsNoBacklog(t *testing.T) {
 	}{
 		"forked": {driver: queue.DriverBackground, mode: scaling.None, note: "background PHP process"},
 		"null":   {driver: queue.DriverNull, mode: scaling.None, note: "discards every job"},
-		"aws":    {driver: "sqs", mode: scaling.Fixed, note: "has no probe in laraveld"},
+		"rabbit": {driver: "rabbitmq", mode: scaling.Fixed, note: "has no probe in laraveld"},
 	}
 
 	for connection, want := range cases {

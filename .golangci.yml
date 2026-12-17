@@ -25,6 +25,7 @@ linters:
             - $gostd
             - github.com/stubbedev/laraveld
             - github.com/VKCOM/php-parser
+            - github.com/aws/aws-sdk-go-v2
             - github.com/fsnotify/fsnotify
             - github.com/go-sql-driver/mysql
             - github.com/google/jsonschema-go

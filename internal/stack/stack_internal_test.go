@@ -25,7 +25,7 @@ const (
 	nullQueue     = `<?php return ['default' => 'null', 'connections' => []];`
 	deferredQueue = `<?php return ['default' => 'later', 'connections' => ['later' => ['driver' => 'deferred']]];`
 	forkedQueue   = `<?php return ['default' => 'forked', 'connections' => ['forked' => ['driver' => 'background']]];`
-	sqsQueue      = `<?php return ['default' => 'sqs', 'connections' => ['sqs' => ['driver' => 'sqs']]];`
+	rabbitQueue   = `<?php return ['default' => 'rabbit', 'connections' => ['rabbit' => ['driver' => 'rabbitmq']]];`
 	failoverQueue = `<?php return ['default' => 'failover', 'connections' => [` +
 		`'failover' => ['driver' => 'failover', 'connections' => ['redis', 'database', 'sync']], ` +
 		`'redis' => ['driver' => 'redis'], 'database' => ['driver' => 'database'], 'sync' => ['driver' => 'sync']]];`
@@ -105,7 +105,7 @@ func planCases() []planCase {
 		detected("null queue", laraveltest.Files{queueConfig: nullQueue}, withGroups(mailGroup), ServeName),
 		detected("deferred queue", laraveltest.Files{queueConfig: deferredQueue}, withGroups(mailGroup), ServeName),
 		detected("background queue", laraveltest.Files{queueConfig: forkedQueue}, withGroups(mailGroup), ServeName),
-		detected("sqs queue without a probe", laraveltest.Files{queueConfig: sqsQueue}, withGroups(mailGroup),
+		detected("rabbitmq queue without a probe", laraveltest.Files{queueConfig: rabbitQueue}, withGroups(mailGroup),
 			ServeName, QueuePartName(mailGroup)),
 		detected("dev script", laraveltest.Files{packageJSON: devPackage}, defaults, ServeName, ViteName),
 		detected("no dev script", laraveltest.Files{packageJSON: buildPackage}, defaults, ServeName),

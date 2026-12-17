@@ -224,11 +224,12 @@ func TestProbeBacklogCannotReadADriverWithoutAProbe(t *testing.T) {
 	t.Parallel()
 
 	proj := laraveltest.Project(t, laraveltest.Files{
-		testConfigFile("queue"): `<?php return ['default' => 'aws', 'connections' => ['aws' => ['driver' => 'sqs']]];`,
+		testConfigFile("queue"): `<?php return ['default' => 'rabbit', ` +
+			`'connections' => ['rabbit' => ['driver' => 'rabbitmq']]];`,
 	})
 
 	_, err := probeBacklog(proj, devconfig.Defaults().Queue)(t.Context())
-	if !errors.Is(err, errNoBacklog) || !strings.Contains(err.Error(), "sqs") {
-		t.Fatalf("backlog error %v, want errNoBacklog naming the sqs driver", err)
+	if !errors.Is(err, errNoBacklog) || !strings.Contains(err.Error(), "rabbitmq") {
+		t.Fatalf("backlog error %v, want errNoBacklog naming the rabbitmq driver", err)
 	}
 }

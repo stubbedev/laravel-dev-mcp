@@ -55,12 +55,19 @@ jobs:
         options: >-
           --health-cmd "printf 'stats\\r\\n' | nc -w 1 127.0.0.1 11300 | grep -q '^OK '" --health-interval 2s
           --health-timeout 5s --health-retries 30
+      elasticmq:
+        image: softwaremill/elasticmq-native@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
+        ports: ["9324:9324"]
+        options: >-
+          --health-cmd "wget -q -O /dev/null 'http://127.0.0.1:9324/?Action=ListQueues'" --health-interval 2s
+          --health-timeout 5s --health-retries 30
     env:
       LARAVELD_TEST_REDIS_ADDR: 127.0.0.1:6379
       LARAVELD_TEST_REDIS_CLUSTER_ADDRS: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
       LARAVELD_TEST_MYSQL_DSN: root@tcp(127.0.0.1:3306)/
       LARAVELD_TEST_PGSQL_DSN: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
       LARAVELD_TEST_BEANSTALKD_ADDR: 127.0.0.1:11300
+      LARAVELD_TEST_SQS_ENDPOINT: http://127.0.0.1:9324
     steps: &build-test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

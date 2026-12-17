@@ -147,16 +147,26 @@ in `laraveld.yaml`.
 Runs `queue:work` workers per queue group, as many as the backlog needs and
 none while idle: one worker per `jobs_per_worker` pending jobs, between `min`
 and `max`, scaled down only after `cooldown` polls below the current size. The
-backlog is read from the queue's store directly, for the `redis`, `database`
-and `beanstalkd` drivers: for `beanstalkd` from `stats-tube` of each queue's
-tube (ready jobs are pending, reserved and delayed jobs as beanstalkd counts
-them), on the connection's `host` and `port` (default 11300).
+backlog is read from the queue's store directly, for the `redis`, `database`,
+`beanstalkd` and `sqs` drivers. For `beanstalkd` it is `stats-tube` of each
+queue's tube (ready jobs are pending, reserved and delayed jobs as beanstalkd
+counts them), on the connection's `host` and `port` (default 11300). For `sqs`
+it is GetQueueAttributes of each queue's URL, built as Laravel's `SqsQueue`
+does (`prefix`, the queue, `suffix`; a queue given as a URL as it is): the
+approximate visible messages are pending, those in flight reserved and those
+not due yet delayed. Credentials are resolved as Laravel's `SqsConnector`
+does: the `credentials` provider (`ecs`, `instance`), else `key` and `secret`
+(with `token`), else the AWS SDK's default chain, which sees the app's
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
+`AWS_PROFILE` (or the connection's `profile`), `AWS_CONFIG_FILE` and
+`AWS_SHARED_CREDENTIALS_FILE` from its `.env`. The region is the connection's
+`region`, else the app's `AWS_REGION`, else the SDK's; `endpoint` points the
+client at an emulator such as ElasticMQ or LocalStack.
 
-**Other drivers run fixed workers.** On a driver laraveld has no probe for
-(`sqs`, or a package's such as RabbitMQ's), each group runs its
-`min` workers, at least one, with no autoscaling and no wake. A worker that
-exits is replaced, and a code change still drains every worker and starts
-fresh ones. `queue` says so once at start; the group's status events (and
+**Other drivers run fixed workers.** On a driver laraveld has no probe for (a
+package's, such as RabbitMQ's), each group runs its `min` workers, at least
+one, with no autoscaling and no wake. A worker that exits is replaced, and a
+code change still drains every worker and starts fresh ones. `queue` says so once at start; the group's status events (and
 `status`, `dev_status` and the `state` tool) show `"scaling": "fixed"`, with no
 pending, reserved or delayed counts. `max`, `jobs_per_worker`, `poll` and
 `cooldown` have no effect there: a group that sets them gets a warning naming
