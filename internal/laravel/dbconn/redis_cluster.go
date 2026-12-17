@@ -150,8 +150,8 @@ func (c clusterSettings) seeds(client string) (resp.ClusterSeeds, error) {
 // seedAddr is the host:port of a node, which a cluster reaches over tcp
 // only.
 func seedAddr(client string, node map[string]any) (string, error) {
-	if laravel.ScalarString(node[keyHost]) == "" || laravel.ScalarString(node[keyPort]) == "" {
-		return "", fmt.Errorf("%w: a node needs a %s and a %s", ErrRedisConfig, keyHost, keyPort)
+	if laravel.ScalarString(node[laravel.HostKey]) == "" || laravel.ScalarString(node[laravel.PortKey]) == "" {
+		return "", fmt.Errorf("%w: a node needs a %s and a %s", ErrRedisConfig, laravel.HostKey, laravel.PortKey)
 	}
 
 	network, addr, err := redisEndpoint(client, node)

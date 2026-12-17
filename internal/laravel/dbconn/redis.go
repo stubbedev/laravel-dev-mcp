@@ -103,12 +103,12 @@ func optionalConfig(proj *laravel.Project, key string) (any, bool, error) {
 // connection, read from the REDIS_* env vars.
 func stockRedisSettings(proj *laravel.Project) map[string]any {
 	return map[string]any{
-		keyURL:      proj.EnvOr("REDIS_URL", ""),
-		keyHost:     proj.Env("REDIS_HOST", stockHost),
-		keyUsername: proj.EnvOr("REDIS_USERNAME", ""),
-		keyPassword: proj.EnvOr("REDIS_PASSWORD", ""),
-		keyPort:     proj.Env("REDIS_PORT", stockRedisPort),
-		keyDatabase: proj.Env("REDIS_DB", "0"),
+		keyURL:          proj.EnvOr("REDIS_URL", ""),
+		laravel.HostKey: proj.Env("REDIS_HOST", stockHost),
+		keyUsername:     proj.EnvOr("REDIS_USERNAME", ""),
+		keyPassword:     proj.EnvOr("REDIS_PASSWORD", ""),
+		laravel.PortKey: proj.Env("REDIS_PORT", stockRedisPort),
+		keyDatabase:     proj.Env("REDIS_DB", "0"),
 	}
 }
 
@@ -197,11 +197,11 @@ func urlSettings(raw string) (map[string]any, error) {
 	}
 
 	if host := parsed.Hostname(); host != "" {
-		settings[keyHost] = host
+		settings[laravel.HostKey] = host
 	}
 
 	if port := parsed.Port(); port != "" {
-		settings[keyPort] = port
+		settings[laravel.PortKey] = port
 	}
 
 	if parsed.User != nil {
@@ -259,7 +259,7 @@ func redisEndpoint(client string, settings map[string]any) (resp.Network, string
 	case strings.HasPrefix(host, "/"):
 		return resp.NetworkUnix, host, nil
 	default:
-		port := cmp.Or(laravel.ScalarString(settings[keyPort]), stockRedisPort)
+		port := cmp.Or(laravel.ScalarString(settings[laravel.PortKey]), stockRedisPort)
 
 		return resp.NetworkTCP, net.JoinHostPort(cmp.Or(host, stockHost), port), nil
 	}
@@ -288,7 +288,7 @@ type schemedHost struct {
 
 func schemeAndHost(settings map[string]any) schemedHost {
 	scheme := strings.ToLower(laravel.ScalarString(settings[keyScheme]))
-	host := laravel.ScalarString(settings[keyHost])
+	host := laravel.ScalarString(settings[laravel.HostKey])
 
 	hostScheme, rest, found := strings.Cut(host, schemeSeparator)
 	if !found {

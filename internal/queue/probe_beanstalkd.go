@@ -13,24 +13,18 @@ import (
 	"github.com/stubbedev/laraveld/internal/netconn"
 )
 
-// Settings of a beanstalkd queue connection, as Laravel's
-// BeanstalkdConnector reads them: host has no default, port defaults to
-// beanstalkd's.
-const (
-	beanstalkdHostKey = "host"
-	beanstalkdPortKey = "port"
-)
+var errBeanstalkdHost = errors.New("beanstalkd queue connection sets no " + laravel.HostKey)
 
-var errBeanstalkdHost = errors.New("beanstalkd queue connection sets no " + beanstalkdHostKey)
-
-// BeanstalkdAddr is the host:port of a beanstalkd queue's server.
+// BeanstalkdAddr is the host:port of a beanstalkd queue's server, as
+// Laravel's BeanstalkdConnector reads them: host has no default, port
+// defaults to beanstalkd's.
 func (c Connection) BeanstalkdAddr() (string, error) {
-	host := laravel.ScalarString(c.config[beanstalkdHostKey])
+	host := laravel.ScalarString(c.config[laravel.HostKey])
 	if host == "" {
 		return "", fmt.Errorf("queue connection %q: %w", c.name, errBeanstalkdHost)
 	}
 
-	port := laravel.ScalarString(c.config[beanstalkdPortKey])
+	port := laravel.ScalarString(c.config[laravel.PortKey])
 	if port == "" {
 		port = strconv.Itoa(beanstalk.DefaultPort)
 	}

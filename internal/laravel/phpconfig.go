@@ -359,6 +359,10 @@ const (
 	// QueueKey is the setting that names the queue a queue connection pushes
 	// to by default, or the queues a Horizon supervisor works.
 	QueueKey = "queue"
+	// HostKey and PortKey are the settings of a database, Redis or queue
+	// connection that name the host and port of its server.
+	HostKey = "host"
+	PortKey = "port"
 )
 
 // configFile is one file LoadConfiguration::getConfigurationFiles loads: its

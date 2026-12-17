@@ -63,8 +63,6 @@ const (
 
 // Connection settings keys in config/database.php.
 const (
-	keyHost     = "host"
-	keyPort     = "port"
 	keyDatabase = "database"
 	keyUsername = "username"
 	keyPassword = "password"
@@ -148,8 +146,8 @@ func openMySQL(settings map[string]any) (*sql.DB, string, error) {
 		return nil, "", errDBNameMissing
 	}
 
-	host := cmp.Or(laravel.ScalarString(settings[keyHost]), stockHost)
-	port := cmp.Or(laravel.ScalarString(settings[keyPort]), "3306")
+	host := cmp.Or(laravel.ScalarString(settings[laravel.HostKey]), stockHost)
+	port := cmp.Or(laravel.ScalarString(settings[laravel.PortKey]), "3306")
 	mysqlCfg := mysql.NewConfig()
 	mysqlCfg.User = laravel.ScalarString(settings[keyUsername])
 	mysqlCfg.Passwd = laravel.ScalarString(settings[keyPassword])
@@ -173,8 +171,8 @@ func openPgSQL(settings map[string]any) (*sql.DB, string, error) {
 		return nil, "", errDBNameMissing
 	}
 
-	host := cmp.Or(laravel.ScalarString(settings[keyHost]), stockHost)
-	port := cmp.Or(laravel.ScalarString(settings[keyPort]), "5432")
+	host := cmp.Or(laravel.ScalarString(settings[laravel.HostKey]), stockHost)
+	port := cmp.Or(laravel.ScalarString(settings[laravel.PortKey]), "5432")
 	ssl := cmp.Or(laravel.ScalarString(settings["sslmode"]), "prefer")
 	schema := cmp.Or(laravel.ScalarString(settings["search_path"]), "public")
 
@@ -267,8 +265,8 @@ func EnvSettings(proj *laravel.Project, connection string) map[string]any {
 
 	return map[string]any{
 		laravel.DriverKey: conn,
-		keyHost:           proj.EnvOr("DB_HOST", ""),
-		keyPort:           proj.EnvOr("DB_PORT", ""),
+		laravel.HostKey:   proj.EnvOr("DB_HOST", ""),
+		laravel.PortKey:   proj.EnvOr("DB_PORT", ""),
 		keyDatabase:       proj.EnvOr("DB_DATABASE", ""),
 		keyUsername:       proj.EnvOr("DB_USERNAME", ""),
 		keyPassword:       proj.EnvOr("DB_PASSWORD", ""),
