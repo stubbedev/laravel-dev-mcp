@@ -118,3 +118,61 @@ func execResults(replies []Reply, cmds int) ([]any, error) {
 
 	return results, nil
 }
+
+// DBSize counts the keys of store: the keys of each of its primaries.
+func DBSize(ctx context.Context, store Store) (int64, error) {
+	var total int64
+
+	err := onPrimaries(ctx, store, func(conn *Conn) (bool, error) {
+		size, err := conn.Int(ctx, CommandDBSize)
+		total += size
+
+		return false, err
+	})
+
+	return total, err
+}
+
+// Scan returns up to limit keys of store matching pattern, walking its
+// primaries in turn.
+func Scan(ctx context.Context, store Store, pattern string, limit int) ([]string, error) {
+	keys := make([]string, 0, limit)
+
+	err := onPrimaries(ctx, store, func(conn *Conn) (bool, error) {
+		found, err := conn.Scan(ctx, pattern, limit-len(keys))
+		keys = append(keys, found...)
+
+		return len(keys) >= limit, err
+	})
+
+	return keys, err
+}
+
+// onPrimaries calls each on a connection to each primary of store, in order,
+// until it reports it is done or fails.
+func onPrimaries(ctx context.Context, store Store, each func(*Conn) (bool, error)) error {
+	primaries, err := store.Primaries(ctx)
+	if err != nil {
+		return fmt.Errorf("find the redis primaries: %w", err)
+	}
+
+	for _, target := range primaries {
+		conn, err := Dial(ctx, target)
+		if err != nil {
+			return err
+		}
+
+		done, err := each(conn)
+
+		err = errors.Join(err, conn.Close())
+		if err != nil {
+			return fmt.Errorf("redis (%s): %w", target.Addr, err)
+		}
+
+		if done {
+			return nil
+		}
+	}
+
+	return nil
+}

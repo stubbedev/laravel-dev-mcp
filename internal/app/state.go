@@ -112,6 +112,7 @@ var (
 	errFailedNotInDatabase = errors.New("failed jobs are not stored in a database")
 	errFailedNoTable       = errors.New("names no failed jobs table")
 	errNoQueueSample       = errors.New("cannot list the waiting jobs of queue driver")
+	errQueueHead           = errors.New("unexpected reply reading a queue head")
 )
 
 func state(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (toolResult, error) {
@@ -178,30 +179,42 @@ func cachePrefix(proj *laravel.Project, store cacheStore) string {
 
 func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
 	conn := cmp.Or(laravel.ScalarString(store.config[laravel.ConnectionKey]), stateDefaultName)
-	target := dbconn.RedisTarget(proj, conn)
 	prefix := dbconn.RedisPrefix(proj) + cachePrefix(proj, store)
 
-	client, err := resp.Dial(ctx, target)
+	redis, err := dbconn.RedisStore(proj, conn)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("the cache's redis: %w", err)
+	}
+	defer func() { _ = redis.Close() }()
+
+	primaries, err := redis.Primaries(ctx)
 	if err != nil {
 		return toolResult{}, fmt.Errorf("connect to the cache's redis: %w", err)
 	}
-	defer func() { _ = client.Close() }()
 
 	out := map[string]any{
 		stateKeyStore: store.name, laravel.DriverKey: cacheRedis, laravel.ConnectionKey: conn,
-		"address": target.Addr, "db": target.DB, "key_prefix": prefix,
+		"addresses": resp.Addrs(primaries), "db": primaries[0].DB, "key_prefix": prefix,
 	}
 	if key != "" {
-		maps.Copy(out, redisCacheLookup(ctx, client, prefix, key))
+		found, lookupErr := redisCacheLookup(ctx, redis, prefix, key)
+		if lookupErr != nil {
+			return toolResult{}, fmt.Errorf("look up %q in the cache's redis: %w", key, lookupErr)
+		}
+
+		maps.Copy(out, found)
 
 		return jsonResult(ctx, out), nil
 	}
 
-	out["dbsize"], _ = client.Int(ctx, resp.CommandDBSize)
+	out["dbsize"], err = resp.DBSize(ctx, redis)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("count the keys of the cache's redis: %w", err)
+	}
 
-	keys, err := client.Scan(ctx, resp.GlobEscape(prefix)+"*", stateCacheSampleKeys)
-	if err == nil {
-		out["sample_keys"] = keys
+	out["sample_keys"], err = resp.Scan(ctx, redis, resp.GlobEscape(prefix)+"*", stateCacheSampleKeys)
+	if err != nil {
+		return toolResult{}, fmt.Errorf("sample the keys of the cache's redis: %w", err)
 	}
 
 	return jsonResult(ctx, out), nil
@@ -218,22 +231,28 @@ func cacheNotFound(candidates []string) map[string]any {
 	return map[string]any{"found": false, "tried": candidates}
 }
 
-// redisCacheLookup is key's value, tried with and without the cache prefix.
-func redisCacheLookup(ctx context.Context, client *resp.Conn, prefix, key string) map[string]any {
+// redisCacheLookup is key's value and time to live, tried with and without
+// the cache prefix.
+func redisCacheLookup(ctx context.Context, store resp.Store, prefix, key string) (map[string]any, error) {
 	candidates := cacheKeyCandidates(prefix, key)
 
 	for _, candidate := range candidates {
-		val, found, err := client.Get(ctx, candidate)
-		if err != nil || !found {
+		replies, err := store.Transact(ctx, [][]string{{resp.CommandGet, candidate}, {resp.CommandTTL, candidate}})
+		if err != nil {
+			return nil, fmt.Errorf("read %q: %w", candidate, err)
+		}
+
+		val, found := replies[0].(string)
+		if !found {
 			continue
 		}
 
-		ttl, _ := client.Int(ctx, resp.CommandTTL, candidate)
-
-		return map[string]any{"key": candidate, "value": decodeMaybe(val), "ttl_seconds": ttl, "found": true}
+		return map[string]any{
+			"key": candidate, "value": decodeMaybe(val), "ttl_seconds": replies[1], "found": true,
+		}, nil
 	}
 
-	return cacheNotFound(candidates)
+	return cacheNotFound(candidates), nil
 }
 
 func stateCacheDatabase(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
@@ -585,8 +604,8 @@ func queueSampleDatabase(
 	return decodePayloads(rowsToMaps(res), stateQueueSampleSize), nil
 }
 
-// queueSampleRedis is the head of each redis queue's ready list, read in one
-// pipelined round trip.
+// queueSampleRedis is the head of each redis queue's ready list, read in as
+// few transactions as the store allows.
 func queueSampleRedis(
 	ctx context.Context,
 	proj *laravel.Project,
@@ -601,13 +620,13 @@ func queueSampleRedis(
 		cmds[i] = []string{resp.CommandLRange, keys.List(name), "0", last}
 	}
 
-	client, err := resp.Dial(ctx, conn.RedisTarget(proj))
+	store, err := conn.RedisStore(proj)
 	if err != nil {
-		return nil, fmt.Errorf("connect to the queue's redis: %w", err)
+		return nil, fmt.Errorf("the queue's redis: %w", err)
 	}
-	defer func() { _ = client.Close() }()
+	defer func() { _ = store.Close() }()
 
-	replies, err := client.Do(ctx, cmds...)
+	replies, err := store.Transact(ctx, cmds)
 	if err != nil {
 		return nil, fmt.Errorf("read the queue heads: %w", err)
 	}
@@ -615,9 +634,9 @@ func queueSampleRedis(
 	sample := make([]map[string]any, 0, stateQueueSampleSize)
 
 	for idx, reply := range replies {
-		items, isList := reply.Value.([]any)
+		items, isList := reply.([]any)
 		if !isList {
-			continue
+			return nil, fmt.Errorf("%w: %s %s replied %v", errQueueHead, resp.CommandLRange, cmds[idx][1], reply)
 		}
 
 		for _, item := range items {

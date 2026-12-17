@@ -2,7 +2,6 @@ package resptest
 
 import (
 	"fmt"
-	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -84,6 +83,9 @@ func (c *Cluster) Owner(key string) *Server {
 
 	return c.state.nodes[c.state.owner[resp.Slot(key)]]
 }
+
+// Set stores a string value on the node that serves key.
+func (c *Cluster) Set(key, value string) { c.Owner(key).Set(key, value) }
 
 // RPush appends values to a list on the node that serves key.
 func (c *Cluster) RPush(key string, values ...string) { c.Owner(key).RPush(key, values...) }
@@ -170,11 +172,7 @@ func (s *Server) slotKeys(slot int) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	db := s.dbs[0]
-	keys := slices.Concat(slices.Collect(maps.Keys(db.strs)), slices.Collect(maps.Keys(db.lists)),
-		slices.Collect(maps.Keys(db.zsets)))
-
-	return slices.DeleteFunc(keys, func(key string) bool { return resp.Slot(key) != slot })
+	return slices.DeleteFunc(s.dbs[0].keys(), func(key string) bool { return resp.Slot(key) != slot })
 }
 
 func moveKey(from, dest *Server, key string) {

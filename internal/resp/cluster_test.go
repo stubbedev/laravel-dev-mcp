@@ -199,3 +199,33 @@ func TestStandaloneTransactsEverythingInOneRoundTrip(t *testing.T) {
 		t.Errorf("round trips = %d, want 1", got)
 	}
 }
+
+func TestDBSizeAndScanReadEveryPrimaryOfACluster(t *testing.T) {
+	t.Parallel()
+
+	cluster := resptest.StartCluster(t, clusterNodes)
+	keys := keysOnEveryNode(t, cluster)
+
+	for _, key := range keys {
+		cluster.Set(key, key)
+	}
+
+	cluster.Set("other", "other")
+
+	store := openCluster(t, cluster)
+
+	size, err := resp.DBSize(t.Context(), store)
+	if err != nil || size != int64(len(keys)+1) {
+		t.Errorf("DBSize = %d, %v; want %d", size, err, len(keys)+1)
+	}
+
+	found, err := resp.Scan(t.Context(), store, "queues:*", len(keys)+1)
+	if err != nil || !reflect.DeepEqual(slices.Sorted(slices.Values(found)), slices.Sorted(slices.Values(keys))) {
+		t.Errorf("Scan = %v, %v; want %v", found, err, keys)
+	}
+
+	found, err = resp.Scan(t.Context(), store, "queues:*", 1)
+	if err != nil || len(found) != 1 {
+		t.Errorf("Scan up to 1 key = %v, %v; want one key", found, err)
+	}
+}

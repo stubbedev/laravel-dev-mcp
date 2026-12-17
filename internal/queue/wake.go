@@ -83,7 +83,7 @@ func NewWake(p *laravel.Project, conn Connection, queues []string, deps WakeDeps
 }
 
 func openRedisWake(p *laravel.Project, conn Connection, queues []string, deps WakeDeps) *Wake {
-	return wakeOn(conn.redisStore(p), NewRedisKeys(p), queues, deps)
+	return wakeOn(conn.openRedisStore(p), NewRedisKeys(p), queues, deps)
 }
 
 func wakeOn(store resp.Store, keys RedisKeys, queues []string, deps WakeDeps) *Wake {
@@ -220,7 +220,7 @@ func (w *Wake) subscribe(ctx context.Context) (err error) {
 
 	w.publish(w.queues)
 
-	return fmt.Errorf("%w (%s): %w", errListened, addrsOf(primaries), w.listen(ctx, subs))
+	return fmt.Errorf("%w (%s): %w", errListened, strings.Join(resp.Addrs(primaries), ", "), w.listen(ctx, subs))
 }
 
 // subscription is a subscription to the keyspace notifications of one
@@ -235,15 +235,6 @@ type subscription struct {
 type keyEvent struct {
 	key   string
 	event string
-}
-
-func addrsOf(targets []resp.Target) string {
-	addrs := make([]string, len(targets))
-	for i, target := range targets {
-		addrs[i] = target.Addr
-	}
-
-	return strings.Join(addrs, ", ")
 }
 
 func (w *Wake) listen(ctx context.Context, subs []subscription) error {

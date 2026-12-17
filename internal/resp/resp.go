@@ -400,3 +400,13 @@ func parseScanReply(reply any) (string, []string, error) {
 
 	return cursor, keys, nil
 }
+
+// Addrs are the addresses of targets, in order.
+func Addrs(targets []Target) []string {
+	addrs := make([]string, len(targets))
+	for i, target := range targets {
+		addrs[i] = target.Addr
+	}
+
+	return addrs
+}

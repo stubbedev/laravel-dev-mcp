@@ -68,10 +68,12 @@ func (k RedisKeys) ListPattern() string {
 	return resp.GlobEscape(k.List("")) + "*"
 }
 
-// RedisTarget is the redis server a redis queue's lists live on, when they
-// live on one server.
-func (c Connection) RedisTarget(p *laravel.Project) resp.Target {
-	return dbconn.RedisTarget(p, c.redisConnection())
+// RedisStore is the store a redis queue's lists live in, as
+// dbconn.RedisStore resolves its redis connection.
+//
+//nolint:ireturn // a standalone server or a cluster, as the app configures the connection
+func (c Connection) RedisStore(p *laravel.Project) (resp.Store, error) {
+	return dbconn.RedisStore(p, c.redisConnection()) //nolint:wrapcheck // RedisStore names the connection
 }
 
 func (c Connection) redisConnection() string {
@@ -79,8 +81,8 @@ func (c Connection) redisConnection() string {
 }
 
 //nolint:ireturn // a standalone server or a cluster, as the app configures the connection
-func (c Connection) redisStore(p *laravel.Project) resp.Store {
-	store, err := dbconn.RedisStore(p, c.redisConnection())
+func (c Connection) openRedisStore(p *laravel.Project) resp.Store {
+	store, err := c.RedisStore(p)
 	if err != nil {
 		return failedStore{err: err}
 	}
@@ -101,7 +103,7 @@ func (f failedStore) Primaries(context.Context) ([]resp.Target, error) { return 
 func (failedStore) Close() error { return nil }
 
 func openRedisProbe(p *laravel.Project, conn Connection) *redisProbe {
-	return &redisProbe{store: conn.redisStore(p), keys: NewRedisKeys(p), cut: conn.cut}
+	return &redisProbe{store: conn.openRedisStore(p), keys: NewRedisKeys(p), cut: conn.cut}
 }
 
 // Depths reads every queue's counts in as few MULTI/EXEC transactions as the

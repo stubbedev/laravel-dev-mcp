@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"path"
@@ -83,6 +84,14 @@ const (
 	exclusivePre   = "("
 	syntaxError    = "syntax error"
 	dbOutOfRange   = "DB index is out of range"
+	// scanArgs are SCAN's cursor, MATCH and its pattern, COUNT and its
+	// hint, which the server answers in one step from cursor scanStart.
+	scanArgs  = 5
+	scanStart = "0"
+	// ttlMissing and ttlPersistent are TTL's replies for a key that does
+	// not exist and one without an expiry, the only kinds the server keeps.
+	ttlMissing    = -2
+	ttlPersistent = -1
 	// allClasses are the classes resp.EventsAllClasses stands for, and
 	// classOrder and keyOrder every flag of resp.NotifyKeyspaceEvents, in
 	// the order Redis spells them.
@@ -106,6 +115,8 @@ func commands() map[string]command {
 		resp.CommandSet:           keyed(exactly(keyValueArgs, (*database).setCmd)),
 		resp.CommandGet:           keyed(exactly(keyArg, (*database).getCmd)),
 		resp.CommandDBSize:        exactly(0, (*database).dbsize),
+		resp.CommandTTL:           keyed(exactly(keyArg, (*database).ttl)),
+		resp.CommandScan:          exactly(scanArgs, (*database).scan),
 		resp.CommandLLen:          keyed(exactly(keyArg, (*database).llen)),
 		resp.CommandLRange:        keyed(exactly(keyRangeArgs, (*database).lrange)),
 		resp.CommandZCard:         keyed(exactly(keyArg, (*database).zcard)),
@@ -630,7 +641,39 @@ func (d *database) getCmd(args []string) string {
 }
 
 func (d *database) dbsize([]string) string {
-	return integer(len(d.strs) + len(d.lists) + len(d.zsets))
+	return integer(len(d.keys()))
+}
+
+func (d *database) keys() []string {
+	return slices.Sorted(slices.Values(slices.Concat(slices.Collect(maps.Keys(d.strs)),
+		slices.Collect(maps.Keys(d.lists)), slices.Collect(maps.Keys(d.zsets)))))
+}
+
+func (d *database) ttl(args []string) string {
+	if d.kindOf(args[0]) == kindNone {
+		return integer(ttlMissing)
+	}
+
+	return integer(ttlPersistent)
+}
+
+func (d *database) scan(args []string) string {
+	if args[0] != scanStart || !strings.EqualFold(args[1], resp.ArgMatch) ||
+		!strings.EqualFold(args[3], resp.ArgCount) {
+		return errReply(syntaxError)
+	}
+
+	keys := d.keys()
+	matched := make([]string, 0, len(keys))
+
+	for _, key := range keys {
+		found, err := path.Match(args[2], key)
+		if err == nil && found {
+			matched = append(matched, bulk(key))
+		}
+	}
+
+	return array(bulk(scanStart), array(matched...))
 }
 
 func (d *database) llen(args []string) string {
