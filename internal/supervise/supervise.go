@@ -35,7 +35,6 @@ var ErrGaveUp = errors.New("supervise: gave up")
 
 var (
 	errNoStart       = errors.New("supervise: no Start function")
-	errChangesClosed = errors.New("supervise: change stream closed")
 	errUnknownAction = errors.New("supervise: unknown OnChange action")
 )
 
@@ -58,7 +57,9 @@ type Process struct {
 	Start func(ctx context.Context, stderr io.Writer) (*procgroup.Group, error)
 	// Stderr receives the child's stderr; nil discards it.
 	Stderr io.Writer
-	// Changes delivers batches of changed files; nil disables watching.
+	// Changes delivers batches of changed files; nil disables watching. It
+	// closes without an error once watching ends, as watch.Start's stream does
+	// once its context ends, and that ends Run as ctx does.
 	Changes <-chan watch.Batch
 	// OnChange decides what a batch means for the running group; nil
 	// restarts it. It is not asked while no process runs: then any batch
@@ -98,12 +99,12 @@ type supervisor struct {
 	requested []chan<- struct{}
 }
 
-// Run starts p and keeps it running until ctx ends, then stops its group and
-// returns nil. It returns an error when Start fails, when the change stream
-// reports a watch error, or, without watching, wrapping ErrGaveUp once the
-// process crashed too often in a row. The group is stopped before Run returns
-// in every case. clk times the crash backoff and the stable run that resets
-// it, and stamps the events.
+// Run starts p and keeps it running until ctx ends or its change stream
+// closes without an error, then stops its group and returns nil. It returns an
+// error when Start fails, when the change stream reports a watch error, or,
+// without watching, wrapping ErrGaveUp once the process crashed too often in a
+// row. The group is stopped before Run returns in every case. clk times the
+// crash backoff and the stable run that resets it, and stamps the events.
 func Run(ctx context.Context, proc Process, clk clock.Clock) error {
 	if proc.Start == nil {
 		return fmt.Errorf("%w for %q", errNoStart, proc.Name)
@@ -306,10 +307,8 @@ func (s *supervisor) restartIdle(_ context.Context, b watch.Batch) state {
 
 func (s *supervisor) received(ctx context.Context, batch watch.Batch, ok bool, handle batchHandler) state {
 	switch {
-	case !ok && ctx.Err() != nil:
-		return nil
 	case !ok:
-		return s.fail(fmt.Errorf("%w while supervising %q", errChangesClosed, s.p.Name))
+		return nil
 	case batch.Err != nil:
 		return s.fail(fmt.Errorf("supervise: watching for %q: %w", s.p.Name, batch.Err))
 	default:

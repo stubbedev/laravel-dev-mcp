@@ -15,9 +15,8 @@ import (
 const reloadTimeout = 30 * time.Second
 
 var (
-	errReloadExit    = errors.New("exited with code")
-	errNoReloadArgv  = errors.New("no reload command")
-	errChangesClosed = errors.New("serve: change stream closed")
+	errReloadExit   = errors.New("exited with code")
+	errNoReloadArgv = errors.New("no reload command")
 )
 
 // Reloader reloads a running server in place on the changes that ask for it.
@@ -65,7 +64,9 @@ func OnChange(reloader Reloader) func(context.Context, watch.Batch, *procgroup.G
 // reloader.React does not answer with Nothing, and for every request on
 // restarts, which it closes once the reload ran; for a server serve does not
 // run itself. A failed reload is reported and watching goes on. It returns
-// nil once ctx ends, and an error when watching fails.
+// nil once ctx ends or changes closes without an error, as watch.Start's
+// stream does once its context ends, and the batch's error when watching
+// fails.
 func WatchReload(
 	ctx context.Context, changes <-chan watch.Batch, restarts <-chan chan<- struct{}, reloader Reloader,
 ) error {
@@ -79,7 +80,7 @@ func WatchReload(
 			close(done)
 		case batch, open := <-changes:
 			if !open {
-				return closedChanges(ctx)
+				return nil
 			}
 
 			err := reloader.onBatch(ctx, batch)
@@ -88,14 +89,6 @@ func WatchReload(
 			}
 		}
 	}
-}
-
-func closedChanges(ctx context.Context) error {
-	if ctx.Err() == nil {
-		return errChangesClosed
-	}
-
-	return nil
 }
 
 func (r Reloader) onBatch(ctx context.Context, batch watch.Batch) error {

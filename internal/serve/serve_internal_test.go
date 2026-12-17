@@ -139,12 +139,26 @@ func TestWatchReload(t *testing.T) {
 	changes := batches(codePath, envChange, laravel.ComposerLockFile)
 
 	err = WatchReload(t.Context(), changes, nil, fake.reloader(profile.OnChange, profile.Reload(testOptions())))
-	if !errors.Is(err, errChangesClosed) {
-		t.Fatalf("err = %v, want the closed change stream", err)
+	if err != nil {
+		t.Fatalf("err = %v, want nil once the change stream ends", err)
 	}
 
 	if len(fake.runs) != 2 || len(fake.events) != 2 {
 		t.Fatalf("ran %q with events %+v, want two reloads that kept watching after failing", fake.runs, fake.events)
+	}
+}
+
+func TestWatchReloadEndsWithoutErrorWhenTheStreamEndsBeforeItsContext(t *testing.T) {
+	t.Parallel()
+
+	changes := make(chan watch.Batch)
+	close(changes)
+
+	fake := &fakeReload{runs: nil, events: nil, err: nil}
+
+	err := WatchReload(t.Context(), changes, nil, fake.reloader(codeOr(Reload, Reload), []string{trueCmd}))
+	if err != nil || len(fake.runs) != 0 {
+		t.Fatalf("err = %v, runs %q; want nil and no reload when watching ends while ctx lasts", err, fake.runs)
 	}
 }
 

@@ -569,6 +569,28 @@ func TestWatchErrorStopsTheGroupAndIsReturned(t *testing.T) {
 	testwait.Gone(t, started.PID)
 }
 
+func TestAChangeStreamEndingBeforeTheContextStopsTheGroupWithoutError(t *testing.T) {
+	t.Parallel()
+
+	changes := make(chan watch.Batch)
+	sup := supervise(t, shStart(sleepLong, nil), changes, nil)
+
+	started := sup.next(Started)
+
+	close(changes)
+
+	if stopped := sup.next(Stopped); stopped.PID != started.PID {
+		t.Fatalf("stopped pid %d, want %d", stopped.PID, started.PID)
+	}
+
+	err := sup.result()
+	if err != nil {
+		t.Fatalf("run returned %v, want nil once watching ends", err)
+	}
+
+	testwait.Gone(t, started.PID)
+}
+
 func TestStartErrorIsReturned(t *testing.T) {
 	t.Parallel()
 
