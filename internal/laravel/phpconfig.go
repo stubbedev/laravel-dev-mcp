@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -49,8 +52,8 @@ const (
 	phpLitNull  = "null"
 )
 
-// phpExt is the extension of PHP source files.
-const phpExt = ".php"
+// PHPExt is the extension of PHP source files.
+const PHPExt = ".php"
 
 // Laravel app directories the path helpers resolve to.
 const (
@@ -58,7 +61,35 @@ const (
 	laravelConfigDir  = "config"
 	laravelStorageDir = "storage"
 	laravelDBDir      = "database"
+	laravelVendorDir  = "vendor"
 )
+
+// FrameworkConfigDir is where laravel/framework (11+) ships, relative to the
+// app root, the config files its LoadConfiguration bootstrapper merges under
+// the app's own.
+const FrameworkConfigDir = laravelVendorDir + "/laravel/framework/" + laravelConfigDir
+
+// frameworkMergedOptions are the options of each config file whose entries
+// LoadConfiguration::mergeableOptions merges a second time, one level down, so
+// an app that defines one connection keeps the framework's others.
+func frameworkMergedOptions(name string) []string {
+	switch name {
+	case "auth":
+		return []string{"guards", "providers", "passwords"}
+	case "broadcasting", "database", "queue":
+		return []string{"connections"}
+	case "cache":
+		return []string{"stores"}
+	case "filesystems":
+		return []string{"disks"}
+	case "logging":
+		return []string{"channels"}
+	case "mail":
+		return []string{"mailers"}
+	default:
+		return nil
+	}
+}
 
 // Config read failures. Each reads naturally once wrapped with its context.
 var (
@@ -66,9 +97,6 @@ var (
 	errConfigNoReturn       = errors.New("has no return statement")
 	errConfigInvalidKey     = errors.New("invalid config key")
 	errConfigNonJSON        = errors.New("returned non-JSON")
-	// errConfigUnparsedReturn means the return statement itself was
-	// unparseable; the read is lossy so the caller asks PHP instead.
-	errConfigUnparsedReturn = errors.New("config return statement not parseable")
 )
 
 // configPreviewLen bounds how much of a bad artisan reply an error quotes.
@@ -133,13 +161,40 @@ func (p *Project) parseFileAST(path string) (parsedFile, error) {
 	})
 }
 
-// readConfigFile evaluates config/<name>.php's returned value against the
-// current env, and reports whether any dynamic construct or unparseable syntax
-// was skipped.
-func (p *Project) readConfigFile(name string) (any, bool, error) {
-	file, err := p.parseFileAST(p.Path(laravelConfigDir, name+phpExt))
+// readConfigFile resolves the config file name the way Laravel's
+// LoadConfiguration does: config/<name>.php merged over the framework's
+// vendor/laravel/framework/config/<name>.php, either one alone when the other
+// is absent. An error wrapping fs.ErrNotExist means neither exists.
+func (p *Project) readConfigFile(name string) (ConfigValue, error) {
+	file := name + PHPExt
+	app, appErr := p.evalConfigFile(filepath.Join(laravelConfigDir, file))
+	base, baseErr := p.evalConfigFile(filepath.Join(FrameworkConfigDir, file))
+	appMissing, baseMissing := errors.Is(appErr, fs.ErrNotExist), errors.Is(baseErr, fs.ErrNotExist)
+
+	switch {
+	case appErr != nil && !appMissing:
+		return notFoundConfig(false), appErr
+	case baseErr != nil && !baseMissing:
+		return notFoundConfig(false), baseErr
+	case appMissing && baseMissing:
+		return notFoundConfig(false), appErr
+	case baseMissing:
+		return app, nil
+	case appMissing:
+		return base, nil
+	default:
+		return mergeFrameworkConfig(name, base, app), nil
+	}
+}
+
+// evalConfigFile evaluates the value the config file at rel (relative to the
+// app root) returns against the current env. Its Lossy reports that a dynamic
+// construct or unparseable syntax was skipped; it is not Found when the
+// return statement itself was unparseable.
+func (p *Project) evalConfigFile(rel string) (ConfigValue, error) {
+	file, err := p.parseFileAST(p.Path(rel))
 	if err != nil {
-		return nil, false, err
+		return notFoundConfig(false), err
 	}
 
 	eval := p.newEvaluator()
@@ -149,15 +204,88 @@ func (p *Project) readConfigFile(name string) (any, bool, error) {
 		if ret, isReturn := stmt.(*ast.StmtReturn); isReturn {
 			val := eval.evalPHP(ret.Expr)
 
-			return val, eval.lossy, nil
+			return ConfigValue{Value: val, Found: true, Lossy: eval.lossy}, nil
 		}
 	}
 
 	if file.partial {
-		return nil, true, errConfigUnparsedReturn
+		return notFoundConfig(true), nil
 	}
 
-	return nil, false, fmt.Errorf("config/%s.php %w", name, errConfigNoReturn)
+	return notFoundConfig(false), fmt.Errorf("%s %w", rel, errConfigNoReturn)
+}
+
+// notFoundConfig is an unset ConfigValue, lossy when a skipped construct may
+// have set it.
+func notFoundConfig(lossy bool) ConfigValue {
+	return ConfigValue{Value: nil, Found: false, Lossy: lossy}
+}
+
+// mergeFrameworkConfig is LoadConfiguration::loadConfigurationFile's merge:
+// array_merge(base, app) per top-level key, then again one level down for
+// each of frameworkMergedOptions(name) the merged file sets. An unreadable
+// app value leaves the framework's, and shapes array_merge rejects leave the
+// app's; both are Lossy, since only PHP knows the booted value.
+func mergeFrameworkConfig(name string, base, app ConfigValue) ConfigValue {
+	lossy := base.Lossy || app.Lossy
+	if !app.Found {
+		return ConfigValue{Value: base.Value, Found: base.Found, Lossy: true}
+	}
+
+	if !base.Found {
+		return ConfigValue{Value: app.Value, Found: true, Lossy: true}
+	}
+
+	baseMap, baseIsMap := base.Value.(map[string]any)
+
+	merged, isMap := phpArrayMerge(base.Value, app.Value).(map[string]any)
+	if !baseIsMap || !isMap {
+		return ConfigValue{Value: app.Value, Found: true, Lossy: true}
+	}
+
+	for _, option := range frameworkMergedOptions(name) {
+		if merged[option] == nil {
+			continue
+		}
+
+		sub := phpArrayMerge(baseMap[option], merged[option])
+		if sub == nil {
+			lossy = true
+
+			continue
+		}
+
+		merged[option] = sub
+	}
+
+	return ConfigValue{Value: merged, Found: true, Lossy: lossy}
+}
+
+// phpArrayMerge is PHP's array_merge(base, over) for evaluated arrays: keyed
+// entries of over replace base's, list entries append. It is nil for the
+// argument shapes array_merge rejects or that the evaluator cannot combine.
+func phpArrayMerge(base, over any) any {
+	switch baseArr := base.(type) {
+	case map[string]any:
+		overArr, isMap := over.(map[string]any)
+		if !isMap {
+			return nil
+		}
+
+		merged := maps.Clone(baseArr)
+		maps.Copy(merged, overArr)
+
+		return merged
+	case []any:
+		overArr, isList := over.([]any)
+		if !isList {
+			return nil
+		}
+
+		return slices.Concat(baseArr, overArr)
+	default:
+		return nil
+	}
 }
 
 // ConfigViaPHP resolves a config key by booting the app via artisan and
@@ -205,30 +333,28 @@ func preview(s string) string {
 func (p *Project) Config(key string) (ConfigValue, error) {
 	segs := strings.Split(key, ".")
 
-	val, lossy, err := p.readConfigFile(segs[0])
-	if errors.Is(err, errConfigUnparsedReturn) {
-		val, err = nil, nil
+	file, err := p.readConfigFile(segs[0])
+	if err != nil || !file.Found {
+		return file, err
 	}
 
-	if err != nil {
-		return ConfigValue{Value: nil, Found: false, Lossy: lossy}, err
-	}
+	val := file.Value
 
 	for _, seg := range segs[1:] {
 		obj, isMap := val.(map[string]any)
 		if !isMap {
-			return ConfigValue{Value: nil, Found: false, Lossy: lossy}, nil
+			return notFoundConfig(file.Lossy), nil
 		}
 
 		var present bool
 
 		val, present = obj[seg]
 		if !present {
-			return ConfigValue{Value: nil, Found: false, Lossy: lossy}, nil
+			return notFoundConfig(file.Lossy), nil
 		}
 	}
 
-	return ConfigValue{Value: val, Found: true, Lossy: lossy}, nil
+	return ConfigValue{Value: val, Found: true, Lossy: file.Lossy}, nil
 }
 
 // ConfigString returns a config value as a string, falling back to def when it
@@ -257,23 +383,44 @@ func (p *Project) ConfigMap(key string) map[string]any {
 	return obj
 }
 
-// ConfigFiles lists the app's config file names (without .php).
+// ConfigFiles lists the config file names (without .php) Config resolves,
+// sorted: the app's and the framework's merged under them. An error wrapping
+// fs.ErrNotExist means the app has neither directory.
 func (p *Project) ConfigFiles() ([]string, error) {
-	entries, err := os.ReadDir(p.Path(laravelConfigDir))
-	if err != nil {
-		return nil, fmt.Errorf("list config files: %w", err)
-	}
+	dirs := []string{laravelConfigDir, FrameworkConfigDir}
 
-	var out []string
+	var (
+		out     []string
+		missing []error
+	)
 
-	for _, entry := range entries {
-		name, isPHP := strings.CutSuffix(entry.Name(), phpExt)
-		if isPHP && !entry.IsDir() {
-			out = append(out, name)
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(p.Path(dir))
+		if errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, err)
+
+			continue
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("list config files: %w", err)
+		}
+
+		for _, entry := range entries {
+			name, isPHP := strings.CutSuffix(entry.Name(), PHPExt)
+			if isPHP && !entry.IsDir() {
+				out = append(out, name)
+			}
 		}
 	}
 
-	return out, nil
+	if len(missing) == len(dirs) {
+		return nil, fmt.Errorf("list config files: %w", errors.Join(missing...))
+	}
+
+	slices.Sort(out)
+
+	return slices.Compact(out), nil
 }
 
 // evalScalar evaluates literal scalar nodes, returning ok=false for non-scalars.

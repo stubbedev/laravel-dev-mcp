@@ -36,7 +36,7 @@ func modelScanRoots() []string {
 // modelSkipDir reports directories never descended when scanning for models.
 func modelSkipDir(name string) bool {
 	switch name {
-	case "vendor", "node_modules", ".git", laravelStorageDir, "bootstrap", "tests":
+	case laravelVendorDir, "node_modules", ".git", laravelStorageDir, "bootstrap", "tests":
 		return true
 	default:
 		return false
@@ -109,7 +109,7 @@ func (p *Project) Models() []Model {
 				return nil
 			}
 
-			if strings.HasSuffix(path, phpExt) && looksLikeModelFile(path) {
+			if strings.HasSuffix(path, PHPExt) && looksLikeModelFile(path) {
 				out = append(out, p.modelsInFile(eval, path)...)
 			}
 
