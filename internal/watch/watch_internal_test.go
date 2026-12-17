@@ -50,12 +50,6 @@ func startWatcher(t *testing.T, opts Options) *watcher {
 	return started
 }
 
-func unexpectedNotice(t *testing.T) func(Notice) {
-	t.Helper()
-
-	return func(notice Notice) { t.Errorf("unexpected notice: %s", notice) }
-}
-
 func appOptions(t *testing.T, root string, debounce time.Duration, exclude ...string) Options {
 	t.Helper()
 
@@ -64,7 +58,6 @@ func appOptions(t *testing.T, root string, debounce time.Duration, exclude ...st
 		Include:  []string{appDir},
 		Exclude:  exclude,
 		Debounce: debounce,
-		Notify:   unexpectedNotice(t),
 	}
 }
 
@@ -107,12 +100,6 @@ func assertQuiet(t *testing.T, batches <-chan Batch, wait time.Duration) {
 		t.Errorf("unexpected batch %q (err %v)", batch.Paths, batch.Err)
 	case <-time.After(wait):
 	}
-}
-
-func watchesUnder(watched *watcher, dir string) []string {
-	return slices.DeleteFunc(watched.fs.WatchList(), func(name string) bool {
-		return name != dir && !strings.HasPrefix(name, dir+string(filepath.Separator))
-	})
 }
 
 func TestFileLifecycleIsReported(t *testing.T) {
@@ -182,17 +169,12 @@ func TestBurstIsOneBatch(t *testing.T) {
 	assertQuiet(t, watched.out, 3*debounce)
 }
 
-func TestNewDirectoriesAreWatchedAndExcludesAreNot(t *testing.T) {
+func TestNewDirectoriesAreReportedAndExcludesAreNot(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	mkdir(t, root, "app/cache/sub")
-	excluded := filepath.Join(root, appDir, "cache")
 	watched := startWatcher(t, appOptions(t, root, testDebounce, "app/cache", "*.log"))
-
-	if got := watchesUnder(watched, excluded); len(got) != 0 {
-		t.Fatalf("excluded directory holds watches at start: %q", got)
-	}
 
 	writeFile(t, root, "app/new/deep/x.php")
 	writeFile(t, root, "app/new/debug.log")
@@ -207,29 +189,17 @@ func TestNewDirectoriesAreWatchedAndExcludesAreNot(t *testing.T) {
 		}
 	}
 
-	if got := watchesUnder(watched, excluded); len(got) != 0 {
-		t.Errorf("excluded directory holds watches: %q", got)
-	}
-
-	deep := filepath.Join(root, appDir, "new", "deep")
-	if !slices.Contains(watched.fs.WatchList(), deep) {
-		t.Errorf("new directory %s holds no watch; watches: %q", deep, watched.fs.WatchList())
-	}
+	writeFile(t, root, "app/new/deep/later.php")
+	receiveAll(t, watched.out, "app/new/deep/later.php")
 }
 
-func TestRemovedDirectoriesDropTheirWatches(t *testing.T) {
+func TestMovedAwayDirectoriesStopReporting(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	deleted := mkdir(t, root, "app/deleted/sub")
 	moved := mkdir(t, root, "app/moved/sub")
 	watched := startWatcher(t, appOptions(t, root, testDebounce))
-
-	for _, dir := range []string{deleted, moved} {
-		if !slices.Contains(watched.fs.WatchList(), dir) {
-			t.Fatalf("%s holds no watch at start", dir)
-		}
-	}
 
 	err := os.RemoveAll(filepath.Dir(deleted))
 	if err != nil {
@@ -243,9 +213,12 @@ func TestRemovedDirectoriesDropTheirWatches(t *testing.T) {
 
 	receiveAll(t, watched.out, "app/deleted", "app/moved")
 
-	for _, dir := range []string{filepath.Dir(deleted), filepath.Dir(moved), filepath.Join(root, "outside")} {
-		if got := watchesUnder(watched, dir); len(got) != 0 {
-			t.Errorf("%s still holds watches: %q", dir, got)
+	writeFile(t, root, "outside/sub/stray.php")
+	writeFile(t, root, "app/sentinel.php")
+
+	for _, path := range receiveAll(t, watched.out, "app/sentinel.php") {
+		if strings.HasPrefix(path, "outside") || strings.HasPrefix(path, "app/moved") {
+			t.Errorf("a path moved out of the watched tree is reported: %q", path)
 		}
 	}
 }
@@ -259,7 +232,6 @@ func TestMissingIncludesArePickedUp(t *testing.T) {
 		Include:  []string{"lang", viewsDir, laravel.DotEnv},
 		Exclude:  nil,
 		Debounce: testDebounce,
-		Notify:   unexpectedNotice(t),
 	})
 
 	writeFile(t, root, "README.md")

@@ -133,3 +133,15 @@ func (r rules) reported(rel string) bool {
 func (r rules) watchedDir(rel string) bool {
 	return !r.excluded(rel) && (r.included(rel) || r.leadsToInclude(rel))
 }
+
+// affected are the reported paths a change somewhere below rel may have
+// touched: rel when it is reported, else the includes below it.
+func (r rules) affected(rel string) []string {
+	if r.reported(rel) {
+		return []string{rel}
+	}
+
+	return slices.DeleteFunc(slices.Clone(r.include), func(include string) bool {
+		return rel != rootRel && !within(include, rel) || r.excluded(include)
+	})
+}

@@ -1,21 +1,19 @@
 // Package watch reports changes below an app root as debounced batches,
 // watching included directories recursively through the platform's native
-// notification API (inotify, kqueue).
+// notification API: one inotify watch per directory on Linux, one FSEvents
+// stream for the whole root on macOS.
 package watch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
-
-	"github.com/fsnotify/fsnotify"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
@@ -25,7 +23,6 @@ const defaultDebounce = 150 * time.Millisecond
 var (
 	errEventsClosed     = errors.New("watch: event stream closed")
 	errNegativeDebounce = errors.New("watch: negative debounce")
-	errNoNotify         = errors.New("watch: no notice receiver")
 	errNoRoot           = errors.New("watch: no root")
 	errRootNotDir       = errors.New("watch: root is not a directory")
 )
@@ -42,13 +39,10 @@ type Options struct {
 	Exclude []string
 	// Debounce is the quiet period that ends a batch; zero means 150ms.
 	Debounce time.Duration
-	// Notify receives a Notice once when watching goes over its descriptor
-	// budget and falls back to rescanning directories. It is required.
-	Notify func(Notice)
 }
 
 // LaravelDefaults holds the include and exclude lists for a Laravel app; set
-// Root and Notify before passing it to Start.
+// Root before passing it to Start.
 //
 //nolint:gochecknoglobals // the one shared definition of the Laravel watch set, shown in help
 var LaravelDefaults = Options{
@@ -68,7 +62,6 @@ var LaravelDefaults = Options{
 		"bootstrap/cache", "storage", "vendor", "node_modules", "public", ".git", "*.log", "*.swp", "*~",
 	},
 	Debounce: defaultDebounce,
-	Notify:   nil,
 }
 
 // Batch is the set of paths that changed until Debounce passed without
@@ -94,12 +87,23 @@ type settings struct {
 	debounce time.Duration
 }
 
+// source reports the changes below the root through the platform's
+// notification API.
+type source interface {
+	// Changes delivers the changed paths the rules report, relative to the
+	// root and slash separated. It is closed once the source fails or is
+	// closed.
+	Changes() <-chan []string
+	// Err is why Changes closed: nil after Close.
+	Err() error
+	Close() error
+}
+
 type watcher struct {
 	settings
 
-	fs   notifier
-	dirs map[string]struct{}
-	out  chan Batch
+	source source
+	out    chan Batch
 }
 
 // pending collects the paths changed since the last batch and times the
@@ -114,7 +118,8 @@ type pending struct {
 // Start watches opts.Root until ctx is done and sends a Batch for every burst
 // of changes. A batch the consumer has not received yet absorbs later
 // changes, so no change is lost while the consumer is busy. The channel is
-// closed when ctx is done or after a batch carrying Err.
+// closed when ctx is done or after a batch carrying Err. Every directory is
+// watched once Start returns.
 func Start(ctx context.Context, opts Options) (<-chan Batch, error) {
 	started, err := newWatcher(ctx, opts)
 	if err != nil {
@@ -130,12 +135,16 @@ func newWatcher(ctx context.Context, opts Options) (*watcher, error) {
 		return nil, err
 	}
 
-	notices, err := newNotifier(opts.Notify)
+	changes, err := openSource(parsed)
 	if err != nil {
-		return nil, watchError("start watching", parsed.root, err)
+		return nil, err
 	}
 
-	return startWatching(ctx, parsed, notices)
+	started := &watcher{settings: parsed, source: changes, out: make(chan Batch, 1)}
+
+	go started.run(ctx)
+
+	return started, nil
 }
 
 func parseOptions(opts Options) (settings, error) {
@@ -154,29 +163,7 @@ func parseOptions(opts Options) (settings, error) {
 		return settings{}, err
 	}
 
-	if opts.Notify == nil {
-		return settings{}, errNoNotify
-	}
-
 	return settings{root: root, rules: parsed, debounce: debounce}, nil
-}
-
-func startWatching(ctx context.Context, parsed settings, notices notifier) (*watcher, error) {
-	started := &watcher{
-		settings: parsed,
-		fs:       notices,
-		dirs:     make(map[string]struct{}),
-		out:      make(chan Batch, 1),
-	}
-
-	_, err := started.watchTree(parsed.root)
-	if err != nil {
-		return nil, errors.Join(err, notices.Close())
-	}
-
-	go started.run(ctx)
-
-	return started, nil
 }
 
 func debounceOf(debounce time.Duration) (time.Duration, error) {
@@ -200,6 +187,11 @@ func rootOf(root string) (string, error) {
 		return "", fmt.Errorf("watch: resolve root %q: %w", root, err)
 	}
 
+	abs, err = filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("watch: root: %w", err)
+	}
+
 	info, err := os.Stat(abs)
 	if err != nil {
 		return "", fmt.Errorf("watch: root: %w", err)
@@ -217,7 +209,7 @@ func (w *watcher) run(ctx context.Context) {
 
 	paths, err := w.watchEvents(ctx)
 
-	err = errors.Join(err, w.fs.Close())
+	err = errors.Join(err, w.source.Close())
 	if err != nil {
 		deliver(w.out, Batch{Paths: paths, Err: err})
 	}
@@ -231,23 +223,12 @@ func (w *watcher) watchEvents(ctx context.Context) ([]string, error) {
 		select {
 		case <-ctx.Done():
 			return nil, nil
-		case event, ok := <-w.fs.Events():
+		case paths, ok := <-w.source.Changes():
 			if !ok {
-				return changed.sorted(), errEventsClosed
-			}
-
-			paths, err := w.handle(event)
-			if err != nil {
-				return changed.sorted(), err
+				return changed.sorted(), cmp.Or(w.source.Err(), errEventsClosed)
 			}
 
 			changed.add(paths)
-		case err, ok := <-w.fs.Errors():
-			if !ok {
-				return changed.sorted(), errEventsClosed
-			}
-
-			return changed.sorted(), watchError("read events for", w.root, err)
 		case <-changed.fire:
 			deliver(w.out, changed.take())
 		}
@@ -311,161 +292,11 @@ func deliver(out chan Batch, batch Batch) {
 	out <- batch
 }
 
-func (w *watcher) handle(event fsnotify.Event) ([]string, error) {
-	if event.Op == fsnotify.Chmod {
-		return nil, nil
-	}
-
-	rel, err := w.rel(event.Name)
+func (s settings) rel(name string) (string, error) {
+	rel, err := filepath.Rel(s.root, name)
 	if err != nil {
-		return nil, err
-	}
-
-	var paths []string
-	if w.rules.reported(rel) {
-		paths = append(paths, rel)
-	}
-
-	err = w.forget(event)
-	if err != nil {
-		return nil, err
-	}
-
-	if !event.Has(fsnotify.Create) || !w.rules.watchedDir(rel) {
-		return paths, nil
-	}
-
-	found, err := w.watchCreated(event.Name)
-	if err != nil {
-		return nil, err
-	}
-
-	return append(paths, found...), nil
-}
-
-func (w *watcher) forget(event fsnotify.Event) error {
-	switch {
-	case event.Has(fsnotify.Rename):
-		return w.unwatch(event.Name)
-	case event.Has(fsnotify.Remove):
-		w.untrack(event.Name)
-	default:
-	}
-
-	return nil
-}
-
-func (w *watcher) watchCreated(name string) ([]string, error) {
-	info, err := os.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("watch: inspect created %s: %w", name, err)
-	}
-
-	if !info.IsDir() {
-		return nil, nil
-	}
-
-	return w.watchTree(name)
-}
-
-func (w *watcher) rel(name string) (string, error) {
-	rel, err := filepath.Rel(w.root, name)
-	if err != nil {
-		return "", fmt.Errorf("watch: relate %s to root %s: %w", name, w.root, err)
+		return "", fmt.Errorf("watch: relate %s to root %s: %w", name, s.root, err)
 	}
 
 	return filepath.ToSlash(rel), nil
-}
-
-func (w *watcher) watchTree(dir string) ([]string, error) {
-	var found []string
-
-	err := filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-
-		if err != nil {
-			return watchError("scan", name, err)
-		}
-
-		rel, err := w.rel(name)
-		if err != nil {
-			return err
-		}
-
-		if entry.IsDir() {
-			if !w.rules.watchedDir(rel) {
-				return filepath.SkipDir
-			}
-
-			err = w.add(name)
-			if err != nil {
-				return err
-			}
-		}
-
-		if name != dir && w.rules.reported(rel) {
-			found = append(found, rel)
-		}
-
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("watch: walk %s: %w", dir, err)
-	}
-
-	return found, nil
-}
-
-func (w *watcher) add(dir string) error {
-	err := w.fs.Add(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-
-	if err != nil {
-		return watchError("add watch on", dir, err)
-	}
-
-	w.dirs[dir] = struct{}{}
-
-	return nil
-}
-
-func (w *watcher) untrack(name string) []string {
-	if _, ok := w.dirs[name]; !ok {
-		return nil
-	}
-
-	prefix := name + string(filepath.Separator)
-
-	var gone []string
-
-	for dir := range w.dirs {
-		if dir == name || strings.HasPrefix(dir, prefix) {
-			gone = append(gone, dir)
-		}
-	}
-
-	for _, dir := range gone {
-		delete(w.dirs, dir)
-	}
-
-	return gone
-}
-
-func (w *watcher) unwatch(name string) error {
-	for _, dir := range w.untrack(name) {
-		err := w.fs.Remove(dir)
-		if err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
-			return watchError("remove watch on", dir, err)
-		}
-	}
-
-	return nil
 }

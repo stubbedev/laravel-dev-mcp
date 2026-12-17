@@ -119,7 +119,7 @@ Tools: `app_info`, `doctor`, `routes`, `config`, `models`, `logs`, `artisan`,
 - [Queue drivers and Redis](docs/queue.md): beanstalkd, SQS, Horizon, failover, clustering, keyspace wake, fixed workers
 - [MCP server](docs/mcp.md): transports, every tool, PHP parsing limits
 - [laraveld.yaml and environment variables](docs/configuration.md)
-- [Watch limits](docs/watch.md): inotify and macOS kqueue budgets
+- [Watching](docs/watch.md): inotify on Linux, FSEvents on macOS, and their limits
 - [Scripting, JSON events and process managers](docs/scripting.md): Procfile, systemd, on-demand start
 - [Development](docs/development.md): `just check`, Nix flake, CI, releases
 - [CLI reference](docs/cli.md): every command and flag, exit codes, schema

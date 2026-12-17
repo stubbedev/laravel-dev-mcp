@@ -26,7 +26,7 @@ linters:
             - github.com/stubbedev/laraveld
             - github.com/VKCOM/php-parser
             - github.com/aws/aws-sdk-go-v2
-            - github.com/fsnotify/fsnotify
+            - github.com/ebitengine/purego
             - github.com/go-sql-driver/mysql
             - github.com/google/jsonschema-go
             - github.com/jackc/pgx/v5

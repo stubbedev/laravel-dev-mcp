@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
-
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
@@ -73,7 +71,7 @@ func TestStartRejectsInvalidOptions(t *testing.T) {
 	root := t.TempDir()
 	file := writeFile(t, root, "file")
 	include := func(paths ...string) Options {
-		return Options{Root: root, Include: paths, Exclude: nil, Debounce: 0, Notify: unexpectedNotice(t)}
+		return Options{Root: root, Include: paths, Exclude: nil, Debounce: 0}
 	}
 
 	cases := []struct {
@@ -92,11 +90,6 @@ func TestStartRejectsInvalidOptions(t *testing.T) {
 		{name: "bare star", opts: appOptions(t, root, 0, "*"), want: errSuffixPattern},
 		{name: "star path", opts: appOptions(t, root, 0, "*a/b"), want: errSuffixPattern},
 		{name: "negative debounce", opts: appOptions(t, root, -time.Second), want: errNegativeDebounce},
-		{
-			name: "no notify",
-			opts: Options{Root: root, Include: []string{appDir}, Exclude: nil, Debounce: 0, Notify: nil},
-			want: errNoNotify,
-		},
 	}
 
 	for _, test := range cases {
@@ -120,7 +113,7 @@ func TestWatchErrorNamesTheLimit(t *testing.T) {
 	}{
 		{cause: syscall.ENOSPC, hint: "fs.inotify.max_user_watches"},
 		{cause: syscall.EMFILE, hint: "ulimit -n"},
-		{cause: fsnotify.ErrEventOverflow, hint: "fs.inotify.max_queued_events"},
+		{cause: errQueueOverflow, hint: "fs.inotify.max_queued_events"},
 	}
 
 	for _, limit := range cases {
@@ -148,5 +141,31 @@ func TestBatchMerge(t *testing.T) {
 
 	if !errors.Is(got.Err, second.Err) {
 		t.Errorf("merge Err = %v, want %v", got.Err, second.Err)
+	}
+}
+
+func TestAffectedNamesTheReportedPathsBelowADirectory(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := parseRules([]string{appDir, viewsDir, laravel.DotEnv}, []string{"app/cache"})
+	if err != nil {
+		t.Fatalf("parseRules = %v", err)
+	}
+
+	cases := []struct {
+		rel  string
+		want []string
+	}{
+		{rel: rootRel, want: []string{appDir, viewsDir, laravel.DotEnv}},
+		{rel: "resources", want: []string{viewsDir}},
+		{rel: "app/Http", want: []string{"app/Http"}},
+		{rel: "app/cache", want: []string{}},
+		{rel: "public", want: []string{}},
+	}
+
+	for _, test := range cases {
+		if got := parsed.affected(test.rel); !slices.Equal(got, test.want) {
+			t.Errorf("affected(%q) = %q, want %q", test.rel, got, test.want)
+		}
 	}
 }
