@@ -40,6 +40,7 @@ type Server struct {
 	subs       map[net.Conn][]string
 	config     map[string]string
 	refuseSet  bool
+	refuseInfo bool
 	roundTrips int
 	cluster    *clusterState
 	node       int
@@ -84,7 +85,6 @@ const (
 	keyRangeArgs   = 3
 	limitArgs      = 3
 	replyExecAbort = "-EXECABORT Transaction discarded because of previous errors." + crlf
-	replyNoPerm    = "-NOPERM this user has no permissions to run the 'config|set' command" + crlf
 	exclusivePre   = "("
 	syntaxError    = "syntax error"
 	dbOutOfRange   = "DB index is out of range"
@@ -197,6 +197,7 @@ func serveOn(tb testing.TB, listener net.Listener, cluster *clusterState, node i
 		subs:       map[net.Conn][]string{},
 		config:     map[string]string{resp.NotifyKeyspaceEvents: ""},
 		refuseSet:  false,
+		refuseInfo: false,
 		roundTrips: 0,
 		cluster:    cluster,
 		node:       node,
@@ -375,6 +376,15 @@ func (s *Server) RefuseConfigSet() {
 	defer s.mu.Unlock()
 
 	s.refuseSet = true
+}
+
+// RefuseInfo makes every later INFO fail with a permission error, as an ACL
+// would.
+func (s *Server) RefuseInfo() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.refuseInfo = true
 }
 
 // DB is database index, which the methods of Server act on for 0; it panics
@@ -807,6 +817,10 @@ func (d *database) zcount(args []string) string {
 }
 
 func (d *database) info(args []string) string {
+	if d.srv.refuseInfo {
+		return noPerm("info")
+	}
+
 	if !strings.EqualFold(args[0], resp.InfoServer) {
 		return errReply(syntaxError)
 	}
@@ -825,7 +839,7 @@ func (d *database) configCmd(args []string) string {
 		return array(bulk(params[0]), bulk(value))
 	case sub == resp.ConfigSet && len(params) == keyValueArgs:
 		if d.srv.refuseSet {
-			return replyNoPerm
+			return noPerm("config|set")
 		}
 
 		value, valid := settingValue(params[0], params[1])
@@ -992,6 +1006,10 @@ func integer(n int) string { return ":" + strconv.Itoa(n) + crlf }
 func bulk(s string) string { return "$" + strconv.Itoa(len(s)) + crlf + s + crlf }
 
 func errReply(message string) string { return "-ERR " + message + crlf }
+
+func noPerm(command string) string {
+	return "-NOPERM this user has no permissions to run the '" + command + "' command" + crlf
+}
 
 // readCommand reads one client command: an array of bulk strings.
 func readCommand(reader *bufio.Reader) ([]string, error) {

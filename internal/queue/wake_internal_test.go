@@ -378,6 +378,17 @@ func TestWakeUnavailableWhenConfigSetIsRefused(t *testing.T) {
 	run.wantUnavailable(t)
 }
 
+func TestWakeUnavailableWhenInfoIsRefused(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	srv.RefuseInfo()
+
+	run := startWake(t, srv.Addr(), clock.System{})
+	run.wantUnavailable(t)
+	wantKeyspaceEvents(t, srv, "")
+}
+
 func (r wakeRun) wantUnavailable(t *testing.T) {
 	t.Helper()
 
@@ -387,7 +398,7 @@ func (r wakeRun) wantUnavailable(t *testing.T) {
 	case err = <-r.done:
 		r.done <- err
 	case <-time.After(testWait):
-		t.Fatal("Run kept going after CONFIG SET was refused")
+		t.Fatal("Run kept going after a command it needs was refused")
 	}
 
 	if !errors.Is(err, ErrWakeUnavailable) {
