@@ -132,11 +132,11 @@ func TestWakePushWakesItsQueueAfterTheWindow(t *testing.T) {
 	run := subscribed(t, srv, timers)
 
 	srv.RPush(redisList(testQueue), "job")
-	timers.Next(t, wakeCoalesce).Fire()
+	timers.Next(t, WakeCoalesce).Fire()
 	run.wantWake(t, []string{testQueue})
 
 	srv.ZAdd(redisList(testHashTagged)+redisDelayedSuffix, at(60), "later")
-	timers.Next(t, wakeCoalesce).Fire()
+	timers.Next(t, WakeCoalesce).Fire()
 	run.wantWake(t, []string{testHashTagged})
 }
 
@@ -156,7 +156,7 @@ func TestWakeIgnoresUnwatchedKeysAndEvents(t *testing.T) {
 	srv.Del(redisList(testQueue) + redisDelayedSuffix)
 	srv.RPush(redisList(testHashTagged), "job")
 
-	timers.Next(t, wakeCoalesce).Fire()
+	timers.Next(t, WakeCoalesce).Fire()
 	run.wantWake(t, []string{testHashTagged})
 }
 
@@ -171,7 +171,7 @@ func TestWakeCoalescesABurst(t *testing.T) {
 	}
 
 	run.wantWake(t, []string{testQueue})
-	run.wantNoWake(t, 2*wakeCoalesce)
+	run.wantNoWake(t, 2*WakeCoalesce)
 }
 
 func TestWakeUnavailableWhenConfigSetIsRefused(t *testing.T) {
@@ -236,10 +236,10 @@ func TestWakeResubscribesAndWakesEveryQueueOnce(t *testing.T) {
 
 	timers.Next(t, clock.Backoff(1)).Fire()
 	run.wantWake(t, watchedQueues())
-	run.wantNoWake(t, wakeCoalesce)
+	run.wantNoWake(t, WakeCoalesce)
 
 	srv.RPush(redisList(testQueue), "job")
-	timers.Next(t, wakeCoalesce).Fire()
+	timers.Next(t, WakeCoalesce).Fire()
 	run.wantWake(t, []string{testQueue})
 }
 

@@ -39,6 +39,7 @@ const (
 	settingWordSep = "_"
 	flagWordSep    = "-"
 	adHocUsage     = "ad-hoc group: "
+	wakeLost       = "watch redis for pushes"
 )
 
 var (
@@ -372,7 +373,7 @@ func (o *queueOutput) probeFailed(err error) { o.reportChanged(&o.probe, err) }
 func (o *queueOutput) probeRecovered() { o.forget(&o.probe) }
 
 func (o *queueOutput) wakeLost(err error) {
-	o.reportChanged(&o.wake, fmt.Errorf("watch redis for pushes: %w", err))
+	o.reportChanged(&o.wake, fmt.Errorf("%s: %w", wakeLost, err))
 }
 
 func (o *queueOutput) wakeRecovered() { o.forget(&o.wake) }

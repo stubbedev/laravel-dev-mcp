@@ -63,6 +63,16 @@ func startRunWith(t *testing.T, environ map[string]string, args ...string) *live
 	return startLive(t, environ, func(ctx context.Context, process host) int { return run(ctx, args, process) })
 }
 
+func startRunOn(t *testing.T, clk clock.Clock, environ map[string]string, args ...string) *liveRun {
+	t.Helper()
+
+	return startLive(t, environ, func(ctx context.Context, process host) int {
+		process.clock = clk
+
+		return run(ctx, args, process)
+	})
+}
+
 func startLive(t *testing.T, environ map[string]string, main func(context.Context, host) int) *liveRun {
 	t.Helper()
 
@@ -265,12 +275,8 @@ func TestRunWithoutWatchingGivesUpAndExitsOne(t *testing.T) {
 	t.Parallel()
 
 	fake := clocktest.New(time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC))
-	args := []string{"-C", watchedApp(t), runName, "--" + noWatchFlag, "--", "sh", "-c", "echo crashing >&2; exit 3"}
-	live := startLive(t, map[string]string{pathVar: os.Getenv(pathVar)}, func(ctx context.Context, process host) int {
-		process.clock = fake
-
-		return run(ctx, args, process)
-	})
+	live := startRunOn(t, fake, map[string]string{pathVar: os.Getenv(pathVar)}, "-C", watchedApp(t), runName,
+		"--"+noWatchFlag, "--", "sh", "-c", "echo crashing >&2; exit 3")
 
 	for crash := 1; crash < supervise.MaxCrashes; crash++ {
 		fake.Next(t, clock.Backoff(crash)).Fire()

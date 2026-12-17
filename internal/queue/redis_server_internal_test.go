@@ -225,7 +225,7 @@ func TestRedisServerWakeTurnsNotificationsOnAndSeesLaravelPushes(t *testing.T) {
 
 	server.pop(t, testQueue, 90)
 	server.push(t, testOtherQueue)
-	run.wantNoWake(t, 2*wakeCoalesce)
+	run.wantNoWake(t, 2*WakeCoalesce)
 }
 
 //nolint:paralleltest // sets the server-wide notify-keyspace-events and ACL users

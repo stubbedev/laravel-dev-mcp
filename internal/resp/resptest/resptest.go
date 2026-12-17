@@ -173,6 +173,20 @@ func (s *Server) RoundTrips() int {
 	return s.roundTrips
 }
 
+// Subscriptions counts the channel patterns the server's clients are
+// subscribed to.
+func (s *Server) Subscriptions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	count := 0
+	for _, patterns := range s.subs {
+		count += len(patterns)
+	}
+
+	return count
+}
+
 // DropConnections closes every open client connection, as a restarted server
 // would.
 func (s *Server) DropConnections() {

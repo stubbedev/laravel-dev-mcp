@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -23,6 +22,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/testfs"
+	"github.com/stubbedev/laraveld/internal/testwait"
 )
 
 const (
@@ -37,6 +37,7 @@ const (
 	testWorkerEcho  = `echo "$LARAVELD $*"; exec sleep 300`
 	testWorkerName  = "worker"
 	testRedisConfig = "redis"
+	testBurst       = 3
 )
 
 type queueEvent struct {
@@ -417,19 +418,7 @@ func TestQueueStartsAWorkerWhenADelayedJobFallsDue(t *testing.T) {
 
 	srv.ZAdd(testRedisDelay, float64(due.Unix()), "{}")
 
-	live := startLive(t, map[string]string{pathVar: os.Getenv(pathVar)}, func(ctx context.Context, process host) int {
-		env := newEnv(process)
-		env.dir, env.json = root, true
-
-		err := runQueueOn(ctx, env, fake)
-		if err != nil {
-			t.Errorf("queue part: %v", err)
-
-			return exitFailure
-		}
-
-		return exitOK
-	})
+	live := startQueueOn(t, fake, root)
 
 	idle := live.untilStatus(func(e queueEvent) bool { return e.Delayed == 1 })
 	if idle[queue.EventWorkerStarted] != 0 {
@@ -449,30 +438,76 @@ func TestQueueStartsAWorkerWhenADelayedJobFallsDue(t *testing.T) {
 	}
 }
 
-func runQueueOn(ctx context.Context, env *Env, clk clock.Clock) error {
-	app, err := env.loadApp()
-	if err != nil {
-		return err
+func startQueueOn(t *testing.T, fake *clocktest.Fake, root string) *liveRun {
+	t.Helper()
+
+	return startRunOn(t, fake, map[string]string{pathVar: os.Getenv(pathVar)}, "-C", root, jsonArg, queueName,
+		adHocGroup, "--"+noWatchFlag, testGrace)
+}
+
+func awaitSubscribed(t *testing.T, srv *resptest.Server) {
+	t.Helper()
+
+	testwait.Untilf(t, func() bool { return srv.Subscriptions() > 0 }, "the queue part subscribes to pushes")
+}
+
+func TestQueueCoalescesPushesIntoOneWakeOnTheClock(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	fake := clocktest.New(time.Unix(testEpoch, 0).UTC())
+	live := startQueueOn(t, fake, queueAppPolling(t, srv.Port(), testLongPoll))
+
+	live.untilStatus(func(e queueEvent) bool { return *e.Workers == 0 })
+	awaitSubscribed(t, srv)
+
+	for range testBurst {
+		srv.RPush(testRedisList, "{}")
 	}
 
-	cfg, err := app.queueConfig()
-	if err != nil {
-		return err
+	fake.AwaitEarliest(t, fake.Now().Add(queue.WakeCoalesce))
+	fake.Advance(queue.WakeCoalesce)
+
+	var first queueEvent
+
+	woken := live.untilStatus(func(e queueEvent) bool {
+		first = e
+
+		return e.Pending > 0
+	})
+	if first.Pending != testBurst || woken[queue.EventWorkerStarted] != 1 {
+		t.Fatalf("first status after the pushes reads %d pending with events %v; want the burst of %d in one wake "+
+			"starting one worker", first.Pending, woken, testBurst)
 	}
 
-	groups, err := selectGroups([]string{adHocGroup}, cfg)
-	if err != nil {
-		return err
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
+	}
+}
+
+func TestQueueWakesAgainAfterTheSubscriptionIsLostAndTheBackoffPasses(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	fake := clocktest.New(time.Unix(testEpoch, 0).UTC())
+	live := startQueueOn(t, fake, queueAppPolling(t, srv.Port(), testLongPoll))
+
+	live.untilStatus(func(e queueEvent) bool { return *e.Workers == 0 })
+	awaitSubscribed(t, srv)
+
+	srv.DropConnections()
+	awaitStderr(t, live, wakeLost)
+	fake.AwaitEarliest(t, fake.Now().Add(clock.Backoff(1)))
+
+	srv.RPush(testRedisList, "{}")
+	fake.Advance(clock.Backoff(1))
+
+	woken := live.untilStatus(func(e queueEvent) bool { return e.Pending == 1 })
+	if woken[queue.EventWorkerStarted] != 1 {
+		t.Fatalf("events once the subscription is back: %v, want one worker started", woken)
 	}
 
-	plan, err := planQueue(env, app, cfg, queueRequest{connection: "", groups: groups, grace: time.Second, wake: true})
-	if err != nil {
-		return err
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
-
-	plan.clock = clk
-
-	out := env.Output()
-
-	return plan.part().run(ctx, func(string) Output { return out }, stack.Feed{Changes: nil, Restarts: nil})
 }

@@ -18,8 +18,10 @@ const (
 	// WakeIdlePoll is how often an idle group reads its backlog while a Wake
 	// watches its queues. The poll stays as a safety net for pushes made
 	// while the subscription was down.
-	WakeIdlePoll  = 30 * time.Second
-	wakeCoalesce  = 200 * time.Millisecond
+	WakeIdlePoll = 30 * time.Second
+	// WakeCoalesce is how long a Wake collects pushes before it delivers
+	// them as one wake.
+	WakeCoalesce  = 200 * time.Millisecond
 	classFlags    = resp.EventsList + resp.EventsZSet
 	configPairLen = 2
 	// channelsPerQueue are a queue's list and its delayed set.
@@ -207,7 +209,7 @@ func (p *pushWindow) note(queue int, clk clock.Clock) {
 	p.pushed[queue] = true
 
 	if p.fire == nil {
-		p.fire, p.stop = clk.Timer(wakeCoalesce)
+		p.fire, p.stop = clk.Timer(WakeCoalesce)
 	}
 }
 

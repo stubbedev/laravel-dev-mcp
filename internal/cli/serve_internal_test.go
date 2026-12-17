@@ -355,11 +355,7 @@ func TestServeStampsEventsAndItsStartWithTheHostClock(t *testing.T) {
 
 	start := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
 	fake := clocktest.New(start)
-	live := startLive(t, app.environ, func(ctx context.Context, process host) int {
-		process.clock = fake
-
-		return run(ctx, []string{"-C", app.root, jsonArg, serveName}, process)
-	})
+	live := startRunOn(t, fake, app.environ, "-C", app.root, jsonArg, serveName)
 
 	if started := requireStarted(t, live, serveName); !started.At.Equal(start) {
 		t.Fatalf("started at %s, want the host clock's %s", started.At, start)
