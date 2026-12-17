@@ -176,7 +176,7 @@ func processPart(env *Env, app loadedApp, name string, process devconfig.Process
 		}
 
 		state.Host, state.Port = serve.DefaultHost, port
-		state.URL = serve.HTTPScheme + state.Address()
+		state.URL = cmp.Or(process.ExpandedURL(state.Host, port), serve.HTTPScheme+state.Address())
 	}
 
 	return env.listening(app, state, process.Lazy).part(func(server serve.Listen) partRunner {

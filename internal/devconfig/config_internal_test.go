@@ -79,6 +79,7 @@ func TestProcessExpandedReplacesHostAndPort(t *testing.T) {
 		Port:    3000,
 		PortEnv: "",
 		Lazy:    true,
+		URL:     "",
 	}
 
 	run, env := process.Expanded("127.0.0.1", 41234)

@@ -62,7 +62,7 @@ func planApp(t *testing.T, files laraveltest.Files, cfg devconfig.Config, only, 
 
 func withProcess(cfg devconfig.Config, name string, run ...string) devconfig.Config {
 	cfg.Processes = map[string]devconfig.Process{
-		name: {Run: run, Watch: true, Cwd: "", Env: nil, Port: 0, PortEnv: "", Lazy: false},
+		name: {Run: run, Watch: true, Cwd: "", Env: nil, Port: 0, PortEnv: "", Lazy: false, URL: ""},
 	}
 
 	return cfg
@@ -188,17 +188,8 @@ func TestPlanDetails(t *testing.T) {
 		builtIn(ServeName, Serve),
 		{Name: QueuePartName(mailGroup), Kind: Queue, Watch: true, Group: mailGroup, Process: noProcess(), WS: noWS()},
 		processPart(ViteName, devconfig.Process{
-			Run: devconfig.Command{
-				"pnpm",
-				"run",
-				"dev",
-			},
-			Watch:   false,
-			Cwd:     "",
-			Env:     nil,
-			Port:    0,
-			PortEnv: "",
-			Lazy:    false,
+			Run: devconfig.Command{"pnpm", "run", "dev"}, Watch: false, Cwd: "", Env: nil,
+			Port: 0, PortEnv: "", Lazy: false, URL: "",
 		}),
 	}
 

@@ -98,7 +98,10 @@ processes:
 serve and ws keep the port they resolve without laziness. A process needs
 `port` (1-65535) or `port_env` to be lazy. `port_env` names a key of the
 app's `.env` (or environment) holding the port, so each checkout of an app
-can listen on its own; `port` is its default when the key is unset; `{host}` and `{port}` in its `run` and `env`
+can listen on its own; `port` is its default when the key is unset. `url`
+is what `status` shows and `up --open` opens, `{host}` and `{port}` being the
+public ones (such as `https://app.test:{port}/` for a dev server behind TLS);
+without it the URL is `http://127.0.0.1:<port>`; `{host}` and `{port}` in its `run` and `env`
 values are replaced, and it gets the port in `$PORT`, which is the loopback
 port when lazy. Without `port`, a process may not use `{host}` or `{port}`.
 `serve.lazy` needs a server process, so it is an error with only

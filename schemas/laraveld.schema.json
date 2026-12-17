@@ -312,6 +312,10 @@
           "lazy": {
             "type": "boolean",
             "description": "Start the process on its first connection, stop it after idle."
+          },
+          "url": {
+            "type": "string",
+            "description": "The URL status shows and up --open opens; {host} and {port} are the public ones."
           }
         },
         "required": [

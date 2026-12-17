@@ -13,6 +13,7 @@ import (
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/lazy"
+	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/supervise"
@@ -162,7 +163,16 @@ func TestProcessPortReadsItsEnvKeyWithPortAsTheDefault(t *testing.T) {
 	env := map[string]string{"WEB_PORT": "3007", "BAD_PORT": "x"}
 	lookup := func(key string) string { return env[key] }
 	process := func(port devconfig.Port, key string) devconfig.Process {
-		return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil, Port: port, PortEnv: key, Lazy: true}
+		return devconfig.Process{
+			Run:     nil,
+			Watch:   false,
+			Cwd:     "",
+			Env:     nil,
+			Port:    port,
+			PortEnv: key,
+			Lazy:    true,
+			URL:     "",
+		}
 	}
 
 	for _, test := range []struct {
@@ -181,6 +191,23 @@ func TestProcessPortReadsItsEnvKeyWithPortAsTheDefault(t *testing.T) {
 		if got != test.want || !errors.Is(err, test.wantErr) {
 			t.Errorf("%s: port %d, %v; want %d, %v", test.name, got, err, test.want, test.wantErr)
 		}
+	}
+}
+
+func TestAProcessURLIsItsUrlOnThePublicPort(t *testing.T) {
+	t.Parallel()
+
+	app := stackApp(t, plainLockJSON)
+
+	part, err := processPart(newEnv(testHost(t, false, app.environ, new(fakeServer).serve)), loadedApp{
+		root: app.root, cfg: devconfig.Defaults(), files: nil, groups: queue.DetectedGroups{}, php: nil,
+		project: nil, include: nil, env: func(string) string { return "" },
+	}, "web", devconfig.Process{
+		Run: devconfig.Command{"x"}, Watch: false, Cwd: "", Env: nil,
+		Port: 3007, PortEnv: "", Lazy: false, URL: "https://app.test:{port}/",
+	})
+	if err != nil || part.parts[0].URL != "https://app.test:3007/" {
+		t.Fatalf("url %q, %v; want https://app.test:3007/", part.parts[0].URL, err)
 	}
 }
 

@@ -443,6 +443,7 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `processes.<name>.port` | integer, at least 1, at most 65535 |  | The port the process listens on, also in $PORT; port or port\_env is required with lazy. |
 | `processes.<name>.port_env` | string |  | An .env key whose value is the port, with port as its default. |
 | `processes.<name>.run` | string or array of string (`laraveld-command`) |  | Required. The command to run; {host} and {port} are replaced. |
+| `processes.<name>.url` | string |  | The URL status shows and up --open opens; {host} and {port} are the public ones. |
 | `processes.<name>.watch` | boolean |  | Restart the process on change. |
 | `queue` | object |  | Queue workers, autoscaled per group. |
 | `queue.connection` | string | `""` | The queue connection; empty means the app's queue.default. |

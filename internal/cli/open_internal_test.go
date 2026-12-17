@@ -72,7 +72,7 @@ func openParts() []stack.Part {
 }
 
 func noProcessConfig() devconfig.Process {
-	return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil, Port: 0, PortEnv: "", Lazy: false}
+	return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil, Port: 0, PortEnv: "", Lazy: false, URL: ""}
 }
 
 func noWSChoice() ws.Choice {

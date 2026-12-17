@@ -76,6 +76,7 @@ const (
 
 var (
 	errLazyWithoutPort        = errors.New("lazy needs a port")
+	errURLWithoutPort         = errors.New("url needs a port")
 	errPlaceholderWithoutPort = errors.New(placeholderHost + " and " + placeholderPort + " need a port")
 )
 
@@ -128,6 +129,7 @@ type Process struct {
 	Port    Port              `json:"port,omitzero"     jsonschema:"The port the process listens on, also in $PORT; port or port_env is required with lazy."`
 	PortEnv string            `json:"port_env,omitzero" jsonschema:"An .env key whose value is the port, with port as its default."`
 	Lazy    bool              `json:"lazy,omitzero"     jsonschema:"Start the process on its first connection, stop it after idle."`
+	URL     string            `json:"url,omitzero"      jsonschema:"The URL status shows and up --open opens; {host} and {port} are the public ones."`
 }
 
 // Port is a TCP port, 1 to MaxPort; 0 is no port.
@@ -144,6 +146,12 @@ func (p Process) Expanded(host string, port int) (Command, []string) {
 	}
 
 	return p.Run.Expand(host, port), env
+}
+
+// ExpandedURL is the process's url with {host} and {port} replaced, empty
+// when it sets none.
+func (p Process) ExpandedURL(host string, port int) string {
+	return placeholders(host, port).Replace(p.URL)
 }
 
 // Defaults is the configuration of a project without laraveld.yaml.
@@ -198,6 +206,8 @@ func (p Process) checkPort() error {
 		return nil
 	case p.Lazy:
 		return errLazyWithoutPort
+	case p.URL != "":
+		return errURLWithoutPort
 	case slices.ContainsFunc(slices.Concat(p.Run, slices.Collect(maps.Values(p.Env))), hasPlaceholder):
 		return errPlaceholderWithoutPort
 	}

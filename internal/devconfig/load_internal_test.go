@@ -170,7 +170,16 @@ func TestLoadIssueExample(t *testing.T) {
 
 	want.Queue.Groups = map[string]Group{DefaultGroupName: defaultGroup, mediaGroup: media}
 	want.Processes = map[string]Process{
-		"vite": {Run: Command{"npm", "run", "dev"}, Watch: false, Cwd: "", Env: nil, Port: 0, PortEnv: "", Lazy: false},
+		"vite": {
+			Run:     Command{"npm", "run", "dev"},
+			Watch:   false,
+			Cwd:     "",
+			Env:     nil,
+			Port:    0,
+			PortEnv: "",
+			Lazy:    false,
+			URL:     "",
+		},
 		"scheduler": {
 			Run:     Command{"php", "artisan", "schedule:work"},
 			Watch:   true,
@@ -179,6 +188,7 @@ func TestLoadIssueExample(t *testing.T) {
 			Port:    0,
 			PortEnv: "",
 			Lazy:    false,
+			URL:     "",
 		},
 	}
 
@@ -386,7 +396,7 @@ func invalidKeys() []invalidFile {
 			"processes:\n  a/b:\n    run: x\n    restart: true\n",
 			"/processes/a~1b/restart",
 			`unknown key "restart"`,
-			"valid keys: cwd, env, lazy, port, port_env, run, watch",
+			"valid keys: cwd, env, lazy, port, port_env, run, url, watch",
 		),
 		invalid("missing required key", "processes:\n  vite:\n    watch: true\n", "/processes/vite", "run"),
 		invalid("not an object", "[]\n", "", `want "object"`),
@@ -424,6 +434,8 @@ func invalidValues() []invalidFile {
 		invalid("lazy process without a port", "processes:\n  a:\n    run: x\n    lazy: true\n", "/processes/a/port",
 			errLazyWithoutPort.Error()),
 		invalid("zero idle", "idle: 0s\n", idlePointer, errNotPositive.Error()),
+		invalid("url without a port", "processes:\n  a:\n    run: x\n    url: https://app.test:{port}/\n",
+			"/processes/a/port", errURLWithoutPort.Error()),
 		invalid("placeholder without a port", "processes:\n  a:\n    run: x\n    env:\n      P: \"{port}\"\n",
 			"/processes/a/port", errPlaceholderWithoutPort.Error()),
 		invalid("an infinite number", "serve:\n  workers: .inf\n", "/serve/workers", errNotFinite.Error()),
