@@ -50,7 +50,7 @@ func parseDotEnv(raw []byte) ([]dotEnvEntry, error) {
 	for _, line := range lines {
 		entry, err := parseDotEnvEntry(line.text)
 		if err != nil {
-			return nil, fmt.Errorf("parse dotenv line %d: %w", line.number, err)
+			return nil, fmt.Errorf("%w: line %d: %w", ErrInvalidEnvFile, line.number, err)
 		}
 
 		entries = append(entries, entry)

@@ -57,7 +57,7 @@ func (a app) project(t *testing.T) *laravel.Project {
 		testfs.Write(t, filepath.Join(root, caddyfile), "localhost\n")
 	}
 
-	return laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+	return laraveltest.New(t, root, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 }
 
 func (a app) lookPath(file string) (string, error) {

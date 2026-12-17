@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -69,21 +70,22 @@ type Options struct {
 	ProcessEnv func(string) (string, bool)
 }
 
-// Project is a Laravel application root. It holds no parsed state itself:
-// .env, composer.lock and config/*.php are read through its Cache, keyed by
-// absolute path, so Projects on different roots never share data and an
-// edited file is always re-read. A Project is immutable and safe for
+// Project is a Laravel application root and the environment Laravel loads for
+// it, read once by New. composer.lock and config/*.php are read through its
+// Cache, keyed by absolute path, so Projects on different roots never share
+// data and an edited file is re-read. A Project is immutable and safe for
 // concurrent use.
 type Project struct {
-	root       string
-	envName    string
-	php        []string
-	cache      *Cache
-	processEnv func(string) (string, bool)
+	root  string
+	php   []string
+	cache *Cache
+	env   environment
 }
 
-// New returns the Project for the app rooted at root.
-func New(root string, opts Options) *Project {
+// New returns the Project for the app rooted at root, with the environment
+// Laravel loads for opts.EnvName. An env file phpdotenv rejects, which fails
+// Laravel's boot, is an error wrapping ErrInvalidEnvFile.
+func New(root string, opts Options) (*Project, error) {
 	php := opts.PHP
 	if len(php) == 0 {
 		php = []string{DefaultPHPBin}
@@ -99,7 +101,16 @@ func New(root string, opts Options) *Project {
 		processEnv = noProcessEnv
 	}
 
-	return &Project{root: root, envName: opts.EnvName, php: php, cache: cache, processEnv: processEnv}
+	project := &Project{root: root, php: php, cache: cache, env: environment{process: processEnv, files: nil}}
+
+	files, err := project.envFiles(opts.EnvName)
+	if err != nil {
+		return nil, err
+	}
+
+	project.env.files = files
+
+	return project, nil
 }
 
 // noProcessEnv is a process environment that sets nothing.
@@ -161,7 +172,7 @@ func (p *Project) Path(rel ...string) string {
 // ScalarString, and whether it is set. An empty value is set, and so is null,
 // which renders empty, since env() returns null rather than its default.
 func (p *Project) LookupEnv(key string) (string, bool) {
-	value, found := lookupEnv(p.environment(), key)
+	value, found := lookupEnv(p.env, key)
 
 	return ScalarString(value), found
 }
@@ -183,16 +194,27 @@ func (p *Project) Env(key, def string) string {
 	return cmp.Or(p.EnvOr(key, ""), def)
 }
 
+// ErrInvalidEnvFile reports an env file phpdotenv rejects, as Laravel reports
+// that the environment file is invalid and does not boot.
+var ErrInvalidEnvFile = errors.New("invalid env file")
+
 // EnvFile reads one dotenv file of the app as Laravel loads it, its ${NAME}
 // references resolved against the process environment first. A missing
-// file is an empty map, and so is one phpdotenv rejects.
-func (p *Project) EnvFile(name string) map[string]string {
+// file is an empty map; one phpdotenv rejects is an error wrapping
+// ErrInvalidEnvFile that names the file, the line and the reason.
+func (p *Project) EnvFile(name string) (map[string]string, error) {
 	entries, err := loadCached(p.cache, p.Path(name), parseDotEnv)
-	if err != nil {
-		return map[string]string{}
+
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return map[string]string{}, nil
+	case errors.Is(err, ErrInvalidEnvFile):
+		return nil, fmt.Errorf("%s: %w", p.Path(name), err)
+	case err != nil:
+		return nil, err
 	}
 
-	return loadDotEnv(entries, p.processEnv)
+	return loadDotEnv(entries, p.env.process), nil
 }
 
 // phpunitDoc is the slice of phpunit.xml that carries env overrides.
@@ -313,39 +335,37 @@ func (p *Project) PHPVersion(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
-// envFiles are the variables the project's own files set: the env file
-// Laravel loads and, for "testing", phpunit.xml's <env> entries over it,
-// mirroring how Laravel resolves config under tests.
-func (p *Project) envFiles() map[string]string {
-	files := p.EnvFile(p.envFileName())
+// envFiles are the variables the project's own files set for the
+// environment envName: the env file Laravel loads and, for "testing",
+// phpunit.xml's <env> entries over it, mirroring how Laravel resolves config
+// under tests.
+func (p *Project) envFiles(envName string) (map[string]string, error) {
+	files, err := p.EnvFile(p.envFileName(envName))
+	if err != nil {
+		return nil, err
+	}
 
-	if p.envName == testingEnv {
+	if envName == testingEnv {
 		maps.Copy(files, p.phpunitEnv())
 	}
 
-	return files
+	return files, nil
 }
 
-// envFileName is the env file Laravel's LoadEnvironmentVariables loads:
-// .env.<--env> when it exists, else .env.<APP_ENV> of the process
+// envFileName is the env file Laravel's LoadEnvironmentVariables loads for
+// envName: .env.<envName> when it exists, else .env.<APP_ENV> of the process
 // environment when APP_ENV is truthy and that file exists, else .env.
-func (p *Project) envFileName() string {
-	if p.envName != "" && isFile(p.Path(EnvOverlay(p.envName))) {
-		return EnvOverlay(p.envName)
+func (p *Project) envFileName(envName string) string {
+	if envName != "" && isFile(p.Path(EnvOverlay(envName))) {
+		return EnvOverlay(envName)
 	}
 
-	appEnv, _ := lookupEnv(environment{process: p.processEnv, files: nil}, appEnvKey)
+	appEnv, _ := lookupEnv(environment{process: p.env.process, files: nil}, appEnvKey)
 	if phpTruthy(appEnv) && isFile(p.Path(EnvOverlay(phpString(appEnv)))) {
 		return EnvOverlay(phpString(appEnv))
 	}
 
 	return DotEnv
-}
-
-// environment is what env() reads for the project: the process environment,
-// then its files.
-func (p *Project) environment() environment {
-	return environment{process: p.processEnv, files: p.envFiles()}
 }
 
 // environment is the variables Laravel's env() sees: a variable the process

@@ -51,7 +51,11 @@ func TestEnvFileIsChosenAsLaravelChoosesIt(t *testing.T) {
 			return testCase.appEnv, key == appEnvKey && testCase.appEnv != ""
 		}
 
-		env := New(dir, Options{EnvName: testCase.envName, PHP: nil, Cache: cache, ProcessEnv: process}).envFiles()
+		env := newProject(
+			t,
+			dir,
+			Options{EnvName: testCase.envName, PHP: nil, Cache: cache, ProcessEnv: process},
+		).env.files
 		if env["DB_DATABASE"] != testCase.database {
 			t.Errorf("%s: DB_DATABASE = %q, want %q", testCase.name, env["DB_DATABASE"], testCase.database)
 		}
@@ -63,7 +67,7 @@ func TestEnvFileIsChosenAsLaravelChoosesIt(t *testing.T) {
 		}
 	}
 
-	underTests := New(dir, Options{EnvName: testingEnv, PHP: nil, Cache: cache, ProcessEnv: nil}).envFiles()
+	underTests := newProject(t, dir, Options{EnvName: testingEnv, PHP: nil, Cache: cache, ProcessEnv: nil}).env.files
 	if underTests["DB_HOST"] != "127.0.0.1" {
 		t.Errorf("phpunit overlay: DB_HOST = %q", underTests["DB_HOST"])
 	}
@@ -76,9 +80,74 @@ func TestEnvFileIsNotADirectory(t *testing.T) {
 	testfs.Write(t, filepath.Join(dir, DotEnv), "DB_DATABASE="+liveDatabase+"\n")
 	testfs.Mkdir(t, filepath.Join(dir, EnvOverlay(stagingEnv)))
 
-	env := New(dir, Options{EnvName: stagingEnv, PHP: nil, Cache: nil, ProcessEnv: nil}).envFiles()
+	env := newProject(t, dir, Options{EnvName: stagingEnv, PHP: nil, Cache: nil, ProcessEnv: nil}).env.files
 	if env["DB_DATABASE"] != liveDatabase {
 		t.Errorf("DB_DATABASE = %q, want .env's app", env["DB_DATABASE"])
+	}
+}
+
+func TestNewFailsOnTheEnvFilePhpdotenvRejects(t *testing.T) {
+	t.Parallel()
+
+	const invalid = "APP_NAME=Acme\nAPP_URL=http://acme.test extra\n"
+
+	cases := []struct {
+		name    string
+		files   map[string]string
+		envName string
+		invalid string
+	}{
+		{name: ".env", files: map[string]string{DotEnv: invalid}, envName: "", invalid: DotEnv},
+		{
+			name:    "the --env file",
+			files:   map[string]string{DotEnv: "APP_NAME=Acme\n", EnvOverlay(stagingEnv): invalid},
+			envName: stagingEnv,
+			invalid: EnvOverlay(stagingEnv),
+		},
+		{
+			name:    "not the .env the --env file replaces",
+			files:   map[string]string{DotEnv: invalid, EnvOverlay(stagingEnv): "APP_NAME=Acme\n"},
+			envName: stagingEnv,
+			invalid: "",
+		},
+	}
+
+	for _, testCase := range cases {
+		dir := t.TempDir()
+		testfs.WriteTree(t, dir, testCase.files)
+
+		_, err := New(dir, Options{EnvName: testCase.envName, PHP: nil, Cache: nil, ProcessEnv: nil})
+		if testCase.invalid == "" {
+			if err != nil {
+				t.Errorf("%s: New = %v, want no error", testCase.name, err)
+			}
+
+			continue
+		}
+
+		want := filepath.Join(dir, testCase.invalid) + ": invalid env file: line 2: unexpected whitespace"
+		if !errors.Is(err, ErrInvalidEnvFile) || !errors.Is(err, errDotEnvWhitespace) || err.Error() != want {
+			t.Errorf("%s: New = %v, want %q", testCase.name, err, want)
+		}
+	}
+}
+
+func TestEnvFileFailsOnAFilePhpdotenvRejects(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	testfs.Write(t, filepath.Join(dir, EnvExample), "APP_NAME=\"Acme\n")
+
+	project := newProject(t, dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+
+	vars, err := project.EnvFile(EnvExample)
+	if !errors.Is(err, ErrInvalidEnvFile) || !errors.Is(err, errDotEnvQuote) {
+		t.Errorf("EnvFile(%s) = %v, %v; want the missing closing quote", EnvExample, vars, err)
+	}
+
+	vars, err = project.EnvFile(DotEnv)
+	if err != nil || len(vars) != 0 {
+		t.Errorf("EnvFile(%s) = %v, %v; want a missing file to read as empty", DotEnv, vars, err)
 	}
 }
 
@@ -98,7 +167,7 @@ func TestEnvAccessorsResolveAsEnvDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+	proj := newProject(t, dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
 	cases := []struct {
 		key   string
@@ -337,7 +406,7 @@ func TestEnvStripsAnInlineComment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+	proj := newProject(t, dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
 	if got, set := proj.LookupEnv("CACHE_PREFIX"); got != "" || !set {
 		t.Errorf("LookupEnv(CACHE_PREFIX) = %q, %v; want empty and set", got, set)
@@ -361,7 +430,7 @@ func TestProcessEnvWinsOverTheEnvFilesEvenWhenEmpty(t *testing.T) {
 		"<?php return ['port' => env('SERVER_PORT', 8080), 'blanked' => env('BLANKED', 'd')];\n")
 
 	process := map[string]string{"SERVER_PORT": "9000", "BLANKED": "", "PROC_HOST": "proc"}
-	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: func(key string) (string, bool) {
+	proj := newProject(t, dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: func(key string) (string, bool) {
 		value, set := process[key]
 
 		return value, set

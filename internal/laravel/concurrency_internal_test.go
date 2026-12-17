@@ -53,7 +53,12 @@ func TestNoCrossContamination(t *testing.T) {
 func checkOwnProject(t *testing.T, cache *Cache, root, wantName, wantPkg string) {
 	t.Helper()
 
-	proj := New(root, Options{EnvName: "", PHP: nil, Cache: cache, ProcessEnv: nil})
+	proj, err := New(root, Options{EnvName: "", PHP: nil, Cache: cache, ProcessEnv: nil})
+	if err != nil {
+		t.Errorf("root %s: %v", root, err)
+
+		return
+	}
 
 	cv, err := proj.Config("app.name")
 	if err != nil || !cv.Found || cv.Value != wantName {
@@ -78,8 +83,8 @@ func checkOwnProject(t *testing.T, cache *Cache, root, wantName, wantPkg string)
 	}
 }
 
-// TestCacheInvalidation verifies an edited .env is re-read (size/mtime change
-// busts the cache).
+// TestCacheInvalidation verifies a Project built after .env is edited reads
+// the edit through the shared cache (size/mtime change busts the cache).
 func TestCacheInvalidation(t *testing.T) {
 	t.Parallel()
 
@@ -88,17 +93,20 @@ func TestCacheInvalidation(t *testing.T) {
 	testfs.Write(t, filepath.Join(dir, "config", "app.php"),
 		`<?php return ['name' => env('APP_NAME', 'def')];`)
 	env := filepath.Join(dir, ".env")
-	proj := testProject(dir)
+	cache := NewCache()
+	project := func() *Project {
+		return newProject(t, dir, Options{EnvName: "", PHP: nil, Cache: cache, ProcessEnv: nil})
+	}
 
 	testfs.Write(t, env, "APP_NAME=First\n")
 
-	if cv, _ := proj.Config("app.name"); cv.Value != "First" {
+	if cv, _ := project().Config("app.name"); cv.Value != "First" {
 		t.Fatalf("got %v, want First", cv.Value)
 	}
 
 	testfs.Write(t, env, "APP_NAME=SecondLonger\n")
 
-	if cv, _ := proj.Config("app.name"); cv.Value != "SecondLonger" {
+	if cv, _ := project().Config("app.name"); cv.Value != "SecondLonger" {
 		t.Fatalf("after edit got %v, want SecondLonger", cv.Value)
 	}
 }

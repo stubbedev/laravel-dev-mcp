@@ -16,7 +16,7 @@ func TestScanModels(t *testing.T) {
 
 	writeUserAndInvoiceModels(t, dir)
 
-	checkUserModel(t, mustFindModel(t, scanModelsByName(dir), "User"))
+	checkUserModel(t, mustFindModel(t, scanModelsByName(t, dir), "User"))
 
 	testfs.Mkdir(t, filepath.Join(dir, "app", "Models"))
 	testfs.Write(t, filepath.Join(dir, "app", "Models", "Payment.php"), `<?php
@@ -32,7 +32,7 @@ class Payment extends Model
 }
 `)
 
-	got := scanModelsByName(dir)
+	got := scanModelsByName(t, dir)
 
 	pay := mustFindModel(t, got, "Payment")
 	if pay.Casts["amount"] != "integer" || pay.Casts["paid_at"] != "datetime" {
@@ -83,9 +83,11 @@ class Invoice extends BaseModel
 }
 
 // scanModelsByName scans a fresh project at dir and indexes models by name.
-func scanModelsByName(dir string) map[string]Model {
+func scanModelsByName(t *testing.T, dir string) map[string]Model {
+	t.Helper()
+
 	got := map[string]Model{}
-	for _, info := range testProject(dir).Models() {
+	for _, info := range testProject(t, dir).Models() {
 		got[info.Name] = info
 	}
 
@@ -152,7 +154,7 @@ class Product extends Model
 }
 `)
 
-	got := scanModelsByName(dir)
+	got := scanModelsByName(t, dir)
 
 	if order, found := got["Order"]; !found || order.Partial {
 		t.Errorf("Order = %+v (found=%v), want found and not partial", order, found)

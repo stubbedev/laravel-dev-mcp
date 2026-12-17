@@ -37,7 +37,7 @@ const missingConfigName = "missing"
 func TestConfigValueOfAMissingFileNamesTheAppAndFrameworkPaths(t *testing.T) {
 	t.Parallel()
 
-	note := missingConfigNote(t, testProject(t.TempDir()), missingConfigName+".key")
+	note := missingConfigNote(t, testProject(t, t.TempDir()), missingConfigName+".key")
 
 	paths := laravel.ConfigFilePaths(missingConfigName)
 	for _, path := range []string{paths.App, paths.Framework} {
@@ -50,7 +50,7 @@ func TestConfigValueOfAMissingFileNamesTheAppAndFrameworkPaths(t *testing.T) {
 func TestConfigValueOfAMissingPackageConfigNamesThePackagePath(t *testing.T) {
 	t.Parallel()
 
-	note := missingConfigNote(t, testProject(t.TempDir()), "horizon.defaults")
+	note := missingConfigNote(t, testProject(t, t.TempDir()), "horizon.defaults")
 
 	for _, path := range laravel.ConfigFilePaths("horizon").Files() {
 		if !strings.Contains(note, path) {

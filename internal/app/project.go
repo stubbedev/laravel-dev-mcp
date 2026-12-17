@@ -75,16 +75,22 @@ func resolveProject(ctx context.Context, req *mcp.CallToolRequest, envName strin
 }
 
 // project is the Laravel project at root for envName, running artisan under
-// configured unless the server's environment overrides it.
+// configured unless the server's environment overrides it. An env file
+// phpdotenv rejects is an error wrapping laravel.ErrInvalidEnvFile.
 func (env toolEnv) project(root, envName string, configured devconfig.Command) (*laravel.Project, error) {
 	php, err := devconfig.PHPCommand(env.getenv, configured)
 	if err != nil {
 		return nil, fmt.Errorf("choose the PHP command: %w", err)
 	}
 
-	return laravel.New(root, laravel.Options{
+	project, err := laravel.New(root, laravel.Options{
 		EnvName: envName, PHP: php, Cache: env.cache, ProcessEnv: env.processEnv,
-	}), nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load the Laravel app: %w", err)
+	}
+
+	return project, nil
 }
 
 // resolveRoot picks the Laravel app root for the in-flight call from the MCP

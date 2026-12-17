@@ -172,9 +172,12 @@ func (e *Env) loadApp() (loadedApp, error) {
 		return loadedApp{}, fmt.Errorf("choose the PHP command: %w", err)
 	}
 
-	project := laravel.New(root, laravel.Options{
+	project, err := laravel.New(root, laravel.Options{
 		EnvName: e.envName, PHP: php, Cache: nil, ProcessEnv: environLookup(e.process.environ()),
 	})
+	if err != nil {
+		return loadedApp{}, fmt.Errorf("load the Laravel app: %w", err)
+	}
 
 	return loadedApp{
 		root:    root,

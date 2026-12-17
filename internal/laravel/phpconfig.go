@@ -155,7 +155,7 @@ type evaluator struct {
 // newEvaluator returns an evaluator over the project's current environment:
 // its process environment, then its own env files, never another root's.
 func (p *Project) newEvaluator() *evaluator {
-	return &evaluator{root: p.root, env: p.environment(), lossy: false}
+	return &evaluator{root: p.root, env: p.env, lossy: false}
 }
 
 // parseFileAST parses any PHP file to its AST, cached by mtime/size (the lexing

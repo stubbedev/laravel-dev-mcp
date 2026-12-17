@@ -29,7 +29,7 @@ return [
 ];
 `)
 
-	proj := testProject(dir)
+	proj := testProject(t, dir)
 
 	cv, err := proj.Config("app.name")
 	if err != nil || !cv.Found || cv.Value != "Acme" {
@@ -63,7 +63,7 @@ func TestEvalLossyDetection(t *testing.T) {
 	testfs.Mkdir(t, filepath.Join(dir, "config"))
 	testfs.Write(t, filepath.Join(dir, "config", "static.php"), `<?php return ['a' => 1, 'b' => 2];`)
 	testfs.Write(t, filepath.Join(dir, "config", "dynamic.php"), `<?php $extra = []; return ['a' => 1, ...$extra];`)
-	proj := testProject(dir)
+	proj := testProject(t, dir)
 
 	if cv, _ := proj.Config("static.a"); cv.Lossy {
 		t.Error("static config should not be lossy")
@@ -75,8 +75,22 @@ func TestEvalLossyDetection(t *testing.T) {
 }
 
 // testProject is a Project on dir's live environment with a fresh cache.
-func testProject(dir string) *Project {
-	return New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+func testProject(t *testing.T, dir string) *Project {
+	t.Helper()
+
+	return newProject(t, dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+}
+
+// newProject is New(root, opts), failing the test when it errors.
+func newProject(t *testing.T, root string, opts Options) *Project {
+	t.Helper()
+
+	project, err := New(root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return project
 }
 
 // Syntax past the parser's 8.1 grammar must mark the eval lossy so the config
@@ -104,7 +118,7 @@ func TestConfigNewerSyntaxIsLossy(t *testing.T) {
 			testfs.Mkdir(t, filepath.Join(dir, "config"))
 			testfs.Write(t, filepath.Join(dir, "config", "app.php"), test.src)
 
-			value, err := testProject(dir).Config("app.name")
+			value, err := testProject(t, dir).Config("app.name")
 			if err != nil {
 				t.Fatalf("config: %v", err)
 			}
@@ -144,7 +158,7 @@ return [
 ];
 `)
 
-	proj := testProject(dir)
+	proj := testProject(t, dir)
 
 	want := map[string]any{
 		"cache_prefix": "my-app-cache-",
@@ -187,7 +201,7 @@ func TestConfigUnknownExpressionIsLossy(t *testing.T) {
 		`<?php return ['tz' => Carbon::now()->timezoneName, 'b' => 'c'];`,
 	)
 
-	cv, err := testProject(dir).Config("app.b")
+	cv, err := testProject(t, dir).Config("app.b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +256,7 @@ return [
 ];
 `)
 
-	proj := testProject(dir)
+	proj := testProject(t, dir)
 
 	tests := []struct {
 		key       string
@@ -294,7 +308,7 @@ func TestConfigViaPHPFindsAKeySetToNull(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		proj := New(t.TempDir(), Options{EnvName: "", PHP: []string{php}, Cache: nil, ProcessEnv: nil})
+		proj := newProject(t, t.TempDir(), Options{EnvName: "", PHP: []string{php}, Cache: nil, ProcessEnv: nil})
 
 		got, err := proj.ConfigViaPHP(t.Context(), "app.key")
 		if err != nil || !reflect.DeepEqual(got, testCase.want) {

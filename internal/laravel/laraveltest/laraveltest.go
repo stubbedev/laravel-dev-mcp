@@ -41,7 +41,19 @@ func App(t *testing.T, files Files) string {
 func Project(t *testing.T, files Files) *laravel.Project {
 	t.Helper()
 
-	return laravel.New(App(t, files), laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+	return New(t, App(t, files), laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+}
+
+// New is laravel.New(root, opts), failing the test when it errors.
+func New(t *testing.T, root string, opts laravel.Options) *laravel.Project {
+	t.Helper()
+
+	project, err := laravel.New(root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return project
 }
 
 // FrameworkConfig is PackageConfig of laravel/framework (11+).

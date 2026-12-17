@@ -31,6 +31,7 @@ import (
 
 const (
 	doctorCheckEnvFile     = "env_file"
+	doctorCheckEnvKeys     = "env_keys"
 	doctorCheckConfigFile  = "config_file"
 	doctorCheckMigrations  = "migrations"
 	doctorCheckAudit       = "composer_audit"
@@ -63,42 +64,74 @@ func doctor(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) 
 		cfg = devconfig.Defaults()
 	}
 
-	proj, err := env.project(root, envName, cfg.PHP)
+	probesOf := doctorProbesWithoutPHP
+	if cfgErr == nil {
+		probesOf = func(proj *laravel.Project) doctorProbes { return newDoctorProbes(proj, cfg.Queue) }
+	}
+
+	app, err := doctorAppOf(env, root, envName, cfg.PHP, probesOf)
 	if err != nil {
 		return toolResult{}, err
 	}
 
-	probes := doctorProbesWithoutPHP()
-	if cfgErr == nil {
-		probes = newDoctorProbes(proj, cfg.Queue)
-	}
-
-	checks := doctorEnvChecks(proj)
-	checks = append(checks, configFileCheck(files, cfgErr))
-	checks = append(checks, doctorCacheChecks(proj)...)
-	checks = append(checks, doctorSlowChecks(ctx, proj, probes, args)...)
+	checks := slices.Concat(app.env, []doctorCheck{configFileCheck(files, cfgErr)}, doctorCacheChecks(root))
+	checks = append(checks, doctorSlowChecks(ctx, root, app.probes, args)...)
 
 	return jsonResult(ctx, struct {
 		Root   string        `json:"root"`
 		Checks []doctorCheck `json:"checks"`
-	}{proj.Root(), checks}), nil
+	}{root, checks}), nil
 }
 
-var errDoctorNoPHP = errors.New(
-	"needs the PHP command of a valid " + devconfig.FileName + " (see the " + doctorCheckConfigFile + " check)",
+// doctorApp is what doctor checks of the app under its environment: the
+// checks of its env files and the probes that need it.
+type doctorApp struct {
+	env    []doctorCheck
+	probes doctorProbes
+}
+
+// doctorAppOf loads the app at root for envName, running artisan under php,
+// and probes it with probesOf. An env file phpdotenv rejects is the env file
+// check's error, and the probes, which need the environment, skip.
+func doctorAppOf(
+	env toolEnv,
+	root, envName string,
+	php devconfig.Command,
+	probesOf func(*laravel.Project) doctorProbes,
+) (doctorApp, error) {
+	proj, err := env.project(root, envName, php)
+	if errors.Is(err, laravel.ErrInvalidEnvFile) {
+		return doctorApp{
+			env:    []doctorCheck{{doctorCheckEnvFile, statusError, err.Error()}},
+			probes: doctorProbesSkipped(errDoctorNoEnv),
+		}, nil
+	}
+
+	if err != nil {
+		return doctorApp{}, err
+	}
+
+	return doctorApp{env: doctorEnvChecks(proj), probes: probesOf(proj)}, nil
+}
+
+var (
+	errDoctorNoPHP = errors.New(
+		"needs the PHP command of a valid " + devconfig.FileName + " (see the " + doctorCheckConfigFile + " check)",
+	)
+	errDoctorNoEnv = errors.New("needs a valid env file (see the " + doctorCheckEnvFile + " check)")
 )
 
 type doctorProbes struct {
 	database   func(context.Context) doctorCheck
 	migrations func(context.Context) doctorCheck
-	backlog    backlogReader
+	workers    func(context.Context) doctorCheck
 }
 
 func newDoctorProbes(proj *laravel.Project, configured devconfig.Queue) doctorProbes {
 	return doctorProbes{
 		database:   func(ctx context.Context) doctorCheck { return databaseCheck(ctx, proj) },
 		migrations: func(ctx context.Context) doctorCheck { return migrationsCheck(ctx, proj) },
-		backlog:    backlogOf(proj, configured),
+		workers:    doctorWorkersProbe(proj, backlogOf(proj, configured)),
 	}
 }
 
@@ -113,15 +146,25 @@ func backlogOf(proj *laravel.Project, configured devconfig.Queue) backlogReader 
 	return probeBacklog(proj, resolved)
 }
 
-func doctorProbesWithoutPHP() doctorProbes {
+func doctorProbesWithoutPHP(proj *laravel.Project) doctorProbes {
+	probes := doctorProbesSkipped(errDoctorNoPHP)
+	probes.workers = doctorWorkersProbe(proj, func(context.Context) (queueBacklog, error) {
+		return queueBacklog{}, errDoctorNoPHP
+	})
+
+	return probes
+}
+
+// doctorProbesSkipped skips every probe for reason.
+func doctorProbesSkipped(reason error) doctorProbes {
 	skip := func(name string) func(context.Context) doctorCheck {
-		return func(context.Context) doctorCheck { return doctorCheck{name, statusSkip, errDoctorNoPHP.Error()} }
+		return func(context.Context) doctorCheck { return doctorCheck{name, statusSkip, reason.Error()} }
 	}
 
 	return doctorProbes{
 		database:   skip(keyDatabase),
 		migrations: skip(doctorCheckMigrations),
-		backlog:    func(context.Context) (queueBacklog, error) { return queueBacklog{}, errDoctorNoPHP },
+		workers:    skip(doctorCheckWorkers),
 	}
 }
 
@@ -155,12 +198,19 @@ func doctorEnvChecks(proj *laravel.Project) []doctorCheck {
 // classic "pulled a branch that added a config var" trap. No check when there
 // is no .env.example to compare against.
 func envKeysCheck(proj *laravel.Project) []doctorCheck {
-	example := proj.EnvFile(laravel.EnvExample)
+	example, err := proj.EnvFile(laravel.EnvExample)
+	if err != nil {
+		return []doctorCheck{{doctorCheckEnvKeys, statusError, err.Error()}}
+	}
+
 	if len(example) == 0 {
 		return nil
 	}
 
-	env := proj.EnvFile(laravel.DotEnv)
+	env, err := proj.EnvFile(laravel.DotEnv)
+	if err != nil {
+		return []doctorCheck{{doctorCheckEnvKeys, statusError, err.Error()}}
+	}
 
 	var missing []string
 
@@ -171,13 +221,13 @@ func envKeysCheck(proj *laravel.Project) []doctorCheck {
 	}
 
 	if len(missing) == 0 {
-		return []doctorCheck{{"env_keys", statusOK, ""}}
+		return []doctorCheck{{doctorCheckEnvKeys, statusOK, ""}}
 	}
 
 	slices.Sort(missing)
 
 	return []doctorCheck{
-		{"env_keys", statusWarn, "in .env.example but missing from .env: " + strings.Join(missing, ", ")},
+		{doctorCheckEnvKeys, statusWarn, "in .env.example but missing from .env: " + strings.Join(missing, ", ")},
 	}
 }
 
@@ -202,13 +252,14 @@ func configFileCheck(files []string, err error) doctorCheck {
 // doctorCacheChecks flags stale caches: a present cache file silently
 // overrides later source/.env edits in dev — the classic "my change does
 // nothing" trap.
-func doctorCacheChecks(proj *laravel.Project) []doctorCheck {
+func doctorCacheChecks(root string) []doctorCheck {
+	cacheDir := filepath.Join(root, "bootstrap", "cache")
 	checks := []doctorCheck{
-		cacheCheck("config", proj.Path("bootstrap", "cache", "config.php"), "config:clear"),
-		cacheCheck("event", proj.Path("bootstrap", "cache", "events.php"), "event:clear"),
+		cacheCheck("config", filepath.Join(cacheDir, "config.php"), "config:clear"),
+		cacheCheck("event", filepath.Join(cacheDir, "events.php"), "event:clear"),
 	}
 
-	routes, _ := filepath.Glob(proj.Path("bootstrap", "cache", "routes*.php"))
+	routes, _ := filepath.Glob(filepath.Join(cacheDir, "routes*.php"))
 	if len(routes) == 0 {
 		return append(checks, doctorCheck{"route_cache", statusOK, ""})
 	}
@@ -220,7 +271,7 @@ func doctorCacheChecks(proj *laravel.Project) []doctorCheck {
 // concurrently; each writes only its own slot, keeping the report order.
 func doctorSlowChecks(
 	ctx context.Context,
-	proj *laravel.Project,
+	root string,
 	probes doctorProbes,
 	args map[string]any,
 ) []doctorCheck {
@@ -240,12 +291,16 @@ func doctorSlowChecks(
 			return
 		}
 
-		slow[2] = auditCheck(ctx, proj)
+		slow[2] = auditCheck(ctx, root)
 	})
-	group.Go(func() { slow[3] = doctorWorkersCheck(ctx, proj, probes.backlog) })
+	group.Go(func() { slow[3] = probes.workers(ctx) })
 	group.Wait()
 
 	return slow[:]
+}
+
+func doctorWorkersProbe(proj *laravel.Project, backlog backlogReader) func(context.Context) doctorCheck {
+	return func(ctx context.Context) doctorCheck { return doctorWorkersCheck(ctx, proj, backlog) }
 }
 
 func doctorWorkersCheck(ctx context.Context, proj *laravel.Project, backlog backlogReader) doctorCheck {
@@ -328,19 +383,19 @@ func cacheCheck(label, path, clearCmd string) doctorCheck {
 // auditCheck runs `composer audit` against composer.lock and summarizes any
 // advisories. composer exits non-zero when advisories exist, but still prints
 // the JSON on stdout, so the exit code is ignored.
-func auditCheck(ctx context.Context, proj *laravel.Project) doctorCheck {
+func auditCheck(ctx context.Context, root string) doctorCheck {
 	_, err := exec.LookPath("composer")
 	if err != nil {
 		return doctorCheck{doctorCheckAudit, statusSkip, "composer not on PATH"}
 	}
 
-	_, err = os.Stat(proj.Path(laravel.ComposerLockFile))
+	_, err = os.Stat(filepath.Join(root, laravel.ComposerLockFile))
 	if err != nil {
 		return doctorCheck{doctorCheckAudit, statusSkip, "no composer.lock"}
 	}
 
 	cmd := exec.CommandContext(ctx, "composer", "audit", "--locked", "--format=json", "--no-interaction")
-	cmd.Dir = proj.Root()
+	cmd.Dir = root
 	out, _ := cmd.Output()
 
 	names, ok := parseAuditAdvisories(out)

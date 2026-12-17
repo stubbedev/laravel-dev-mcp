@@ -6,12 +6,15 @@ import (
 	"testing"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
 // testProject is a Project on dir's live environment with a fresh cache.
-func testProject(dir string) *laravel.Project {
-	return laravel.New(dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+func testProject(t *testing.T, dir string) *laravel.Project {
+	t.Helper()
+
+	return laraveltest.New(t, dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 }
 
 func TestResolveActionFile(t *testing.T) {
@@ -30,7 +33,7 @@ func TestResolveActionFile(t *testing.T) {
 		"<?php\nclass FooController {\n    public function index() {}\n    public function __invoke() {}\n}\n",
 	)
 
-	proj := testProject(dir)
+	proj := testProject(t, dir)
 	psr4 := psr4Map(proj)
 
 	cases := map[string]string{
@@ -62,7 +65,7 @@ func TestResolveActionFilePSR4List(t *testing.T) {
 		"<?php\nclass BarController {\n    public function show() {}\n}\n",
 	)
 
-	proj := testProject(dir)
+	proj := testProject(t, dir)
 
 	got := resolveActionFile(proj, psr4Map(proj), `App\Http\BarController@show`)
 	if want := "app/Http/BarController.php:3"; got != want {
@@ -75,7 +78,7 @@ func TestResolveActionFilePSR4List(t *testing.T) {
 func TestResolveLossyConfigFallsBackToStatic(t *testing.T) {
 	t.Parallel()
 
-	proj := testProject(t.TempDir()) // no artisan here, so the PHP fallback fails
+	proj := testProject(t, t.TempDir()) // no artisan here, so the PHP fallback fails
 	static := laravel.ConfigValue{Value: "Static", Found: true, Lossy: true}
 
 	got, note := resolveLossyConfig(t.Context(), proj, "app.name", static)

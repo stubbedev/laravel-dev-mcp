@@ -103,7 +103,7 @@ func TestWSHostAndPortPrecedence(t *testing.T) {
 			environ = append(environ, key+"="+value)
 		}
 
-		project := laravel.New(laraveltest.App(t, files), laravel.Options{
+		project := laraveltest.New(t, laraveltest.App(t, files), laravel.Options{
 			EnvName: "", PHP: nil, Cache: nil, ProcessEnv: environLookup(environ),
 		})
 

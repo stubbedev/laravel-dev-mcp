@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
@@ -60,7 +61,7 @@ func TestAppEnvPrefersTheProcessEnvironment(t *testing.T) {
 	testfs.Write(t, filepath.Join(root, laravel.DotEnv),
 		"OCTANE_PORT=8100\nSERVER_PORT=8400\nREVERB_SERVER_PORT=8500\n")
 
-	project := laravel.New(root, laravel.Options{
+	project := laraveltest.New(t, root, laravel.Options{
 		EnvName: "", PHP: nil, Cache: nil,
 		ProcessEnv: environLookup([]string{octanePortKey + "=9000", "REVERB_SERVER_PORT=", "A=b=c"}),
 	})
@@ -89,7 +90,7 @@ func TestAppEnvReadsTheEnvAsLaravelCastsIt(t *testing.T) {
 	root := t.TempDir()
 	testfs.Write(t, filepath.Join(root, laravel.DotEnv), "SERVER_PORT=null\nOCTANE_PORT=\"'8100'\"\n")
 
-	project := laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+	project := laraveltest.New(t, root, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 	lookup := appEnv(project)
 
 	if got := lookup(octanePortKey); got != "8100" {

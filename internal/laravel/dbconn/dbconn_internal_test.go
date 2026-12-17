@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 )
 
 func TestRedisTargetTakesEnvNullAsNoPassword(t *testing.T) {
@@ -19,7 +20,7 @@ func TestRedisTargetTakesEnvNullAsNoPassword(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 
-	proj := laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+	proj := laraveltest.New(t, root, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
 	target := RedisTarget(proj, "default")
 	if target.Password != "" || target.Username != "" {
@@ -74,7 +75,7 @@ func TestOpenCreatesMissingSQLiteFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	proj := laravel.New(dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+	proj := laraveltest.New(t, dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
 	sqlDB, err := OpenPinged(t.Context(), proj, "")
 	if err != nil {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
@@ -110,5 +112,18 @@ func TestToolErrorNamesTheInvalidConfigFile(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not contain %q", err, want)
 		}
+	}
+}
+
+func TestToolCallsFailOnAnEnvFilePhpdotenvRejects(t *testing.T) {
+	t.Parallel()
+
+	root := laraveltest.App(t, laraveltest.Files{laravel.DotEnv: "APP_NAME=Acme\nAPP_URL='http://acme.test\n"})
+
+	_, err := runArtisanTool(t, root, nil)
+	if want := filepath.Join(root, laravel.DotEnv) + ": invalid env file: line 2: missing closing quote"; !errors.Is(
+		err, laravel.ErrInvalidEnvFile,
+	) || !strings.Contains(err.Error(), want) {
+		t.Errorf("artisan tool = %v, want %q", err, want)
 	}
 }
