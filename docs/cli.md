@@ -424,7 +424,7 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `serve.reload` | string or array of string (`laraveld-command`) |  | A command run on change instead of managing a server process. |
 | `serve.run` | string or array of string (`laraveld-command`) |  | A custom server command; {host} and {port} are replaced. |
 | `serve.server` | string: `auto`, `octane`, `artisan`, `frankenphp`, `command` | `"auto"` | auto detects octane, frankenphp or artisan; command runs serve.run. |
-| `serve.workers` | integer, at least 1 | `2` | Workers for octane and frankenphp. |
+| `serve.workers` | integer, at least 1 | `2` | Workers of an Octane server (octane:start --workers); the other servers ignore it. |
 | `watch` | object |  | Which paths count as a change, relative to the app root. |
 | `watch.exclude` | array of string | `["bootstrap/cache","storage","vendor","node_modules","public",".git","*.log","*.swp","*~"]` | Path prefixes, and \*suffix patterns such as \*.log, to ignore. |
 | `watch.include` | array of string | `["app","bootstrap","config","database","lang","resources/views","routes","composer.lock",".env"]` | Paths to watch; directories are watched recursively. |

@@ -95,7 +95,7 @@ type Watch struct {
 //nolint:lll // struct tags cannot be wrapped
 type Serve struct {
 	Server   Server   `json:"server"          jsonschema:"auto detects octane, frankenphp or artisan; command runs serve.run."`
-	Workers  int      `json:"workers"         jsonschema:"Workers for octane and frankenphp."                                  minimum:"1"`
+	Workers  int      `json:"workers"         jsonschema:"Workers of an Octane server (octane:start --workers); the other servers ignore it." minimum:"1"`
 	OnChange OnChange `json:"on_change"       jsonschema:"Reaction to a code change; auto follows the server."`
 	Run      Command  `json:"run,omitzero"    jsonschema:"A custom server command; {host} and {port} are replaced."`
 	Reload   Command  `json:"reload,omitzero" jsonschema:"A command run on change instead of managing a server process."`

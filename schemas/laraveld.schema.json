@@ -80,7 +80,7 @@
         },
         "workers": {
           "type": "integer",
-          "description": "Workers for octane and frankenphp.",
+          "description": "Workers of an Octane server (octane:start --workers); the other servers ignore it.",
           "default": 2,
           "minimum": 1
         },
