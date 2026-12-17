@@ -25,6 +25,7 @@ const defaultDebounce = 150 * time.Millisecond
 var (
 	errEventsClosed     = errors.New("watch: event stream closed")
 	errNegativeDebounce = errors.New("watch: negative debounce")
+	errNoNotify         = errors.New("watch: no notice receiver")
 	errNoRoot           = errors.New("watch: no root")
 	errRootNotDir       = errors.New("watch: root is not a directory")
 )
@@ -41,10 +42,13 @@ type Options struct {
 	Exclude []string
 	// Debounce is the quiet period that ends a batch; zero means 150ms.
 	Debounce time.Duration
+	// Notify receives a Notice once when watching goes over its descriptor
+	// budget and falls back to rescanning directories. It is required.
+	Notify func(Notice)
 }
 
 // LaravelDefaults holds the include and exclude lists for a Laravel app; set
-// Root before passing it to Start.
+// Root and Notify before passing it to Start.
 //
 //nolint:gochecknoglobals // the one shared definition of the Laravel watch set, shown in help
 var LaravelDefaults = Options{
@@ -64,6 +68,7 @@ var LaravelDefaults = Options{
 		"bootstrap/cache", "storage", "vendor", "node_modules", "public", ".git", "*.log", "*.swp", "*~",
 	},
 	Debounce: defaultDebounce,
+	Notify:   nil,
 }
 
 // Batch is the set of paths that changed until Debounce passed without
@@ -83,13 +88,18 @@ func (batch Batch) merge(next Batch) Batch {
 	return Batch{Paths: slices.Compact(paths), Err: next.Err}
 }
 
-type watcher struct {
-	fs       *fsnotify.Watcher
+type settings struct {
 	root     string
 	rules    rules
 	debounce time.Duration
-	dirs     map[string]struct{}
-	out      chan Batch
+}
+
+type watcher struct {
+	settings
+
+	fs   notifier
+	dirs map[string]struct{}
+	out  chan Batch
 }
 
 // pending collects the paths changed since the last batch and times the
@@ -115,38 +125,53 @@ func Start(ctx context.Context, opts Options) (<-chan Batch, error) {
 }
 
 func newWatcher(ctx context.Context, opts Options) (*watcher, error) {
-	parsed, err := parseRules(opts.Include, opts.Exclude)
+	parsed, err := parseOptions(opts)
 	if err != nil {
 		return nil, err
+	}
+
+	notices, err := newNotifier(opts.Notify)
+	if err != nil {
+		return nil, watchError("start watching", parsed.root, err)
+	}
+
+	return startWatching(ctx, parsed, notices)
+}
+
+func parseOptions(opts Options) (settings, error) {
+	parsed, err := parseRules(opts.Include, opts.Exclude)
+	if err != nil {
+		return settings{}, err
 	}
 
 	debounce, err := debounceOf(opts.Debounce)
 	if err != nil {
-		return nil, err
+		return settings{}, err
 	}
 
 	root, err := rootOf(opts.Root)
 	if err != nil {
-		return nil, err
+		return settings{}, err
 	}
 
-	notifier, err := fsnotify.NewWatcher()
-	if err != nil {
-		return nil, watchError("start watching", root, err)
+	if opts.Notify == nil {
+		return settings{}, errNoNotify
 	}
 
+	return settings{root: root, rules: parsed, debounce: debounce}, nil
+}
+
+func startWatching(ctx context.Context, parsed settings, notices notifier) (*watcher, error) {
 	started := &watcher{
-		fs:       notifier,
-		root:     root,
-		rules:    parsed,
-		debounce: debounce,
+		settings: parsed,
+		fs:       notices,
 		dirs:     make(map[string]struct{}),
 		out:      make(chan Batch, 1),
 	}
 
-	_, err = started.watchTree(root)
+	_, err := started.watchTree(parsed.root)
 	if err != nil {
-		return nil, errors.Join(err, notifier.Close())
+		return nil, errors.Join(err, notices.Close())
 	}
 
 	go started.run(ctx)
@@ -206,7 +231,7 @@ func (w *watcher) watchEvents(ctx context.Context) ([]string, error) {
 		select {
 		case <-ctx.Done():
 			return nil, nil
-		case event, ok := <-w.fs.Events:
+		case event, ok := <-w.fs.Events():
 			if !ok {
 				return changed.sorted(), errEventsClosed
 			}
@@ -217,7 +242,7 @@ func (w *watcher) watchEvents(ctx context.Context) ([]string, error) {
 			}
 
 			changed.add(paths)
-		case err, ok := <-w.fs.Errors:
+		case err, ok := <-w.fs.Errors():
 			if !ok {
 				return changed.sorted(), errEventsClosed
 			}
@@ -365,7 +390,7 @@ func (w *watcher) watchTree(dir string) ([]string, error) {
 		}
 
 		if err != nil {
-			return fmt.Errorf("watch: scan %s: %w", name, err)
+			return watchError("scan", name, err)
 		}
 
 		rel, err := w.rel(name)
