@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,7 +21,8 @@ import (
 )
 
 const (
-	testGrace = "--" + graceFlag + "=1s"
+	testGrace    = "--" + graceFlag + "=1s"
+	giveUpWithin = 30 * time.Second
 )
 
 type lockedBuffer struct {
@@ -116,7 +116,13 @@ func (r *liveRun) line() string {
 func (r *liveRun) wait() int {
 	r.t.Helper()
 
-	exit, _ := testwait.Receive(r.t, r.exit)
+	return r.waitWithin(testwait.Timeout)
+}
+
+func (r *liveRun) waitWithin(within time.Duration) int {
+	r.t.Helper()
+
+	exit, _ := testwait.ReceiveWithin(r.t, r.exit, within)
 	r.exit <- exit
 
 	return exit
@@ -261,11 +267,19 @@ func TestRunWatchSet(t *testing.T) {
 	}
 }
 
-func TestRunGivingUpFails(t *testing.T) {
+func TestRunWithoutWatchingGivesUpAndExitsOne(t *testing.T) {
 	t.Parallel()
 
-	err := fmt.Errorf("run: %w", supervise.ErrGaveUp)
-	if got := classify(err); got.exit != exitFailure {
-		t.Fatalf("exit for %v = %d, want %d", err, got.exit, exitFailure)
+	live := startRun(t, "-C", watchedApp(t), runName, "--"+noWatchFlag, "--",
+		"sh", "-c", "echo crashing >&2; exit 3")
+
+	if exit := live.waitWithin(giveUpWithin); exit != exitFailure {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitFailure, live.stderr)
+	}
+
+	stderr := live.stderr.String()
+	if !strings.Contains(stderr, statusPrefix+"sh: "+string(supervise.GaveUp)) ||
+		!strings.Contains(stderr, supervise.ErrGaveUp.Error()) || !strings.Contains(stderr, "crashing") {
+		t.Fatalf("stderr %q, want the gave_up status line, the give-up error and the child's stderr", stderr)
 	}
 }
