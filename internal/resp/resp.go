@@ -23,8 +23,20 @@ type Conn struct {
 	r    *bufio.Reader
 }
 
-// Target is where and as whom to connect to one Redis database.
+// Network is how a Target is reached.
+type Network string
+
+// The networks a Target is reached over: NetworkTCP to a host:port,
+// NetworkUnix to the path of a unix socket.
+const (
+	NetworkTCP  Network = "tcp"
+	NetworkUnix Network = "unix"
+)
+
+// Target is where and as whom to connect to one Redis database: Addr is a
+// host:port or a socket path, as Network says.
 type Target struct {
+	Network  Network
 	Addr     string
 	Username string // Redis 6+ ACL user; empty authenticates as default
 	Password string
@@ -78,7 +90,7 @@ func Dial(ctx context.Context, target Target) (*Conn, error) {
 
 	dialer.Timeout = dialTimeout
 
-	netConn, err := dialer.DialContext(ctx, "tcp", target.Addr)
+	netConn, err := dialer.DialContext(ctx, string(target.Network), target.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("redis connect (%s): %w", target.Addr, err)
 	}

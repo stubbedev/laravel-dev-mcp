@@ -269,7 +269,16 @@ and claims `notify-keyspace-events` on, every primary, since keyspace
 notifications are node-local. With PhpRedis the credentials are
 `options.password` (a password or a `[username, password]` pair); with Predis
 the nodes' own, and only with `options.cluster` set to `redis`: Predis's
-client-side sharding, node `url`s and `tls` nodes are refused with an error.
+client-side sharding is refused with an error.
+
+**Redis connections are read as Laravel reads them.** A connection's `url`
+(`redis://user:password@host:port/database?prefix=...`) is parsed over its
+other settings, a unix socket is reached through `scheme: unix` with `path`
+(Predis) or a `host` that is a socket path (PhpRedis), and the key prefix is
+the connection's `prefix`, else its own `options.prefix`, else
+`database.redis.options.prefix`; for a cluster, its merged `options`. laraveld
+connects over plain TCP or a unix socket only: a `tls` or `rediss` connection,
+or a PhpRedis stream `context`, is refused with an error.
 
 **FrankenPHP as worker binary needs `GODEBUG=asyncpreemptoff=1`.** With
 `queue.worker` (or `php`, or `LARAVELD_PHP`) set to a `frankenphp` command such

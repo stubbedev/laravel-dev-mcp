@@ -4,9 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"net"
 	"slices"
 	"strconv"
 
@@ -23,8 +21,6 @@ const (
 	optionsKey       = "options"
 	keyCluster       = "cluster"
 	keyParameters    = "parameters"
-	keyScheme        = "scheme"
-	keyURL           = "url"
 )
 
 // The redis clients Laravel connects with, and the value of options.cluster
@@ -53,20 +49,12 @@ type clusterSettings struct {
 func clusterConfig(proj *laravel.Project, name string) (clusterSettings, bool, error) {
 	none := clusterSettings{nodes: nil, options: nil}
 
-	value, err := proj.Config(redisClustersKey + "." + name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return none, false, nil
+	value, found, err := optionalConfig(proj, redisClustersKey+"."+name)
+	if err != nil || !found {
+		return none, false, err
 	}
 
-	if err != nil {
-		return none, false, fmt.Errorf("read %s: %w", redisClustersKey, err)
-	}
-
-	if !value.Found {
-		return none, false, nil
-	}
-
-	entries, own, err := clusterEntries(value.Value)
+	entries, own, err := clusterEntries(value)
 	if err != nil {
 		return none, true, err
 	}
@@ -78,10 +66,10 @@ func clusterConfig(proj *laravel.Project, name string) (clusterSettings, bool, e
 
 	nodes := make([]map[string]any, 0, len(entries))
 
-	for _, entry := range entries {
-		node, isMap := entry.(map[string]any)
-		if !isMap {
-			return none, true, fmt.Errorf("%w: node %v is not an array", ErrRedisConfig, entry)
+	for index, entry := range entries {
+		node, err := parseRedisConfig(entry)
+		if err != nil {
+			return none, true, fmt.Errorf("node %d: %w", index, err)
 		}
 
 		nodes = append(nodes, node)
@@ -139,10 +127,10 @@ func (c clusterSettings) seeds(client string) (resp.ClusterSeeds, error) {
 		return seeds, fmt.Errorf("%w: no nodes", ErrRedisConfig)
 	}
 
-	for _, node := range c.nodes {
-		addr, err := seedAddr(node)
+	for index, node := range c.nodes {
+		addr, err := seedAddr(client, node)
 		if err != nil {
-			return seeds, err
+			return seeds, fmt.Errorf("node %d: %w", index, err)
 		}
 
 		seeds.Addrs = append(seeds.Addrs, addr)
@@ -159,34 +147,31 @@ func (c clusterSettings) seeds(client string) (resp.ClusterSeeds, error) {
 	}
 }
 
-func seedAddr(node map[string]any) (string, error) {
-	if url := laravel.ScalarString(node[keyURL]); url != "" {
-		return "", fmt.Errorf("%w: node url %q; set host and port instead", ErrRedisConfig, url)
+// seedAddr is the host:port of a node, which a cluster reaches over tcp
+// only.
+func seedAddr(client string, node map[string]any) (string, error) {
+	if laravel.ScalarString(node[keyHost]) == "" || laravel.ScalarString(node[keyPort]) == "" {
+		return "", fmt.Errorf("%w: a node needs a %s and a %s", ErrRedisConfig, keyHost, keyPort)
 	}
 
-	if scheme := laravel.ScalarString(node[keyScheme]); scheme != "" && scheme != "tcp" {
-		return "", fmt.Errorf("%w: node scheme %q; laraveld connects over plain tcp only", ErrRedisConfig, scheme)
+	network, addr, err := redisEndpoint(client, node)
+	if err != nil {
+		return "", err
 	}
 
-	host, port := laravel.ScalarString(node[keyHost]), laravel.ScalarString(node[keyPort])
-	if host == "" || port == "" {
-		return "", fmt.Errorf("%w: node %v needs a host and a port", ErrRedisConfig, node)
+	if network != resp.NetworkTCP {
+		return "", fmt.Errorf("%w: a node is reached over tcp, not a unix socket", ErrRedisConfig)
 	}
 
-	return net.JoinHostPort(host, port), nil
+	return addr, nil
 }
 
 // phpRedisSeeds takes the credentials from options.password, which
 // PhpRedis's RedisCluster takes as a password or as a [username, password]
 // pair; the nodes' own credentials are not passed to it.
 func phpRedisSeeds(seeds resp.ClusterSeeds, options map[string]any) resp.ClusterSeeds {
-	if pair, isPair := options[keyPassword].([]any); isPair && len(pair) == credentialPair {
-		seeds.Username, seeds.Password = laravel.ScalarString(pair[0]), laravel.ScalarString(pair[1])
-
-		return seeds
-	}
-
-	seeds.Password = laravel.ScalarString(options[keyPassword])
+	auth := credentials("", options[keyPassword])
+	seeds.Username, seeds.Password = auth.username, auth.password
 
 	return seeds
 }

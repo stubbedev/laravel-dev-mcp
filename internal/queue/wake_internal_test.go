@@ -56,7 +56,7 @@ func testClaims(t *testing.T, home string, pid int) rundir.Claims {
 func startWakeClaiming(t *testing.T, addr string, clk clock.Clock, claims rundir.Claims) wakeRun {
 	t.Helper()
 
-	target := resp.Target{Addr: addr, Username: "", Password: "", DB: 0}
+	target := resp.Target{Network: resp.NetworkTCP, Addr: addr, Username: "", Password: "", DB: 0}
 
 	return runWake(t, clk, claims, func(deps WakeDeps) *Wake {
 		store := resp.NewStandalone(target)
@@ -263,7 +263,7 @@ func TestWakeRestoresKeyspaceEventsACrashedLaraveldTurnedOn(t *testing.T) {
 	srv := resptest.Start(t)
 	home := t.TempDir()
 	setting := &keyspaceSetting{
-		target: resp.Target{Addr: srv.Addr(), Username: "", Password: "", DB: 0},
+		target: resp.Target{Network: resp.NetworkTCP, Addr: srv.Addr(), Username: "", Password: "", DB: 0},
 		server: "",
 		conn:   nil,
 	}

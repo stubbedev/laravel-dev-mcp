@@ -64,7 +64,7 @@ func redisProject(t *testing.T, srv *resptest.Server, retryAfter string) *larave
 
 	return redisProjectOn(
 		t,
-		resp.Target{Addr: srv.Addr(), Username: "", Password: "", DB: 0},
+		resp.Target{Network: resp.NetworkTCP, Addr: srv.Addr(), Username: "", Password: "", DB: 0},
 		testRedisPrefix,
 		retryAfter,
 	)

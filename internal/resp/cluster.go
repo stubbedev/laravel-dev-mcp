@@ -355,7 +355,7 @@ func (c *Cluster) drop(addr string) error {
 }
 
 func (c *Cluster) node(addr string) Target {
-	return Target{Addr: addr, Username: c.seeds.Username, Password: c.seeds.Password, DB: 0}
+	return Target{Network: NetworkTCP, Addr: addr, Username: c.seeds.Username, Password: c.seeds.Password, DB: 0}
 }
 
 func (c *Cluster) owner(ctx context.Context, slot int) (string, error) {

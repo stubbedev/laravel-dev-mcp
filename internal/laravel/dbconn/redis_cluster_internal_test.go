@@ -77,13 +77,30 @@ func TestOpenRedisReadsANativePredisCluster(t *testing.T) {
 		resp.ClusterSeeds{Addrs: []string{clusterSeedA, clusterSeedB}, Username: "", Password: "secret"})
 }
 
+func TestOpenRedisReadsClusterNodeURLs(t *testing.T) {
+	t.Parallel()
+
+	proj := redisProject(t, `[
+		'clusters' => ['default' => ['redis://10.0.0.1:7000', ['url' => 'tcp://10.0.0.2:7001', 'host' => 'ignored']]],
+	]`)
+
+	wantCluster(
+		t,
+		proj,
+		"default",
+		resp.ClusterSeeds{Addrs: []string{clusterSeedA, clusterSeedB}, Username: "", Password: ""},
+	)
+}
+
 func TestOpenRedisRefusesClusterConfigsItCannotConnectWith(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]string{
 		"predis sharding": `['client' => 'predis', 'clusters' => ['default' => [['host' => 'a', 'port' => 1]]]]`,
 		"tls node":        `['clusters' => ['default' => [['host' => 'a', 'port' => 1, 'scheme' => 'tls']]]]`,
-		"node url":        `['clusters' => ['default' => [['url' => 'redis://a:1']]]]`,
+		"tls node url":    `['clusters' => ['default' => [['url' => 'rediss://a:1']]]]`,
+		"tls node host":   `['clusters' => ['default' => [['host' => 'tls://a', 'port' => 1]]]]`,
+		"socket node":     `['clusters' => ['default' => [['host' => '/run/redis.sock', 'port' => 1]]]]`,
 		"no port":         `['clusters' => ['default' => [['host' => 'a']]]]`,
 		"no nodes":        `['clusters' => ['default' => []]]`,
 		"unknown client":  `['client' => 'other', 'clusters' => ['default' => [['host' => 'a', 'port' => 1]]]]`,

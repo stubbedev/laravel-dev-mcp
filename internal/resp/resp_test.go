@@ -51,7 +51,7 @@ func TestDoPipelinesInOrder(t *testing.T) {
 }
 
 func testTarget(srv *resptest.Server) resp.Target {
-	return resp.Target{Addr: srv.Addr(), Username: "", Password: "", DB: 0}
+	return resp.Target{Network: resp.NetworkTCP, Addr: srv.Addr(), Username: "", Password: "", DB: 0}
 }
 
 func dialTest(t *testing.T, srv *resptest.Server) *resp.Conn {
@@ -200,7 +200,10 @@ func TestRunIDNamesTheServerWhateverAddressReachesIt(t *testing.T) {
 	srv, other := resptest.Start(t), resptest.Start(t)
 
 	for _, addr := range []string{srv.Addr(), net.JoinHostPort("localhost", srv.Port())} {
-		conn, err := resp.Dial(t.Context(), resp.Target{Addr: addr, Username: "", Password: "", DB: 0})
+		target := testTarget(srv)
+		target.Addr = addr
+
+		conn, err := resp.Dial(t.Context(), target)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,5 +218,24 @@ func TestRunIDNamesTheServerWhateverAddressReachesIt(t *testing.T) {
 
 	if srv.RunID() == other.RunID() {
 		t.Errorf("two servers share the run_id %q", srv.RunID())
+	}
+}
+
+func TestDialConnectsOverAUnixSocket(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.StartUnix(t)
+
+	conn, err := resp.Dial(t.Context(),
+		resp.Target{Network: resp.NetworkUnix, Addr: srv.Addr(), Username: "", Password: "", DB: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	id, err := conn.RunID(t.Context())
+	if err != nil || id != srv.RunID() {
+		t.Errorf("RunID over %s = %q, %v; want %q", srv.Addr(), id, err, srv.RunID())
 	}
 }

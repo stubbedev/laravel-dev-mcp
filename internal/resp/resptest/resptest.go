@@ -16,7 +16,9 @@ import (
 	"maps"
 	"math"
 	"net"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,6 +96,9 @@ const (
 	// not exist and one without an expiry, the only kinds the server keeps.
 	ttlMissing    = -2
 	ttlPersistent = -1
+	// socketRoot is where StartUnix makes its socket: short enough on every
+	// system for the unix socket path limit.
+	socketRoot = "/tmp"
 	// allClasses are the classes resp.EventsAllClasses stands for, and
 	// classOrder and keyOrder every flag of resp.NotifyKeyspaceEvents, in
 	// the order Redis spells them.
@@ -151,10 +156,37 @@ func Start(tb testing.TB) *Server {
 	return startNode(tb, nil, 0)
 }
 
+// StartUnix runs a server on a unix socket until the test ends; its Addr is
+// the socket's path.
+func StartUnix(tb testing.TB) *Server {
+	tb.Helper()
+
+	//nolint:usetesting // TempDir's path can exceed the unix socket path limit on macOS
+	dir, err := os.MkdirTemp(socketRoot, "resptest")
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	tb.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	listener, err := new(
+		net.ListenConfig,
+	).Listen(tb.Context(), string(resp.NetworkUnix), filepath.Join(dir, "redis.sock"))
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return serveOn(tb, listener, nil, 0)
+}
+
 func startNode(tb testing.TB, cluster *clusterState, node int) *Server {
 	tb.Helper()
 
-	listener := testnet.ListenEphemeral(tb)
+	return serveOn(tb, testnet.ListenEphemeral(tb), cluster, node)
+}
+
+func serveOn(tb testing.TB, listener net.Listener, cluster *clusterState, node int) *Server {
+	tb.Helper()
 
 	srv := &Server{
 		listener:   listener,

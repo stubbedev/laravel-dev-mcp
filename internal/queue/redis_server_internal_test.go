@@ -55,7 +55,13 @@ type redisServer struct {
 func startRedisServer(t *testing.T) redisServer {
 	t.Helper()
 
-	target := resp.Target{Addr: envOrSkip(t, redisAddrEnv), Username: "", Password: "", DB: redisServerDB}
+	target := resp.Target{
+		Network:  resp.NetworkTCP,
+		Addr:     envOrSkip(t, redisAddrEnv),
+		Username: "",
+		Password: "",
+		DB:       redisServerDB,
+	}
 
 	admin, err := resp.Dial(t.Context(), target)
 	if err != nil {

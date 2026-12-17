@@ -9,12 +9,12 @@ import (
 	"github.com/stubbedev/laraveld/internal/resp"
 )
 
-func mustOpenRedis(t *testing.T, proj *laravel.Project, connection string) Redis {
+func mustOpenRedis(t *testing.T, proj *laravel.Project) Redis {
 	t.Helper()
 
-	redis, err := OpenRedis(proj, connection)
+	redis, err := OpenRedis(proj, testConnection)
 	if err != nil {
-		t.Fatalf("OpenRedis(%s): %v", connection, err)
+		t.Fatalf("OpenRedis(%s): %v", testConnection, err)
 	}
 
 	t.Cleanup(func() { _ = redis.Store.Close() })
@@ -38,7 +38,7 @@ func TestOpenRedisTakesEnvNullAsNoPassword(t *testing.T) {
 
 	proj := laraveltest.Project(t, laraveltest.Files{laravel.DotEnv: "REDIS_PASSWORD=null\nREDIS_USERNAME=(empty)\n"})
 
-	target := primary(t, mustOpenRedis(t, proj, "default"))
+	target := primary(t, mustOpenRedis(t, proj))
 	if target.Password != "" || target.Username != "" {
 		t.Errorf("credentials = %q, %q; want none, as env() gives null and ''", target.Username, target.Password)
 	}
@@ -51,6 +51,8 @@ type prefixCase struct {
 }
 
 const (
+	testConnection = "default"
+	testServerAddr = "10.0.0.5:6380"
 	globalPrefix   = "global_"
 	ownPrefix      = "own_"
 	clustersPrefix = "clusters_"
@@ -99,7 +101,7 @@ func TestOpenRedisResolvesThePrefixAsTheConnectorsMergeIt(t *testing.T) {
 			t.Parallel()
 
 			proj := redisProject(t, "["+globalOptions+test.redis[1:])
-			if got := mustOpenRedis(t, proj, "default").Prefix; got != test.want {
+			if got := mustOpenRedis(t, proj).Prefix; got != test.want {
 				t.Errorf("prefix = %q, want %q", got, test.want)
 			}
 		})
@@ -109,8 +111,112 @@ func TestOpenRedisResolvesThePrefixAsTheConnectorsMergeIt(t *testing.T) {
 func TestOpenRedisRefusesConnectionOptionsThatAreNoArray(t *testing.T) {
 	t.Parallel()
 
-	_, err := OpenRedis(redisProject(t, `['default' => ['host' => 'a', 'options' => 'x']]`), "default")
+	_, err := OpenRedis(redisProject(t, `['default' => ['host' => 'a', 'options' => 'x']]`), testConnection)
 	if !errors.Is(err, ErrRedisConfig) {
 		t.Errorf("OpenRedis with options 'x' = %v, want ErrRedisConfig", err)
+	}
+}
+
+func TestOpenRedisReadsAServerAsTheConnectorsDo(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		redis string
+		want  resp.Target
+	}{
+		"defaults": {
+			redis: `['default' => ['host' => null]]`,
+			want:  resp.Target{Network: resp.NetworkTCP, Addr: "127.0.0.1:6379", Username: "", Password: "", DB: 0},
+		},
+		"url over the settings": { //nolint:gosec // G101: a made-up password the url parsing must decode
+			redis: `['default' => ['url' => 'redis://u:p%40ss@10.0.0.5:6380/2', 'host' => 'other', 'database' => 1]]`,
+			want:  resp.Target{Network: resp.NetworkTCP, Addr: testServerAddr, Username: "u", Password: "p@ss", DB: 2},
+		},
+		"url alone": {
+			redis: `['default' => 'redis://10.0.0.5?database=3']`,
+			want:  resp.Target{Network: resp.NetworkTCP, Addr: "10.0.0.5:6379", Username: "", Password: "", DB: 3},
+		},
+		"predis socket": {
+			redis: `['default' => ['scheme' => 'unix', 'path' => '/run/redis.sock', 'host' => '10.0.0.5']]`,
+			want:  resp.Target{Network: resp.NetworkUnix, Addr: "/run/redis.sock", Username: "", Password: "", DB: 0},
+		},
+		"phpredis socket": {
+			redis: `['default' => ['host' => '/run/redis.sock', 'port' => 0, 'password' => ['u', 'p']]]`,
+			want:  resp.Target{Network: resp.NetworkUnix, Addr: "/run/redis.sock", Username: "u", Password: "p", DB: 0},
+		},
+		"tcp scheme on the host": {
+			redis: `['default' => ['host' => 'tcp://10.0.0.5', 'port' => 6380]]`,
+			want:  resp.Target{Network: resp.NetworkTCP, Addr: testServerAddr, Username: "", Password: "", DB: 0},
+		},
+	}
+
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := primary(t, mustOpenRedis(t, redisProject(t, test.redis))); got != test.want {
+				t.Errorf("target = %+v, want %+v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestOpenRedisReadsREDISURLWithoutAConnection(t *testing.T) {
+	t.Parallel()
+
+	proj := laraveltest.Project(t, laraveltest.Files{laravel.DotEnv: "REDIS_URL=redis://10.0.0.5:6380/4\n"})
+
+	want := resp.Target{Network: resp.NetworkTCP, Addr: testServerAddr, Username: "", Password: "", DB: 4}
+	if got := primary(t, mustOpenRedis(t, proj)); got != want {
+		t.Errorf("target = %+v, want %+v", got, want)
+	}
+}
+
+func TestOpenRedisTakesThePrefixFromTheURL(t *testing.T) {
+	t.Parallel()
+
+	proj := redisProject(t, `['default' => ['url' => 'redis://10.0.0.5?prefix=`+keyPrefix+`']]`)
+
+	if got := mustOpenRedis(t, proj).Prefix; got != keyPrefix {
+		t.Errorf("prefix = %q, want %q", got, keyPrefix)
+	}
+}
+
+func TestOpenRedisRefusesServersItCannotConnectTo(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"tls scheme":       `['default' => ['scheme' => 'tls', 'host' => 'a']]`,
+		"tls host":         `['default' => ['host' => 'tls://a']]`,
+		"rediss url":       `['default' => ['url' => 'rediss://a:1']]`,
+		"tls driver":       `['default' => ['driver' => 'tls', 'host' => 'a']]`,
+		"phpredis context": `['default' => ['host' => 'a', 'context' => ['stream' => ['verify_peer' => false]]]]`,
+		"socket sans path": `['default' => ['scheme' => 'unix']]`,
+		"database name":    `['default' => ['host' => 'a', 'database' => 'cache']]`,
+		"malformed url":    `['default' => ['url' => 'redis://a:port']]`,
+	}
+
+	for name, redis := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := OpenRedis(redisProject(t, redis), testConnection)
+			if !errors.Is(err, ErrRedisConfig) {
+				t.Errorf("OpenRedis = %v, want ErrRedisConfig", err)
+			}
+		})
+	}
+}
+
+func TestOpenRedisTakesAConnectionsCredentialsFromItsConfigOnly(t *testing.T) {
+	t.Parallel()
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		laravel.DotEnv: "REDIS_USERNAME=env\nREDIS_PASSWORD=secret\n",
+		databaseConfig: phpReturn + "['redis' => ['default' => ['host' => '10.0.0.5']]];",
+	})
+
+	if got := primary(t, mustOpenRedis(t, proj)); got.Username != "" || got.Password != "" {
+		t.Errorf("credentials = %q, %q; want none, as the connection sets none", got.Username, got.Password)
 	}
 }
