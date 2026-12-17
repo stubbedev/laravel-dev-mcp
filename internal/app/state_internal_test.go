@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/beanstalk/beanstalktest"
 	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
@@ -779,4 +780,34 @@ func sqlitePlan(t *testing.T, sqlDB *sql.DB, query statement) []string {
 	}
 
 	return plan
+}
+
+func TestStateQueueReadsBeanstalkdTubesAndPeeksTheirHeads(t *testing.T) {
+	t.Parallel()
+
+	srv := beanstalktest.Start(t)
+	srv.Put(testDefaultQueue, `{"job":"first"}`)
+	srv.Put(testDefaultQueue, `{"job":"second"}`)
+	srv.PutDelayed(testOtherQueue, `{"job":"later"}`)
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		testConfigFile("queue"): `<?php return ['connections' => ['` + string(queue.DriverBeanstalkd) + `' => [` +
+			`'driver' => 'beanstalkd', 'host' => '` + srv.Host() + `', 'port' => ` + srv.Port() + `]]];`,
+	})
+
+	out := runStateQueue(t, proj, string(queue.DriverBeanstalkd))
+
+	wantQueues := []queue.Depth{
+		{Queue: testOtherQueue, Pending: 0, Reserved: 0, Delayed: 1, NextDue: time.Time{}},
+		{Queue: testDefaultQueue, Pending: 2, Reserved: 0, Delayed: 0, NextDue: time.Time{}},
+	}
+	if out.Driver != queue.DriverBeanstalkd || out.Scaling != scaling.Auto ||
+		!reflect.DeepEqual(out.Queues, wantQueues) {
+		t.Errorf("state queue = %+v, want auto scaling and queues %+v", out, wantQueues)
+	}
+
+	wantSample := []map[string]any{{jobQueueColumn: testDefaultQueue, jobPayloadColumn: map[string]any{"job": "first"}}}
+	if !reflect.DeepEqual(out.Sample, wantSample) {
+		t.Errorf("sample = %+v, want %+v", out.Sample, wantSample)
+	}
 }

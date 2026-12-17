@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/stubbedev/laraveld/internal/beanstalk"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
 	"github.com/stubbedev/laraveld/internal/queue"
@@ -565,8 +566,9 @@ type queueSampler func(
 //
 //nolint:gochecknoglobals // the driver table queueSample looks up
 var queueSamplers = map[queue.Driver]queueSampler{
-	queue.DriverRedis:    queueSampleRedis,
-	queue.DriverDatabase: queueSampleDatabase,
+	queue.DriverRedis:      queueSampleRedis,
+	queue.DriverDatabase:   queueSampleDatabase,
+	queue.DriverBeanstalkd: queueSampleBeanstalkd,
 }
 
 // queueSample is the first waiting jobs of the queues.
@@ -642,12 +644,47 @@ func queueSampleRedis(
 		for _, item := range items {
 			sample = append(
 				sample,
-				map[string]any{jobQueueColumn: names[idx], "payload": decodeMaybe(fmt.Sprint(item))},
+				map[string]any{jobQueueColumn: names[idx], jobPayloadColumn: decodeMaybe(fmt.Sprint(item))},
 			)
 		}
 	}
 
 	return sample[:min(len(sample), stateQueueSampleSize)], nil
+}
+
+// queueSampleBeanstalkd is the job at the head of each beanstalkd queue's
+// ready jobs, peeked in one pipelined round trip.
+func queueSampleBeanstalkd(
+	ctx context.Context,
+	_ *laravel.Project,
+	conn queue.Connection,
+	names []string,
+) ([]map[string]any, error) {
+	addr, err := conn.BeanstalkdAddr()
+	if err != nil {
+		return nil, fmt.Errorf("locate the queue's beanstalkd: %w", err)
+	}
+
+	client, err := beanstalk.Dial(ctx, addr)
+	if err != nil {
+		return nil, fmt.Errorf("connect to the queue's beanstalkd: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	jobs, err := client.PeekReady(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("read the queue heads: %w", err)
+	}
+
+	sample := make([]map[string]any, 0, min(len(jobs), stateQueueSampleSize))
+	for _, job := range jobs[:min(len(jobs), stateQueueSampleSize)] {
+		sample = append(
+			sample,
+			map[string]any{jobQueueColumn: job.Tube, jobPayloadColumn: decodeMaybe(string(job.Body))},
+		)
+	}
+
+	return sample, nil
 }
 
 // ── shared table reads / decoding ────────────────────────────────────────────
@@ -686,13 +723,14 @@ const (
 	sortDescending sortDirection = "DESC"
 )
 
-// Columns of Laravel's own tables the samples filter and order by: the primary
-// key of the jobs and failed_jobs tables and of the cache table, and the queue
-// a job waits on.
+// Columns of Laravel's own tables the samples filter, order and decode by: the
+// primary key of the jobs and failed_jobs tables and of the cache table, the
+// queue a job waits on and its payload, which samples of every driver list.
 const (
-	jobIDColumn    = "id"
-	cacheKeyColumn = "key"
-	jobQueueColumn = "queue"
+	jobIDColumn      = "id"
+	cacheKeyColumn   = "key"
+	jobQueueColumn   = "queue"
+	jobPayloadColumn = "payload"
 )
 
 // readTable returns the rows read asks for.
@@ -850,8 +888,8 @@ func decodePayloads(rows []map[string]any, limit int) []map[string]any {
 	rows = rows[:min(len(rows), limit)]
 
 	for _, m := range rows {
-		if pv, ok := m["payload"]; ok {
-			m["payload"] = decodeMaybe(fmt.Sprint(pv))
+		if pv, ok := m[jobPayloadColumn]; ok {
+			m[jobPayloadColumn] = decodeMaybe(fmt.Sprint(pv))
 		}
 	}
 
