@@ -36,11 +36,16 @@ processes:
   horizon:
     run: [php, artisan, horizon]
     watch: true
+open: serve
 ```
 
 The first line is the yaml-language-server modeline: editors that use
 yaml-language-server, such as VS Code with Red Hat's YAML extension, validate
 and complete the file against the schema.
+
+`open` names the part whose URL `laraveld up` opens in the browser once it is
+up, as `up --open-part` does; `up --no-open` skips it, and a part that does not
+run in this `up` is skipped with a status line. See [up](commands.md#up).
 
 `laraveld.<env>.yaml` (with `--env <env>`) and then `laraveld.local.yaml` are
 merged over it when present: mappings merge key by key, lists and scalars

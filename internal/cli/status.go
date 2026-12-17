@@ -136,52 +136,69 @@ func awaitReady(ctx context.Context, app appRuntime, timeout time.Duration) (run
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	var (
+		status  rundir.Status
+		readErr error
+	)
+
+	reached := pollUntil(ctx, func(ctx context.Context) bool {
+		status, readErr = readStatus(app)
+
+		return readErr != nil || status.Running && ready(ctx, status.Parts())
+	})
+
+	switch {
+	case readErr != nil:
+		return rundir.Status{}, readErr
+	case !reached:
+		return rundir.Status{}, &TimeoutError{
+			Advice: noAdvice(),
+			Err:    fmt.Errorf("wait %v for %s to run: %w", timeout, app.root, ctx.Err()),
+		}
+	}
+
+	return status, nil
+}
+
+// pollUntil checks done every waitEvery until it holds, and reports whether
+// it did before ctx ended.
+func pollUntil(ctx context.Context, done func(context.Context) bool) bool {
 	ticker := time.NewTicker(waitEvery)
 	defer ticker.Stop()
 
-	for {
-		status, err := readStatus(app)
-		if err != nil {
-			return rundir.Status{}, err
-		}
-
-		if status.Running && ready(ctx, status.Parts()) {
-			return status, nil
-		}
-
+	for !done(ctx) {
 		select {
 		case <-ctx.Done():
-			return rundir.Status{}, &TimeoutError{
-				Advice: noAdvice(),
-				Err:    fmt.Errorf("wait %v for %s to run: %w", timeout, app.root, ctx.Err()),
-			}
+			return false
 		case <-ticker.C:
 		}
 	}
+
+	return true
 }
 
 func ready(ctx context.Context, parts []rundir.Part) bool {
-	if !allUp(parts) {
+	return !slices.ContainsFunc(parts, func(part rundir.Part) bool { return !partReady(ctx, part) })
+}
+
+// partReady says whether part is running or idle and, when it runs and
+// listens, accepts connections; an idle part is not dialled, which would
+// start it.
+func partReady(ctx context.Context, part rundir.Part) bool {
+	address := part.Address()
+	if part.State != rundir.PhaseRunning || address == "" {
+		return part.State.Up()
+	}
+
+	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+
+	conn, err := new(net.Dialer).DialContext(dialCtx, "tcp", address)
+	if err != nil {
 		return false
 	}
 
-	for _, part := range parts {
-		address := part.Address()
-		if address == "" || part.State == rundir.PhaseIdle {
-			continue
-		}
-
-		dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
-		conn, err := new(net.Dialer).DialContext(dialCtx, "tcp", address)
-
-		cancel()
-
-		if err != nil {
-			return false
-		}
-
-		_ = conn.Close()
-	}
+	_ = conn.Close()
 
 	return true
 }

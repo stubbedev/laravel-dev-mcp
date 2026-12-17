@@ -44,13 +44,14 @@ type plannedUnit struct {
 type upFlags struct {
 	only   []string
 	except []string
+	open   openSwitch
 }
 
 func newUpCmd(env *Env) *cobra.Command {
 	var flags upFlags
 
 	cmd := new(cobra.Command)
-	cmd.Use = upName + " [--" + onlyFlag + " name,...] [--" + exceptFlag + " name,...]"
+	cmd.Use = upName + " [--" + onlyFlag + " name,...] [--" + exceptFlag + " name,...] [--" + openFlag + "]"
 	cmd.Short = "Run the whole stack in one foreground command"
 	cmd.Long = "Run every part of the app's local stack at once, each as its own command would: " + serveName +
 		"; " + queueName + ":<group> per queue group unless the queue connection's driver runs no worker (" +
@@ -65,15 +66,17 @@ func newUpCmd(env *Env) *cobra.Command {
 		", else " + strconv.Itoa(ws.DefaultPort) + ". Every part but " + serveName + " runs without $" + serve.PortVar +
 		", so a process that reads it cannot bind " + serveName + "'s port; a process with a port gets that one. " +
 		"A part that gives up stays down until the next change while the others run.\n" + lazyHelp() + "\n" +
+		openHelp() + "\n" +
 		"Output is prefixed with the part's name; with --" + jsonFlag + ", lifecycle events are JSON lines on stdout and " +
 		"the parts' output goes to stderr.\nSIGINT, SIGTERM or SIGHUP stops every part and exits 0; a second one " +
 		"kills what is left and exits 130. A part runs in one command per app: " + upName + " or the part's own " +
 		"command; a second one for it exits 1."
 	cmd.Example = "  " + version.Name + " " + upName + "\n" +
 		"  " + version.Name + " " + upName + " --" + exceptFlag + " " + stack.ViteName + "\n" +
-		"  " + version.Name + " " + upName + " --" + onlyFlag + " " + serveName + "," + queueName
+		"  " + version.Name + " " + upName + " --" + onlyFlag + " " + serveName + "," + queueName + "\n" +
+		"  " + version.Name + " " + upName + " --" + openFlag
 	cmd.Args = noArgs
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error { return flags.run(cmd.Context(), env) }
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error { return flags.run(cmd, env) }
 
 	flags.register(cmd.Flags())
 
@@ -83,12 +86,18 @@ func newUpCmd(env *Env) *cobra.Command {
 func (f *upFlags) register(flags *pflag.FlagSet) {
 	flags.StringSliceVar(&f.only, onlyFlag, nil, "run only these parts")
 	flags.StringSliceVar(&f.except, exceptFlag, nil, "run every part but these")
+	f.open.register(flags)
 }
 
-func (f *upFlags) run(ctx context.Context, env *Env) error {
+func (f *upFlags) run(cmd *cobra.Command, env *Env) error {
 	app, err := env.loadApp()
 	if err != nil {
 		return err
+	}
+
+	request, err := f.open.request(app.cfg)
+	if err != nil {
+		return usageError(cmd, err)
 	}
 
 	parts, err := stack.Plan(app.project, app.cfg, app.groups, f.only, f.except)
@@ -106,15 +115,42 @@ func (f *upFlags) run(ctx context.Context, env *Env) error {
 		states = append(states, unit.plannedPart.parts...)
 	}
 
-	return withDevSession(ctx, env, devOwner{root: app.root, command: upName, parts: states},
+	opening, err := browserOpening(env, request, parts, states)
+	if err != nil {
+		return usageError(cmd, err)
+	}
+
+	return withDevSession(cmd.Context(), env, devOwner{root: app.root, command: upName, parts: states},
 		func(ctx context.Context, dev *devSession) error {
 			err := checkListeners(ctx, states)
 			if err != nil {
 				return err
 			}
 
-			return runStack(ctx, env, app, dev, units)
+			return runStack(ctx, env, app, dev, stackRun{units: units, opening: opening})
 		})
+}
+
+// browserOpening is what up opens for request among parts, whose states are
+// states, or nil for nothing; a part open in laraveld.yaml names that does
+// not run is not opened, which a status line says.
+func browserOpening(env *Env, request *openRequest, parts []stack.Part, states []rundir.Part) (*browserOpen, error) {
+	if request == nil {
+		return nil, nil //nolint:nilnil // nil is opening nothing
+	}
+
+	target, err := request.target(parts, states)
+
+	switch {
+	case errors.Is(err, errNotInRun) && request.source == openSetting:
+		env.Output().Statusf("not opening: %v", err)
+
+		return nil, nil //nolint:nilnil // nil is opening nothing
+	case err != nil:
+		return nil, err
+	}
+
+	return &browserOpen{part: target, open: env.process.openURL, clock: env.process.clock}, nil
 }
 
 func planUnits(env *Env, app loadedApp, bundles [][]stack.Part) ([]plannedUnit, error) {
@@ -230,9 +266,33 @@ func checkListeners(ctx context.Context, parts []rundir.Part) error {
 	return checkListening(ctx, parts)
 }
 
-func runStack(ctx context.Context, env *Env, app loadedApp, dev *devSession, planned []plannedUnit) error {
+// stackRun is what up runs: units, and opening, when not nil, once its part
+// is up.
+type stackRun struct {
+	units   []plannedUnit
+	opening *browserOpen
+}
+
+// startOpening opens r.opening's part, if any, once dev's state has it up;
+// the WaitGroup is done once that is over.
+func (r stackRun) startOpening(ctx context.Context, out Output, dev *devSession) *sync.WaitGroup {
+	opened := new(sync.WaitGroup)
+	if r.opening == nil {
+		return opened
+	}
+
+	opened.Go(func() {
+		r.opening.run(ctx, out, func(name string) (rundir.Part, bool) {
+			return dev.session.State().State().Find(name)
+		})
+	})
+
+	return opened
+}
+
+func runStack(ctx context.Context, env *Env, app loadedApp, dev *devSession, run stackRun) error {
 	var parts []stack.Part
-	for _, unit := range planned {
+	for _, unit := range run.units {
 		parts = append(parts, unit.parts...)
 	}
 
@@ -241,8 +301,8 @@ func runStack(ctx context.Context, env *Env, app loadedApp, dev *devSession, pla
 	lifecycle := outputs.lifecycle
 	outputOf := dev.partOutputs(outputs.part)
 
-	units := make([]stack.Unit, len(planned))
-	for i, unit := range planned {
+	units := make([]stack.Unit, len(run.units))
+	for i, unit := range run.units {
 		units[i] = stack.Unit{
 			Parts: unit.parts,
 			Run:   func(ctx context.Context, feed stack.Feed) error { return unit.run(ctx, outputOf, feed) },
@@ -265,6 +325,8 @@ func runStack(ctx context.Context, env *Env, app loadedApp, dev *devSession, pla
 
 	lifecycle.Statusf("running %s", strings.Join(names, ", "))
 
+	opened := run.startOpening(ctx, lifecycle, dev)
+
 	var (
 		recording sync.Mutex
 		eventErr  error
@@ -282,6 +344,9 @@ func runStack(ctx context.Context, env *Env, app loadedApp, dev *devSession, pla
 		},
 		Clock: env.process.clock,
 	})
+
+	cancel()
+	opened.Wait()
 
 	return errors.Join(runErr, eventErr, outputs.close())
 }

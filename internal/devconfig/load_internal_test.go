@@ -375,7 +375,7 @@ func invalidGroup(name, key, value string, message ...string) invalidFile {
 func invalidKeys() []invalidFile {
 	return []invalidFile{
 		invalid("unknown top-level key", "serv: {}\n", "/serv",
-			`unknown key "serv"`, "valid keys: $schema, idle, php, processes, queue, serve, watch, ws"),
+			`unknown key "serv"`, "valid keys: $schema, idle, open, php, processes, queue, serve, watch, ws"),
 		invalid("unknown nested key", "serve:\n  workers: 2\n  servr: octane\n", "/serve/servr",
 			`unknown key "servr"`, "valid keys: lazy, on_change, reload, run, server, workers"),
 		invalid("unknown key in a queue group", "queue:\n  groups:\n    media:\n      maxx: 1\n",

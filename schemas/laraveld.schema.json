@@ -321,6 +321,10 @@
   },
   "$id": "https://raw.githubusercontent.com/stubbedev/laraveld/master/schemas/laraveld.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+    },
+    "open": {
+      "type": "string",
+      "description": "The part whose URL up opens in the browser once it is up, as up --open-part does; up --no-open does not."
   "title": "laraveld.yaml",
   "description": "Optional per-project settings of laraveld; every key has a default.",
   "additionalProperties": false

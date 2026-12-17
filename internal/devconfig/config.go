@@ -90,6 +90,7 @@ type Config struct {
 	WS        WS                 `json:"ws"                 jsonschema:"The websocket server."`
 	Processes map[string]Process `json:"processes,omitzero" jsonschema:"Extra long-running commands of the stack, by name."`
 	Idle      Duration           `json:"idle"               jsonschema:"How long a lazy part runs without an open connection before it is stopped."`
+	Open      string             `json:"open,omitzero"      jsonschema:"The part whose URL up opens in the browser once it is up, as up --open-part does; up --no-open does not."`
 }
 
 // Watch selects the paths whose changes restart or reload processes.
@@ -164,6 +165,7 @@ func Defaults() Config {
 		WS:        WS{Run: nil, Lazy: false},
 		Processes: nil,
 		Idle:      Duration(defaultIdle),
+		Open:      "",
 	}
 }
 

@@ -110,7 +110,18 @@ stopped again after `idle` without a connection.
 laraveld up
 laraveld up --except vite
 laraveld up --only serve,queue
+laraveld up --open
 ```
+
+`--open` opens a part's URL in the default browser (`xdg-open` on Linux,
+`open` on macOS) once its port accepts connections, or at once when it is lazy
+and `idle`, since the browser's request starts it. The part is the one
+`--open-part <name>` names, else `open` in `laraveld.yaml`, else `vite` when it
+has a `port`, any other process with a `port`, or `serve`. A process with a
+`port` has the URL `http://127.0.0.1:<port>`; a host of `0.0.0.0` or `::` opens
+as `127.0.0.1`. `--open-part` and `open` open without `--open`; `--no-open`
+does not. A part not up within 2m, or a browser that cannot be started, is a
+status line; the stack runs on either way.
 
 Each part runs in one command per app: either `up` or the part's own command. A
 second command for a running part exits 1.

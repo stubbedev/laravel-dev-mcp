@@ -169,6 +169,7 @@ func processPart(env *Env, app loadedApp, name string, process devconfig.Process
 	state := rundir.Starting(name)
 	if process.Port != 0 {
 		state.Host, state.Port = serve.DefaultHost, int(process.Port)
+		state.URL = serve.HTTPScheme + state.Address()
 	}
 
 	return env.listening(app, state, process.Lazy).part(func(server serve.Listen) partRunner {

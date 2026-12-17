@@ -99,6 +99,11 @@ func testHost(
 		serveMCP: serveMCP,
 		groups:   newGroupSet(),
 		clock:    clock.System{},
+		openURL: func(_ context.Context, address string) error {
+			t.Errorf("opened %s in the browser", address)
+
+			return nil
+		},
 	}
 }
 

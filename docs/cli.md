@@ -349,12 +349,13 @@ Run every part of the app's local stack at once, each as its own command would: 
 --only and --except take part names; queue selects every group. Every port is resolved before anything starts, and two parts on one port is an error. $PORT is the app's public port and sets serve's port only; ws listens on REVERB\_SERVER\_PORT, else 8080. Every part but serve runs without $PORT, so a process that reads it cannot bind serve's port; a process with a port gets that one. A part that gives up stays down until the next change while the others run.
 A lazy part (serve.lazy, ws.lazy, processes.\<name\>.lazy in laraveld.yaml) is idle until the first connection to its port: laraveld holds the port, starts the server on a loopback port of its own and proxies to it, and stops it once no connection has been open for the idle period (idle, default 10m).
 Output is prefixed with the part's name; with --json, lifecycle events are JSON lines on stdout and the parts' output goes to stderr.
+--open opens a part's URL in the browser once it accepts connections, or at once when it is lazy and idle: the part --open-part names, else open in laraveld.yaml, else vite with a port, a process with a port, or serve. --open-part and open in laraveld.yaml open without --open; --no-open does not. A part that is not up after 2m is not opened, and the stack runs on either way.
 SIGINT, SIGTERM or SIGHUP stops every part and exits 0; a second one kills what is left and exits 130. A part runs in one command per app: up or the part's own command; a second one for it exits 1.
 
 Usage:
 
 ```text
-laraveld up [--only name,...] [--except name,...] [flags]
+laraveld up [--only name,...] [--except name,...] [--open] [flags]
 ```
 
 Examples:
@@ -364,12 +365,16 @@ laraveld up
 laraveld up --except vite
 laraveld up --only serve,queue
 ```
+laraveld up --open
 
 Flags:
 
 ```text
-      --except strings   run every part but these
-      --only strings     run only these parts
+      --except strings     run every part but these
+      --no-open            do not open the part open in laraveld.yaml names
+      --only strings       run only these parts
+      --open               open a part's URL in the browser once it is up
+      --open-part string   open this part's URL in the browser once it is up
 ```
 
 ## laraveld version
@@ -429,6 +434,7 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `$schema` | string |  | The schema of this file. |
 | `idle` | string (`go-duration`) | `"10m"` | How long a lazy part runs without an open connection before it is stopped. |
 | `php` | string or array of string (`laraveld-command`) | `["php"]` | The PHP command artisan runs under. LARAVELD\_PHP overrides it. |
+| `open` | string |  | The part whose URL up opens in the browser once it is up, as up --open-part does; up --no-open does not. |
 | `processes` | object of object |  | Extra long-running commands of the stack, by name. |
 | `processes.<name>.cwd` | string |  | Working directory, relative to the app root. |
 | `processes.<name>.env` | object of string |  | Extra environment variables; {host} and {port} are replaced in their values. |

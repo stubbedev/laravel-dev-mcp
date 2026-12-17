@@ -35,6 +35,7 @@ type host struct {
 	serveMCP       func(ctx context.Context, transport app.Transport) error
 	groups         *groupSet
 	clock          clock.Clock
+	openURL        opener
 }
 
 // Main runs laraveld with args (the arguments after the program name) on the
@@ -64,6 +65,7 @@ func Main(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 		serveMCP:       app.RunMCP,
 		groups:         groups,
 		clock:          clock.System{},
+		openURL:        openInBrowser,
 	}, signals)
 
 	err := groups.close()
