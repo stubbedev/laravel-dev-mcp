@@ -14,14 +14,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-test:
-    name: go build + test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
+  build-test-linux:
+    name: go build + test (ubuntu-latest)
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 5s --health-retries 30
+      mysql:
+        image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 2s --health-timeout 5s --health-retries 60
+      postgres:
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      LARAVELD_TEST_REDIS_ADDR: 127.0.0.1:6379
+      LARAVELD_TEST_MYSQL_DSN: root@tcp(127.0.0.1:3306)/
+      LARAVELD_TEST_PGSQL_DSN: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+    steps: &build-test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -32,6 +52,11 @@ jobs:
       - run: go build ./...
       - run: go vet ./...
       - run: go test ./...
+
+  build-test-macos:
+    name: go build + test (macos-latest)
+    runs-on: macos-latest
+    steps: *build-test-steps
 
   nix:
     name: nix flake check + golangci-lint

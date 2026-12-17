@@ -33,10 +33,18 @@ type wakeRun struct {
 func startWake(t *testing.T, addr string, clk clock.Clock) wakeRun {
 	t.Helper()
 
-	run := wakeRun{wake: nil, lost: make(chan error, burstSize), done: make(chan error, 1)}
 	target := resp.Target{Addr: addr, Username: "", Password: "", DB: 0}
-	deps := WakeDeps{Clock: clk, Lost: func(err error) { run.lost <- err }}
-	run.wake = wakeOn(target, RedisKeys{prefix: testRedisPrefix}, append(watchedQueues(), testQueue), deps)
+
+	return runWake(t, clk, func(deps WakeDeps) *Wake {
+		return wakeOn(target, RedisKeys{prefix: testRedisPrefix}, append(watchedQueues(), testQueue), deps)
+	})
+}
+
+func runWake(t *testing.T, clk clock.Clock, open func(WakeDeps) *Wake) wakeRun {
+	t.Helper()
+
+	run := wakeRun{wake: nil, lost: make(chan error, burstSize), done: make(chan error, 1)}
+	run.wake = open(WakeDeps{Clock: clk, Lost: func(err error) { run.lost <- err }})
 
 	ctx, cancel := context.WithCancel(t.Context())
 
@@ -173,12 +181,17 @@ func TestWakeUnavailableWhenConfigSetIsRefused(t *testing.T) {
 	srv.RefuseConfigSet()
 
 	run := startWake(t, srv.Addr(), clock.System{})
+	run.wantUnavailable(t)
+}
+
+func (r wakeRun) wantUnavailable(t *testing.T) {
+	t.Helper()
 
 	var err error
 
 	select {
-	case err = <-run.done:
-		run.done <- err
+	case err = <-r.done:
+		r.done <- err
 	case <-time.After(testWait):
 		t.Fatal("Run kept going after CONFIG SET was refused")
 	}
@@ -193,8 +206,8 @@ func TestWakeUnavailableWhenConfigSetIsRefused(t *testing.T) {
 		t.Errorf("message %q is not one line naming %s and %s", msg, notifyKeyspaceEvents, keyspaceFlag+classFlags)
 	}
 
-	if len(run.lost) != 0 || len(run.wake.Wakes()) != 0 {
-		t.Errorf("refusal reported %d losses and %d wakes, want none", len(run.lost), len(run.wake.Wakes()))
+	if len(r.lost) != 0 || len(r.wake.Wakes()) != 0 {
+		t.Errorf("refusal reported %d losses and %d wakes, want none", len(r.lost), len(r.wake.Wakes()))
 	}
 }
 
