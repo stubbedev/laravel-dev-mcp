@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -33,7 +34,13 @@ func configFile(root string) string {
 func configOf(t *testing.T, root string) effectiveConfig {
 	t.Helper()
 
-	got := runFake(t, "-C", root, jsonArg, configName)
+	return configWith(t, root, nil)
+}
+
+func configWith(t *testing.T, root string, environ map[string]string) effectiveConfig {
+	t.Helper()
+
+	got := runWith(t, testHost(t, false, environ, new(fakeServer).serve), "-C", root, jsonArg, configName)
 	if got.exit != exitOK {
 		t.Fatalf("exit = %d, stderr = %s", got.exit, got.stderr)
 	}
@@ -74,6 +81,34 @@ func TestConfigPrintsDetectionAndFilesRead(t *testing.T) {
 
 	if !slices.Equal(effective.Files, []string{path}) {
 		t.Errorf("files = %q, want %q", effective.Files, path)
+	}
+}
+
+func TestConfigShowsThePortsUpUses(t *testing.T) {
+	t.Parallel()
+
+	root := appWithConfig(t, "serve:\n  server: artisan\nws:\n  run: node ws.js --port {port}\n")
+	publicPort, reverbPort := 9000, 6001
+
+	cases := []struct {
+		name    string
+		environ map[string]string
+		wsPort  int
+	}{
+		{name: "$PORT", environ: map[string]string{serve.PortVar: strconv.Itoa(publicPort)}, wsPort: ws.DefaultPort},
+		{
+			name:    "$PORT and the reverb port",
+			environ: map[string]string{serve.PortVar: strconv.Itoa(publicPort), ws.PortEnv: strconv.Itoa(reverbPort)},
+			wsPort:  reverbPort,
+		},
+	}
+
+	for _, test := range cases {
+		effective := configWith(t, root, test.environ)
+		if effective.Serve.Port != publicPort || effective.WS.Port != test.wsPort {
+			t.Errorf("%s: serve on %d, ws on %d; want serve on %d and ws on %d", test.name, effective.Serve.Port,
+				effective.WS.Port, publicPort, test.wsPort)
+		}
 	}
 }
 

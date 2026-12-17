@@ -164,7 +164,7 @@ func detectServe(env *Env, app loadedApp) detectedServe {
 }
 
 func detectWS(env *Env, app loadedApp) detectedWS {
-	plan, err := planWS(env, app, configuredWS())
+	plan, err := planWS(env, app, stackWS())
 
 	return detectedWS{
 		WS:        app.cfg.WS,
