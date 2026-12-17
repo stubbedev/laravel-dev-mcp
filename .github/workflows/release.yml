@@ -133,9 +133,15 @@ jobs:
 
       - name: Publish to npm
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           LARAVELD_SKIP_DOWNLOAD: '1'
-        run: npm publish --provenance --access public
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "$(npm view "$NAME@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "$NAME@$VERSION is already on npm; nothing to publish"
+            exit 0
+          fi
+          npm publish
 
   bump-tap:
     name: bump homebrew tap
