@@ -168,15 +168,16 @@ func doctorProbesSkipped(reason error) doctorProbes {
 	}
 }
 
-// doctorEnvChecks covers .env, its keys vs .env.example, APP_KEY and the
-// environment summary.
+// doctorEnvChecks covers the env file Laravel loads, its keys vs
+// .env.example, APP_KEY and the environment summary.
 func doctorEnvChecks(proj *laravel.Project) []doctorCheck {
 	var checks []doctorCheck
 
-	_, err := os.Stat(proj.Path(laravel.DotEnv))
+	_, err := os.Stat(proj.Path(proj.EnvFileName()))
 	if err != nil {
 		checks = append(checks, doctorCheck{
-			doctorCheckEnvFile, statusError, ".env missing — copy .env.example, then `php artisan key:generate`",
+			doctorCheckEnvFile, statusError,
+			proj.EnvFileName() + " missing — copy " + laravel.EnvExample + ", then `php artisan key:generate`",
 		})
 	} else {
 		checks = append(checks, doctorCheck{doctorCheckEnvFile, statusOK, ""})
@@ -194,9 +195,9 @@ func doctorEnvChecks(proj *laravel.Project) []doctorCheck {
 	})
 }
 
-// envKeysCheck flags keys present in .env.example but absent from .env — the
-// classic "pulled a branch that added a config var" trap. No check when there
-// is no .env.example to compare against.
+// envKeysCheck flags keys present in .env.example but absent from the env
+// file Laravel loads — the classic "pulled a branch that added a config var"
+// trap. No check when there is no .env.example to compare against.
 func envKeysCheck(proj *laravel.Project) []doctorCheck {
 	example, err := proj.EnvFile(laravel.EnvExample)
 	if err != nil {
@@ -207,7 +208,7 @@ func envKeysCheck(proj *laravel.Project) []doctorCheck {
 		return nil
 	}
 
-	env, err := proj.EnvFile(laravel.DotEnv)
+	env, err := proj.EnvFile(proj.EnvFileName())
 	if err != nil {
 		return []doctorCheck{{doctorCheckEnvKeys, statusError, err.Error()}}
 	}
@@ -227,7 +228,10 @@ func envKeysCheck(proj *laravel.Project) []doctorCheck {
 	slices.Sort(missing)
 
 	return []doctorCheck{
-		{doctorCheckEnvKeys, statusWarn, "in .env.example but missing from .env: " + strings.Join(missing, ", ")},
+		{
+			doctorCheckEnvKeys, statusWarn,
+			"in " + laravel.EnvExample + " but missing from " + proj.EnvFileName() + ": " + strings.Join(missing, ", "),
+		},
 	}
 }
 

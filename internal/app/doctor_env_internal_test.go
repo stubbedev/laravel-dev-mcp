@@ -79,3 +79,28 @@ func TestDoctorReportsAnEnvExamplePhpdotenvRejects(t *testing.T) {
 
 	t.Errorf("no %s check", doctorCheckEnvKeys)
 }
+
+func TestDoctorComparesTheSelectedEnvFileWithTheExample(t *testing.T) {
+	t.Parallel()
+
+	staging := laravel.SpecificEnvFile("staging")
+	root := laraveltest.App(t, laraveltest.Files{
+		laravel.DotEnv:     "APP_KEY=base64:k\nAPP_NAME=Acme\n",
+		staging:            "APP_KEY=base64:k\n",
+		laravel.EnvExample: "APP_KEY=\nAPP_NAME=\n",
+	})
+	project := laraveltest.New(t, root, laravel.Options{EnvName: "staging", PHP: nil, Cache: nil, ProcessEnv: nil})
+
+	for _, check := range doctorEnvChecks(project) {
+		if check.Name == doctorCheckEnvKeys {
+			want := "missing from " + staging + ": APP_NAME"
+			if check.Status != statusWarn || !strings.Contains(check.Detail, want) {
+				t.Errorf("%s = %+v, want a warning with %q", doctorCheckEnvKeys, check, want)
+			}
+
+			return
+		}
+	}
+
+	t.Errorf("no %s check", doctorCheckEnvKeys)
+}
