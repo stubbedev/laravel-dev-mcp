@@ -100,7 +100,9 @@ cannot know.
 
 Every command acts on the Laravel app at or above the working directory (the
 nearest directory with an `artisan` file), or the one `-C <dir>` names. `--env
-<name>` overlays `.env.<name>` (and `phpunit.xml` for `testing`) on `.env`.
+<name>` reads `.env.<name>` instead of `.env` when it exists, as `artisan --env`
+does, else the file `$APP_ENV` selects the same way, with `phpunit.xml`'s
+`<env>` entries over it for `testing`.
 [`docs/cli.md`](docs/cli.md) is the full reference of every command and flag,
 generated from the code by `laraveld help --markdown`.
 
@@ -475,7 +477,7 @@ All tools are exposed up front. Works on any Laravel app:
 - `db_connections`: every configured connection (from `config/database.php`, passwords masked).
 - `db_schema`: list tables, or describe one table's columns, indexes and foreign keys (honors the table prefix).
 - `db_query`: **read-only** SQL (SELECT, SHOW, EXPLAIN, DESCRIBE, WITH, PRAGMA only).
-  - The three `db_*` tools accept `env=testing` (or any env name) to target the **test database**: it overlays `.env.testing` and, for `testing`, `phpunit.xml` `<env>` entries over `.env`, matching how Laravel resolves config under tests.
+  - The three `db_*` tools accept `env=testing` (or any env name) to target the **test database**: it reads `.env.<env>` instead of `.env` when it exists, with `phpunit.xml` `<env>` entries over it for `testing`, matching how Laravel resolves config under tests.
 - `models`: discover Eloquent models across `app/`, `app/Modules/`, `Modules/`, `src/` (AST parse, no PHP run): table, fillable, casts, relationships.
 - `logs`: application and frontend logs. `source=app` (default) tails the newest `laravel*.log` (resolved via `config/logging.php`, honoring a custom `LOG_CHANNEL` or path and daily rotation), filterable by `level`; `source=error` returns the last error-level entry; `source=browser` tails `storage/logs/browser.log`; `source=dev` tails the output of the parts `laraveld` runs (every part, each line prefixed `name | `, or one with `name`).
 - `dev_status`: what `laraveld up`, `serve`, `queue`, `ws` or `run` runs for the app: each part's state (`starting`, `running`, `backoff`, `gave_up`, `stopped`), pid, port and URL, restarts and reloads with the last reason of each, and for queue groups the workers and pending, reserved and delayed jobs. With nothing running: `{"running": false}` and the command that starts it.
