@@ -137,8 +137,9 @@ type Profile struct {
 // and RoadRunner reload their workers on a code change with
 // `php artisan octane:reload`; FrankenPHP restarts, since an in-process
 // worker reload can hang behind a long streamed response. octane:start
-// --workers and octane:reload --server exist since laravel/octane 1.0;
-// FrankenPHP needs a laravel/octane 2 release.
+// --server --host --port --workers and octane:reload --server exist since
+// laravel/octane 1.0, and octane:reload exits 1 when no server runs; Octane
+// reads OCTANE_PORT since 1.3.6 and runs FrankenPHP since 2.2.0.
 func octaneProfile(server octaneServer) Profile {
 	serverFlag := "--server=" + string(server)
 	codeReaction := Reload
@@ -179,7 +180,7 @@ func frankenPHPProfile() Profile {
 }
 
 // artisanProfile serves the app with `php artisan serve`, which boots the app on
-// every request and restarts itself when .env changes.
+// every request and restarts itself when .env changes, since Laravel 8.0.
 func artisanProfile() Profile {
 	return Profile{
 		Name: string(devconfig.ServerArtisan),

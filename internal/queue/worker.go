@@ -37,7 +37,8 @@ func wholeSeconds(d time.Duration) (Seconds, error) {
 
 // Workers is how every group's workers are started: Command followed by
 // queue:work on Connection, in the app environment EnvName (empty: the app's
-// own .env).
+// own .env). Its --max-time, passed for a group with a max time, needs
+// Laravel 8.0; its other options are older.
 type Workers struct {
 	// Command is what queue:work is appended to, such as php artisan; it
 	// must not be empty.

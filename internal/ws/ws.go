@@ -55,7 +55,8 @@ type Server struct {
 
 // Detect picks the server for the app: ws.run from cfg with {host} and {port}
 // replaced and the port in serve.PortVar, else Reverb when laravel/reverb is
-// in composer.lock. reason says what decided it.
+// in composer.lock. reason says what decided it. reverb:start --host --port
+// --debug, HostEnv and PortEnv exist since laravel/reverb 1.0.
 func Detect(project *laravel.Project, cfg devconfig.WS, options Options) (Server, string, error) {
 	if cfg.Run != nil {
 		if options.Debug {
