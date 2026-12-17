@@ -151,3 +151,9 @@ the thread parked in PHP, and an idle worker burns a whole core. `queue` adds
 unless `GODEBUG` already sets `asyncpreemptoff`. If you start FrankenPHP workers
 yourself and see one at 100% CPU while idle, set
 `GODEBUG=asyncpreemptoff=1` on them.
+
+**Workers' output is visible.** `up` and `queue` print it live, prefixed with
+the part name (`queue:<group>`) when more than one part writes, and every part
+keeps its newest 2 MiB; `laraveld logs queue -f` follows every queue group,
+`laraveld logs queue:<group> -f` one. On a clean exit the logs are removed with
+the rest of the runtime directory.

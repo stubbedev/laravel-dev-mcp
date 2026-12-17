@@ -1,13 +1,19 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/rundir"
+	"github.com/stubbedev/laraveld/internal/serve"
+	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/supervise"
+	"github.com/stubbedev/laraveld/internal/testnet"
 )
 
 const (
@@ -46,6 +52,65 @@ func requireLines(t *testing.T, live *liveRun, want []string) {
 		if got := live.line(); got != line {
 			t.Fatalf("printed %q, want %q; stderr: %s", got, line, live.stderr)
 		}
+	}
+}
+
+func requireLogOutput(t *testing.T, got runResult, want ...string) {
+	t.Helper()
+
+	if got.exit != exitOK {
+		t.Fatalf("logs exit = %d, want %d; stderr: %s", got.exit, exitOK, got.stderr)
+	}
+
+	for _, line := range want {
+		if !strings.Contains(got.stdout, line+"\n") {
+			t.Fatalf("logs stdout = %q, want a line %q", got.stdout, line)
+		}
+	}
+}
+
+func TestLogsSelectsEveryPartOfAPrefix(t *testing.T) {
+	t.Parallel()
+
+	app := newFakePHPApp(t, plainLockJSON)
+	part := func(name string) string {
+		command, err := json.Marshal(devconfig.Command{"sh", "-c", "echo out-" + name + "; exec sleep 300"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return "  " + name + ":\n    run: " + string(command) + "\n"
+	}
+
+	app.touch(t, devconfig.FileName, "processes:\n"+part("workers:big")+part("workers:small")+part("other"))
+	app.environ[rundir.StateHomeEnv] = t.TempDir()
+	app.environ[serve.PortVar] = strconv.Itoa(testnet.FreePort(t))
+
+	live := app.up(t, jsonArg, "--"+onlyFlag, "workers:big,workers:small,other")
+	awaitEvents(t, live, supervise.Started, "workers:big", "workers:small", "other")
+
+	for _, name := range []string{"workers:big", "workers:small", "other"} {
+		awaitStderr(t, live, "out-"+name)
+	}
+
+	got := app.run(t, logsName, "workers")
+	requireLogOutput(t, got,
+		stack.Prefixed("workers:big", "out-workers:big"),
+		stack.Prefixed("workers:small", "out-workers:small"),
+	)
+
+	if strings.Contains(got.stdout, "other") {
+		t.Fatalf("logs workers stdout = %q, want no part outside the prefix", got.stdout)
+	}
+
+	requireLogOutput(t, app.run(t, logsName, "workers:big"), "out-workers:big")
+
+	if got := app.run(t, logsName, "workers:missing"); got.exit != exitNotFound {
+		t.Fatalf("logs of an unknown prefix exit = %d, want %d; stderr: %s", got.exit, exitNotFound, got.stderr)
+	}
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 }
 

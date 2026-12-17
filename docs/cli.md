@@ -106,7 +106,7 @@ Flags:
 
 ## laraveld logs
 
-Show the last output of one part, or of every part with each line prefixed by the part's name. Each part keeps its newest 2 MiB.
+Show the last output of the selected parts, or of every part, with each line prefixed by the part's name when more than one is shown. NAME is a part's name, or a prefix such as queue, which selects every part whose name starts with it and a colon: all queue groups, or one group's connections. Each part keeps its newest 2 MiB.
 
 After a command was killed, the output it left stays until the part runs again; after a clean exit nothing is left and logs exits 4.
 -f keeps printing new output until interrupted. With --json, each line is a JSON object with the part's name.
@@ -122,6 +122,7 @@ Examples:
 ```sh
 laraveld logs
 laraveld logs serve -f
+laraveld logs queue -f
 laraveld logs queue:default -n 20
 ```
 

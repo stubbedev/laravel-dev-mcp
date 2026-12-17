@@ -126,9 +126,10 @@ symlink) owned by you with mode 0700.
   does not and 4 when nothing runs. `--wait` first waits until every part runs
   and every listening part accepts connections, and exits 5 after `--timeout`
   (1m).
-- `logs [name]` shows the newest output of one part, or of every part prefixed
-  with its name; each part keeps its newest 2 MiB. `-f` follows, `-n` sets the
-  number of lines.
+- `logs [name]` shows the newest output of one part, every part of a prefix
+  such as `queue` (all queue groups) with each line prefixed by its part,
+  or of every part; each part keeps its newest 2 MiB. `-f` follows, `-n` sets
+  the number of lines.
 - `restart [name...]` restarts parts (every part without names) and waits until
   they run again: a process is stopped and started, a queue group drains its
   workers, a server `serve` does not run itself is reloaded.

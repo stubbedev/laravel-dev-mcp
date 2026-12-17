@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,13 +73,16 @@ func newLogsCmd(env *Env) *cobra.Command {
 	cmd := new(cobra.Command)
 	cmd.Use = logsName + " [name]"
 	cmd.Short = "Show the output of the app's running parts"
-	cmd.Long = "Show the last output of one part, or of every part with each line prefixed by the part's name. " +
-		"Each part keeps its newest " + strconv.Itoa(rundir.LogSize/bytesPerMiB) + " MiB.\n\n" +
+	cmd.Long = "Show the last output of the selected parts, or of every part, with each line prefixed " +
+		"by the part's name when more than one is shown. NAME is a part's name, or a prefix such as " +
+		"queue, which selects every part whose name starts with it and a colon: all queue groups, " +
+		"or one group's connections. Each part keeps its newest " + strconv.Itoa(rundir.LogSize/bytesPerMiB) + " MiB.\n\n" +
 		"After a command was killed, the output it left stays until the part runs again; after a clean exit " +
 		"nothing is left and " + logsName + " exits 4.\n-f keeps printing new output until interrupted. With " +
 		"--" + jsonFlag + ", each line is a JSON object with the part's name."
 	cmd.Example = "  " + version.Name + " " + logsName + "\n" +
 		"  " + version.Name + " " + logsName + " " + serveName + " -f\n" +
+		"  " + version.Name + " " + logsName + " " + queueName + " -f\n" +
 		"  " + version.Name + " " + logsName + " " + stack.QueuePartName(adHocGroup) + " -n 20"
 	cmd.Args = maxOneArg
 	cmd.RunE = func(cmd *cobra.Command, args []string) error { return flags.run(cmd.Context(), env, args) }
@@ -120,7 +122,14 @@ func (f *logsFlags) run(ctx context.Context, env *Env, args []string) error {
 	}
 
 	if len(args) > 0 {
-		if !slices.Contains(names, args[0]) {
+		selected := make([]string, 0, len(names))
+		for _, name := range names {
+			if stack.PartMatches(name, args[0]) {
+				selected = append(selected, name)
+			}
+		}
+
+		if len(selected) == 0 {
 			return &NotFoundError{
 				Alternatives: names, Hints: nil,
 				Err: fmt.Errorf(
@@ -132,7 +141,7 @@ func (f *logsFlags) run(ctx context.Context, env *Env, args []string) error {
 			}
 		}
 
-		names = args
+		names = selected
 	}
 
 	logs := newLogWriter(env.Output(), names)

@@ -300,8 +300,15 @@ func (p Part) keptBy(only, except []string) bool {
 	return (len(only) == 0 || p.selectedByAny(only)) && !p.selectedByAny(except)
 }
 
+// PartMatches says whether selector names part: exactly, or as a prefix
+// followed by the name separator, which selects every part of a group such
+// as a queue group and its connections.
+func PartMatches(part, selector string) bool {
+	return part == selector || strings.HasPrefix(part, selector+nameSeparator)
+}
+
 func (p Part) selectedBy(name string) bool {
-	return p.Name == name || strings.HasPrefix(p.Name, name+nameSeparator)
+	return PartMatches(p.Name, name)
 }
 
 func (p Part) selectedByAny(names []string) bool {
