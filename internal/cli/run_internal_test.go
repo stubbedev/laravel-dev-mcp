@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -157,12 +156,7 @@ func TestRunCancelStopsTheWholeGroupAndExitsZero(t *testing.T) {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 
-	for _, field := range fields[:2] {
-		pid, err := strconv.Atoi(field)
-		if err != nil {
-			t.Fatalf("parse pid %q: %v", field, err)
-		}
-
+	for _, pid := range pids(t, fields[:2]) {
 		testwait.Gone(t, pid)
 	}
 
