@@ -127,7 +127,8 @@ func (g *Group) Signal(sig syscall.Signal) error {
 // Stop sends SIGTERM to the group, waits for the leader until grace elapses or
 // ctx ends, then sends SIGKILL to the group and waits for the leader. The
 // SIGKILL is sent even when the leader has already exited, so descendants that
-// outlived it are removed. Stop returns nil once the group is gone; calling it
+// outlived it are removed. Stop returns nil once the group is gone, which a
+// group whose members have all exited but are not yet reaped is; calling it
 // again, concurrently or after the leader exited by itself, is safe and
 // returns the first call's result.
 func (g *Group) Stop(ctx context.Context, grace time.Duration) error {
@@ -136,6 +137,13 @@ func (g *Group) Stop(ctx context.Context, grace time.Duration) error {
 	})
 
 	return g.stopErr
+}
+
+// Kill sends SIGKILL to every process in the group. A group that is gone,
+// including one whose members have all exited but are not yet reaped, is not
+// an error.
+func (g *Group) Kill() error {
+	return g.signalLive(syscall.SIGKILL)
 }
 
 func (g *Group) terminate(ctx context.Context, grace time.Duration) error {
@@ -150,7 +158,7 @@ func (g *Group) terminate(ctx context.Context, grace time.Duration) error {
 	case <-ctx.Done():
 	}
 
-	killErr := g.signalLive(syscall.SIGKILL)
+	killErr := g.Kill()
 	if killErr != nil {
 		return errors.Join(termErr, killErr)
 	}
@@ -162,11 +170,28 @@ func (g *Group) terminate(ctx context.Context, grace time.Duration) error {
 
 func (g *Group) signalLive(sig syscall.Signal) error {
 	err := g.Signal(sig)
-	if errors.Is(err, syscall.ESRCH) {
+
+	switch {
+	case errors.Is(err, syscall.ESRCH):
 		return nil
+	case errors.Is(err, syscall.EPERM):
+		return g.unlessAllExited(err)
+	default:
+		return err
+	}
+}
+
+func (g *Group) unlessAllExited(signalErr error) error {
+	live, err := groupLive(g.pid)
+	if err != nil {
+		return errors.Join(signalErr, err)
 	}
 
-	return err
+	if live {
+		return signalErr
+	}
+
+	return nil
 }
 
 func (g *Group) wait(cmd *exec.Cmd) {

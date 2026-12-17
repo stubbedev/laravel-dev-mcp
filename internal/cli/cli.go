@@ -176,8 +176,8 @@ func (s *groupSet) kill() error {
 	var errs []error
 
 	for group := range s.live {
-		err := group.Signal(syscall.SIGKILL)
-		if err != nil && !errors.Is(err, syscall.ESRCH) {
+		err := group.Kill()
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}

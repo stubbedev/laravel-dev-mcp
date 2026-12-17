@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -304,4 +305,55 @@ func TestNoGoroutineRemainsAfterDone(t *testing.T) {
 
 	testwait.Untilf(t, func() bool { return runtime.NumGoroutine() <= before },
 		"no more goroutines than the %d before Start", before)
+}
+
+func startUnreapedMember(t *testing.T, pgid int) {
+	t.Helper()
+
+	path, err := exec.LookPath(trueCmd)
+	if err != nil {
+		t.Fatalf("look up %s: %v", trueCmd, err)
+	}
+
+	attr := new(syscall.SysProcAttr)
+	attr.Setpgid = true
+	attr.Pgid = pgid
+
+	member, err := os.StartProcess(path, []string{trueCmd}, &os.ProcAttr{Dir: "", Env: nil, Files: nil, Sys: attr})
+	if err != nil {
+		t.Fatalf("start %s in process group %d: %v", trueCmd, pgid, err)
+	}
+
+	t.Cleanup(func() {
+		_, waitErr := member.Wait()
+		if waitErr != nil {
+			t.Errorf("reap %s (pid %d): %v", trueCmd, member.Pid, waitErr)
+		}
+	})
+}
+
+func TestStopTreatsAGroupOfUnreapedMembersAsGone(t *testing.T) {
+	t.Parallel()
+
+	group := startSpec(t, argvSpec("sleep", longSleep))
+	startUnreapedMember(t, group.PID())
+
+	live, err := groupLive(group.PID())
+	if err != nil || !live {
+		t.Fatalf("groupLive(%d) = %v, %v with the leader running; want true", group.PID(), live, err)
+	}
+
+	err = group.Signal(syscall.SIGKILL)
+	if err != nil {
+		t.Fatalf("kill the leader: %v", err)
+	}
+
+	testwait.Closed(t, group.Done())
+	testwait.Untilf(t, func() bool {
+		live, liveErr := groupLive(group.PID())
+
+		return liveErr == nil && !live
+	}, "every member of process group %d has exited", group.PID())
+
+	stopWithin(t.Context(), t, group, stopGrace)
 }
