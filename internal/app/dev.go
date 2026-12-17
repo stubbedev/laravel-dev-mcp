@@ -25,7 +25,7 @@ const (
 	devRestartNamesKey   = "names"
 	devLogNameKey        = "name"
 	devRestartTimeout    = toolCallTimeout - 5*time.Second
-	devNoLogs            = "No dev logs: nothing runs for this app, or it exited cleanly."
+	devNoLogs            = "No dev logs: nothing ever ran for this app."
 	devUnknownLogMessage = "Refused: no dev log named "
 )
 
