@@ -46,7 +46,7 @@ func openLog(dir, name string, limit int) (*RingLog, error) {
 		return nil, fmt.Errorf("create the log directory: %w", err)
 	}
 
-	err = removeFile(path + rotatedSuffix)
+	err = errors.Join(removeFile(path+rotatedSuffix), removeFile(path))
 	if err != nil {
 		return nil, err
 	}
@@ -85,10 +85,18 @@ func (r *RingLog) Write(output []byte) (int, error) {
 	return accepted, nil
 }
 
+// Close closes the log and keeps its output for the next OpenTail.
+func (r *RingLog) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.closeFile()
+}
+
 func (r *RingLog) rotate() error {
-	err := r.file.Close()
+	err := r.closeFile()
 	if err != nil {
-		return fmt.Errorf("close %s: %w", r.path, err)
+		return err
 	}
 
 	err = os.Rename(r.path, r.path+rotatedSuffix)
@@ -102,11 +110,13 @@ func (r *RingLog) rotate() error {
 	return err
 }
 
-func (r *RingLog) remove() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+func (r *RingLog) closeFile() error {
+	err := r.file.Close()
+	if err != nil {
+		return fmt.Errorf("close %s: %w", r.path, err)
+	}
 
-	return errors.Join(r.file.Close(), removeFile(r.path), removeFile(r.path+rotatedSuffix))
+	return nil
 }
 
 func createLogFile(path string) (*os.File, error) {

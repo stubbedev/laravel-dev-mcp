@@ -28,7 +28,7 @@ const (
 
 const bytesPerMiB = 1 << 20
 
-var errNoLogs = errors.New("no logs: nothing ran for this app, or it exited cleanly")
+var errNoLogs = errors.New("no logs: nothing ran for this app")
 
 type logsFlags struct {
 	follow bool
@@ -77,8 +77,9 @@ func newLogsCmd(env *Env) *cobra.Command {
 		"by the part's name when more than one is shown. NAME is a part's name, or a prefix such as " +
 		"queue, which selects every part whose name starts with it and a colon: all queue groups, " +
 		"or one group's connections. Each part keeps its newest " + strconv.Itoa(rundir.LogSize/bytesPerMiB) + " MiB.\n\n" +
-		"After a command was killed, the output it left stays until the part runs again; after a clean exit " +
-		"nothing is left and " + logsName + " exits 4.\n-f keeps printing new output until interrupted. With " +
+		"The output a command left, whether it exited cleanly or was killed, stays until the part runs again; " +
+		"when nothing ever ran " + logsName + " exits 4.\n-f keeps printing new output until interrupted, also " +
+		"of a part that is not running: it prints the output of the part's next run. With " +
 		"--" + jsonFlag + ", each line is a JSON object with the part's name."
 	cmd.Example = "  " + version.Name + " " + logsName + "\n" +
 		"  " + version.Name + " " + logsName + " " + serveName + " -f\n" +

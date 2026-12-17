@@ -87,10 +87,35 @@ func TestEveryStateFileReadIsComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = os.Stat(dir)
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("runtime directory after a clean close: %v, want it removed", err)
+	if left := dirNames(t, dir); !slices.Equal(left, []string{logsDir}) {
+		t.Fatalf("runtime directory after a clean close holds %q, want only %s", left, logsDir)
 	}
+
+	names, err := LogNames(dir)
+	if err != nil || !slices.Equal(names, []string{testQueue, testServe}) {
+		t.Fatalf("logs after a clean close: %v, %v; want %s and %s kept", names, err, testQueue, testServe)
+	}
+
+	_, err = os.Stat(filepath.Dir(session.socket))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket directory after a clean close: %v, want it removed", err)
+	}
+}
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+
+	return names
 }
 
 func readWholeStates(t *testing.T, path string, done <-chan struct{}) {
@@ -279,7 +304,7 @@ func TestTheRingLogKeepsTheNewestLinesWithinItsSize(t *testing.T) {
 		t.Fatalf("log names %v, %v; want %s", names, err, testQueue)
 	}
 
-	err = errors.Join(tail.Close(), log.remove())
+	err = errors.Join(tail.Close(), log.Close())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +329,82 @@ func TestFollowSeesLinesAcrossARotation(t *testing.T) {
 	defer cancel()
 
 	want := []string{"first line", "second line", "third line"}
-	got := make(chan string, len(want))
+	got := followLines(ctx, tail, len(want))
+
+	writeLines(t, log, want)
+	requireFollowed(ctx, t, got, want)
+
+	cancel()
+
+	err = errors.Join(tail.Close(), log.Close())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAClosedLogIsKeptUntilThePartRunsAgain(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	before := []string{"old one", "old two", "old three"}
+
+	log, err := openLog(dir, testServe, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeLines(t, log, before)
+
+	err = log.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tail, lines, err := OpenTail(dir, testServe, -1)
+	if err != nil || !slices.Equal(lines, before) {
+		t.Fatalf("kept lines %q, %v; want both halves %q", lines, err, before)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	defer cancel()
+
+	got := followLines(ctx, tail, 1)
+
+	again, err := openLog(dir, testServe, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fresh, lines, err := OpenTail(dir, testServe, -1)
+	if err != nil || len(lines) != 0 {
+		t.Fatalf("lines after the part runs again: %q, %v; want none", lines, err)
+	}
+
+	want := []string{"new"}
+	writeLines(t, again, want)
+	requireFollowed(ctx, t, got, want)
+
+	cancel()
+
+	err = errors.Join(fresh.Close(), tail.Close(), again.Close())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeLines(t *testing.T, log *RingLog, lines []string) {
+	t.Helper()
+
+	for _, line := range lines {
+		_, err := log.Write([]byte(line + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func followLines(ctx context.Context, tail *Tail, buffer int) <-chan string {
+	got := make(chan string, buffer)
 
 	go func() {
 		_ = tail.Follow(ctx, time.Millisecond, func(line string) error {
@@ -314,12 +414,11 @@ func TestFollowSeesLinesAcrossARotation(t *testing.T) {
 		})
 	}()
 
-	for _, line := range want {
-		_, err = log.Write([]byte(line + "\n"))
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	return got
+}
+
+func requireFollowed(ctx context.Context, t *testing.T, got <-chan string, want []string) {
+	t.Helper()
 
 	for _, line := range want {
 		select {
@@ -330,13 +429,6 @@ func TestFollowSeesLinesAcrossARotation(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("no line %q followed", line)
 		}
-	}
-
-	cancel()
-
-	err = errors.Join(tail.Close(), log.remove())
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 

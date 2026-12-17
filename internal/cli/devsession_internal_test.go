@@ -2,8 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -93,9 +91,9 @@ func TestWhatAKilledUpLeftIsNotRunningAndTheNextUpStarts(t *testing.T) {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 
-	_, err = os.Stat(dir)
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the runtime dir is left after a clean exit: %v", err)
+	kept, err := os.ReadDir(dir)
+	if err != nil || len(kept) != 1 || kept[0].Name() != "logs" {
+		t.Fatalf("the runtime dir after a clean exit holds %v, %v; want only the logs", kept, err)
 	}
 }
 

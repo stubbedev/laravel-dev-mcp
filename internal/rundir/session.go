@@ -78,8 +78,8 @@ func (s *Session) Logs() map[string]io.Writer {
 	return logs
 }
 
-// Close stops answering requests and removes everything the session wrote:
-// a clean exit leaves nothing behind.
+// Close stops answering requests and removes everything the session wrote
+// but its parts' logs, which stay until a part of the same name runs again.
 func (s *Session) Close() error {
 	s.cancel()
 
@@ -96,7 +96,7 @@ func (s *Session) Close() error {
 	}
 
 	for _, log := range s.logs {
-		errs = append(errs, log.remove())
+		errs = append(errs, log.Close())
 	}
 
 	errs = append(errs, s.locks.release(), removeEmptyDir(filepath.Join(s.dir, logsDir)), removeEmptyDir(s.dir))

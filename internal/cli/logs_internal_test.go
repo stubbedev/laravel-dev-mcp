@@ -14,6 +14,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/supervise"
 	"github.com/stubbedev/laraveld/internal/testnet"
+	"github.com/stubbedev/laraveld/version"
 )
 
 const (
@@ -111,6 +112,42 @@ func TestLogsSelectsEveryPartOfAPrefix(t *testing.T) {
 
 	if exit := live.stop(); exit != exitOK {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
+	}
+}
+
+func TestLogsShowWhatAStoppedCommandPrinted(t *testing.T) {
+	t.Parallel()
+
+	app := stackApp(t, plainLockJSON)
+	live := app.up(t, jsonArg, "--"+onlyFlag, partA+","+partB)
+	awaitEvents(t, live, supervise.Started, partA, partB)
+
+	for _, name := range []string{partA, partB} {
+		awaitStderr(t, live, name+strings.Repeat(" ", len(version.Name)-len(name))+" | "+partOutput)
+	}
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
+	}
+
+	if got := app.run(t, statusName); got.exit != exitNotFound {
+		t.Fatalf("status exit = %d after a clean exit, want %d; stderr: %s", got.exit, exitNotFound, got.stderr)
+	}
+
+	requireLogOutput(t, app.run(t, logsName), stack.Prefixed(partA, partOutput), stack.Prefixed(partB, partOutput))
+
+	running := startRunWith(t, app.environ, "-C", app.root, jsonArg, runName, "--"+noWatchFlag,
+		"--"+nameFlag, partA, testGrace, "--", "sh", "-c", "echo "+firstRunLine+"; exec sleep 300")
+	requireStarted(t, running, partA)
+	awaitStderr(t, running, firstRunLine)
+
+	if exit := running.stop(); exit != exitOK {
+		t.Fatalf("run exit = %d, want %d; stderr: %s", exit, exitOK, running.stderr)
+	}
+
+	got := app.run(t, logsName, partA)
+	if got.exit != exitOK || got.stdout != firstRunLine+"\n" {
+		t.Fatalf("logs %s exit = %d, stdout = %q; want only the last run's output", partA, got.exit, got.stdout)
 	}
 }
 

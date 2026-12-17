@@ -159,8 +159,8 @@ func errorKinds() []errorKind {
 		{
 			code: codeNotFound,
 			exit: exitNotFound,
-			meaning: "No Laravel app, nothing running for `" + statusName + "`, `" + logsName + "`, `" +
-				restartName + "` or `" + stopName + "`, an unknown part or queue group.",
+			meaning: "No Laravel app, nothing running for `" + statusName + "`, `" + restartName + "` or `" +
+				stopName + "`, nothing ever ran for `" + logsName + "`, an unknown part or queue group.",
 			is: func(err error) bool {
 				return isType[*NotFoundError](err) || isError(err, stack.ErrUnknownPart) ||
 					isError(err, devconfig.ErrUnknownGroup)

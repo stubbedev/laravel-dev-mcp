@@ -59,7 +59,7 @@ func TestStopEndsEveryStandaloneCommandOfTheApp(t *testing.T) {
 	}
 
 	logs, err := rundir.LogNames(app.runtimeDir(t))
-	if err != nil || len(logs) != 0 {
-		t.Fatalf("logs left after a clean stop: %q, %v", logs, err)
+	if want := []string{stack.QueuePartName(adHocGroup), serveName}; err != nil || !slices.Equal(logs, want) {
+		t.Fatalf("logs after a clean stop: %q, %v; want both parts' logs kept %q", logs, err, want)
 	}
 }

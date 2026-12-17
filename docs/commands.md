@@ -128,8 +128,10 @@ symlink) owned by you with mode 0700.
   (1m).
 - `logs [name]` shows the newest output of one part, every part of a prefix
   such as `queue` (all queue groups) with each line prefixed by its part,
-  or of every part; each part keeps its newest 2 MiB. `-f` follows, `-n` sets
-  the number of lines.
+  or of every part; each part keeps its newest 2 MiB. A part's log outlives the
+  command that ran it, clean exit or not, until the part runs again; `logs`
+  exits 4 only when nothing ever ran. `-f` follows, also across restarts and
+  a later run of a stopped part, and `-n` sets the number of lines.
 - `restart [name...]` restarts parts (every part without names) and waits until
   they run again: a process is stopped and started, a queue group drains its
   workers, a server `serve` does not run itself is reloaded.
