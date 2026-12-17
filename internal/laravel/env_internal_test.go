@@ -146,6 +146,27 @@ func TestNewFailsOnTheEnvFilePhpdotenvRejects(t *testing.T) {
 	}
 }
 
+func TestNewFailsOnAPHPUnitConfigItCannotParseForTesting(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	testfs.WriteTree(t, dir, map[string]string{
+		DotEnv:             "DB_HOST=db\n",
+		"phpunit.xml":      `<phpunit><php><env name="DB_HOST" value="127.0.0.1"/></php>`,
+		"phpunit.xml.dist": `<phpunit><php><env name="DB_HOST" value="10.0.0.1"/></php></phpunit>`,
+	})
+
+	_, err := New(dir, Options{EnvName: testingEnv, PHP: nil, Cache: nil, ProcessEnv: nil})
+	if !errors.Is(err, ErrInvalidEnvFile) || !strings.HasPrefix(err.Error(), filepath.Join(dir, "phpunit.xml")+": ") {
+		t.Errorf("New = %v, want the phpunit.xml parse error wrapping %v", err, ErrInvalidEnvFile)
+	}
+
+	_, err = New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+	if err != nil {
+		t.Errorf("New outside testing = %v, want phpunit.xml unread", err)
+	}
+}
+
 func TestEnvFileFailsOnAFilePhpdotenvRejects(t *testing.T) {
 	t.Parallel()
 

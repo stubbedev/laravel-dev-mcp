@@ -85,7 +85,8 @@ type Project struct {
 
 // New returns the Project for the app rooted at root, with the environment
 // Laravel loads for opts.EnvName. An env file phpdotenv rejects, which fails
-// Laravel's boot, is an error wrapping ErrInvalidEnvFile.
+// Laravel's boot, or for "testing" a phpunit.xml that cannot be parsed, is an
+// error wrapping ErrInvalidEnvFile.
 func New(root string, opts Options) (*Project, error) {
 	php := opts.PHP
 	if len(php) == 0 {
@@ -206,7 +207,8 @@ func (p *Project) Env(key, def string) string {
 }
 
 // ErrInvalidEnvFile reports an env file phpdotenv rejects, as Laravel reports
-// that the environment file is invalid and does not boot.
+// that the environment file is invalid and does not boot, or a phpunit.xml
+// whose <env> entries cannot be read for the testing environment.
 var ErrInvalidEnvFile = errors.New("invalid env file")
 
 // EnvFile reads one dotenv file of the app as Laravel loads it, its ${NAME}
@@ -247,7 +249,7 @@ func parsePhpunitEnv(raw []byte) (map[string]string, error) {
 
 	err := xml.Unmarshal(raw, &doc)
 	if err != nil {
-		return nil, fmt.Errorf("parse phpunit env: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidEnvFile, err)
 	}
 
 	out := make(map[string]string, len(doc.Php.Env))
@@ -356,9 +358,16 @@ func (p *Project) envFiles(envName string) (map[string]string, error) {
 		return nil, err
 	}
 
-	if envName == testingEnv {
-		maps.Copy(files, p.phpunitEnv())
+	if envName != testingEnv {
+		return files, nil
 	}
+
+	phpunit, err := p.phpunitEnv()
+	if err != nil {
+		return nil, err
+	}
+
+	maps.Copy(files, phpunit)
 
 	return files, nil
 }
@@ -400,17 +409,27 @@ func (env environment) lookup(key string) (string, bool) {
 	return value, set
 }
 
-// phpunitEnv reads the <php><env name=… value=…> overrides from phpunit.xml (or
-// phpunit.xml.dist), the values Laravel applies when running the test suite.
-func (p *Project) phpunitEnv() map[string]string {
+// phpunitEnv reads the <php><env name=… value=…> overrides from phpunit.xml,
+// else phpunit.xml.dist, as PHPUnit picks its config: the values Laravel
+// applies when running the test suite. A file that cannot be parsed is an
+// error wrapping ErrInvalidEnvFile that names it.
+func (p *Project) phpunitEnv() (map[string]string, error) {
 	for _, name := range []string{"phpunit.xml", "phpunit.xml.dist"} {
 		env, err := loadCached(p.cache, p.Path(name), parsePhpunitEnv)
-		if err == nil && len(env) > 0 {
-			return env
+
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case errors.Is(err, ErrInvalidEnvFile):
+			return nil, fmt.Errorf("%s: %w", p.Path(name), err)
+		case err != nil:
+			return nil, err
+		default:
+			return env, nil
 		}
 	}
 
-	return map[string]string{}
+	return map[string]string{}, nil
 }
 
 func (p *Project) command(ctx context.Context, argv []string) *exec.Cmd {
