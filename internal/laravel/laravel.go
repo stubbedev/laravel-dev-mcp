@@ -3,6 +3,7 @@
 package laravel
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -127,13 +128,31 @@ func (p *Project) Path(rel ...string) string {
 	return filepath.Join(slices.Concat([]string{p.root}, rel)...)
 }
 
-// Env returns an environment value, falling back to def when missing or empty.
-func (p *Project) Env(key, def string) string {
-	if val, ok := p.EnvMap()[key]; ok && val != "" {
-		return val
+// LookupEnv returns the variable key as Laravel's env() resolves it from the
+// project's environment, rendered by ScalarString, and whether it is set. An
+// empty value is set, and so is null, which renders empty, since env()
+// returns null rather than its default.
+func (p *Project) LookupEnv(key string) (string, bool) {
+	value, found := lookupEnv(p.EnvMap(), key)
+
+	return ScalarString(value), found
+}
+
+// EnvOr is env($key, $default) as a string: LookupEnv's value, or def when
+// the variable is not set. An empty value is kept.
+func (p *Project) EnvOr(key, def string) string {
+	if value, found := p.LookupEnv(key); found {
+		return value
 	}
 
 	return def
+}
+
+// Env is LookupEnv's value, or def when it is unset or empty, as
+// env($key) ?: $default resolves a string; only for keys Laravel reads with
+// ?: or empty().
+func (p *Project) Env(key, def string) string {
+	return cmp.Or(p.EnvOr(key, ""), def)
 }
 
 // EnvFile parses one dotenv file of the app (cached, read-only). A missing

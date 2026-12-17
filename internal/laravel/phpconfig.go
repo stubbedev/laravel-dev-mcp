@@ -1333,9 +1333,8 @@ func (e *evaluator) evalEnvCall(vals []any) any {
 		return nil
 	}
 
-	key := phpString(vals[0])
-	if raw, found := e.env[key]; found {
-		return castEnv(raw)
+	if value, found := lookupEnv(e.env, phpString(vals[0])); found {
+		return value
 	}
 
 	if len(vals) > 1 {
@@ -1500,6 +1499,17 @@ func urlStringComponent(parsed *url.URL, component string) (string, bool) {
 	}
 }
 
+// lookupEnv is env($key) over env: the variable cast as Laravel's Env::get
+// casts it, and whether it is set.
+func lookupEnv(env map[string]string, key string) (any, bool) {
+	raw, found := env[key]
+	if !found {
+		return nil, false
+	}
+
+	return castEnv(raw), true
+}
+
 // castEnv mirrors Laravel's env() coercion of common string values.
 func castEnv(raw string) any {
 	switch strings.ToLower(raw) {
@@ -1514,7 +1524,7 @@ func castEnv(raw string) any {
 	default:
 	}
 
-	if len(raw) >= phpQuotedMinLen && raw[0] == '"' && raw[len(raw)-1] == '"' {
+	if len(raw) >= phpQuotedMinLen && (raw[0] == '"' || raw[0] == '\'') && raw[len(raw)-1] == raw[0] {
 		return raw[1 : len(raw)-1]
 	}
 

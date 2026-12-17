@@ -261,16 +261,16 @@ func resolveSettings(ctx context.Context, proj *laravel.Project, connection stri
 func EnvSettings(proj *laravel.Project, connection string) map[string]any {
 	conn := connection
 	if conn == "" {
-		conn = proj.Env("DB_CONNECTION", string(MySQL))
+		conn = proj.EnvOr("DB_CONNECTION", string(MySQL))
 	}
 
 	return map[string]any{
 		keyDriver:   conn,
-		keyHost:     proj.Env("DB_HOST", ""),
-		keyPort:     proj.Env("DB_PORT", ""),
-		keyDatabase: proj.Env("DB_DATABASE", ""),
-		keyUsername: proj.Env("DB_USERNAME", ""),
-		keyPassword: proj.Env("DB_PASSWORD", ""),
+		keyHost:     proj.EnvOr("DB_HOST", ""),
+		keyPort:     proj.EnvOr("DB_PORT", ""),
+		keyDatabase: proj.EnvOr("DB_DATABASE", ""),
+		keyUsername: proj.EnvOr("DB_USERNAME", ""),
+		keyPassword: proj.EnvOr("DB_PASSWORD", ""),
 	}
 }
 

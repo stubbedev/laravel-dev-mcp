@@ -162,6 +162,14 @@ func octaneCases() []detectCase {
 			name: "octane on an unknown server", app: octaneApp(octaneConfig, "OCTANE_SERVER=nginx", false),
 			profile: "", managed: false, reason: "", err: errUnknownOctaneServer,
 		},
+		{
+			name: "octane on an empty OCTANE_SERVER", app: octaneApp(octaneConfig, "OCTANE_SERVER=", false),
+			profile: "", managed: false, reason: "", err: errUnknownOctaneServer,
+		},
+		{
+			name: "octane without config on an empty OCTANE_SERVER", app: octaneApp("", "OCTANE_SERVER=", false),
+			profile: "", managed: false, reason: "", err: errUnknownOctaneServer,
+		},
 	}
 }
 

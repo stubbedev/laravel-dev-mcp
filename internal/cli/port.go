@@ -67,7 +67,7 @@ func checkPort(source string, port int) (int, error) {
 }
 
 func appEnv(getenv func(string) string, project *laravel.Project) func(string) string {
-	return func(key string) string { return cmp.Or(getenv(key), project.Env(key, "")) }
+	return func(key string) string { return cmp.Or(getenv(key), project.EnvOr(key, "")) }
 }
 
 func checkPortFree(ctx context.Context, host string, port int) error {

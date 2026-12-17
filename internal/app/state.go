@@ -134,7 +134,7 @@ func stateCache(ctx context.Context, proj *laravel.Project, args map[string]any)
 	name := argString(args, "store")
 	if name == "" {
 		name = proj.ConfigStringOr(
-			"cache.default", proj.Env("CACHE_STORE", proj.Env("CACHE_DRIVER", string(cacheFile))),
+			"cache.default", proj.EnvOr("CACHE_STORE", proj.EnvOr("CACHE_DRIVER", string(cacheFile))),
 		)
 	}
 
@@ -165,7 +165,7 @@ func cachePrefix(proj *laravel.Project, store cacheStore) string {
 		return laravel.ScalarString(own)
 	}
 
-	return proj.ConfigStringOr("cache.prefix", proj.Env("CACHE_PREFIX", ""))
+	return proj.ConfigStringOr("cache.prefix", proj.EnvOr("CACHE_PREFIX", ""))
 }
 
 func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {

@@ -42,6 +42,57 @@ func TestEnvMapOverlay(t *testing.T) {
 	}
 }
 
+func TestEnvAccessorsResolveAsEnvDoes(t *testing.T) {
+	t.Parallel()
+
+	const (
+		def   = "default"
+		value = "value"
+	)
+
+	dir := t.TempDir()
+
+	err := os.WriteFile(filepath.Join(dir, DotEnv), []byte("EMPTY=\nNULL=null\nBLANK=(empty)\nOFF=false\n"+
+		"ZERO=0\nQUOTED=\"'"+value+"'\"\nPLAIN="+value+"\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil})
+
+	cases := []struct {
+		key   string
+		value string
+		set   bool
+		envOr string
+		env   string
+	}{
+		{key: "UNSET", value: "", set: false, envOr: def, env: def},
+		{key: "EMPTY", value: "", set: true, envOr: "", env: def},
+		{key: "NULL", value: "", set: true, envOr: "", env: def},
+		{key: "BLANK", value: "", set: true, envOr: "", env: def},
+		{key: "OFF", value: phpLitFalse, set: true, envOr: phpLitFalse, env: phpLitFalse},
+		{key: "ZERO", value: "0", set: true, envOr: "0", env: "0"},
+		{key: "QUOTED", value: value, set: true, envOr: value, env: value},
+		{key: "PLAIN", value: value, set: true, envOr: value, env: value},
+	}
+
+	for _, want := range cases {
+		got, set := proj.LookupEnv(want.key)
+		if got != want.value || set != want.set {
+			t.Errorf("LookupEnv(%s) = %q, %v; want %q, %v", want.key, got, set, want.value, want.set)
+		}
+
+		if got := proj.EnvOr(want.key, def); got != want.envOr {
+			t.Errorf("EnvOr(%s) = %q, want %q", want.key, got, want.envOr)
+		}
+
+		if got := proj.Env(want.key, def); got != want.env {
+			t.Errorf("Env(%s) = %q, want %q", want.key, got, want.env)
+		}
+	}
+}
+
 func TestParseDotEnv(t *testing.T) {
 	t.Parallel()
 

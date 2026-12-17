@@ -71,6 +71,24 @@ func TestAppEnvPrefersTheProcessEnvironment(t *testing.T) {
 	}
 }
 
+func TestAppEnvReadsTheEnvAsLaravelCastsIt(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	testfs.Write(t, filepath.Join(root, laravel.DotEnv), "SERVER_PORT=null\nOCTANE_PORT=\"'8100'\"\n")
+
+	project := laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil})
+	lookup := appEnv(func(string) string { return "" }, project)
+
+	if got := lookup(octanePortKey); got != "8100" {
+		t.Errorf("%s = %q, want the quotes env() strips stripped", octanePortKey, got)
+	}
+
+	if got := lookup("SERVER_PORT"); got != "" {
+		t.Errorf("SERVER_PORT = %q, want empty for env()'s null", got)
+	}
+}
+
 func TestPortHolder(t *testing.T) {
 	t.Parallel()
 

@@ -32,9 +32,9 @@ func appInfo(ctx context.Context, req *mcp.CallToolRequest) (toolResult, error) 
 		Root:           proj.Root(),
 		PHPVersion:     proj.PHPVersion(ctx),
 		LaravelVersion: "", // from composer.lock below
-		AppName:        proj.Env("APP_NAME", ""),
-		AppEnv:         proj.Env("APP_ENV", ""),
-		AppDebug:       proj.Env("APP_DEBUG", ""),
+		AppName:        proj.EnvOr("APP_NAME", ""),
+		AppEnv:         proj.EnvOr("APP_ENV", ""),
+		AppDebug:       proj.EnvOr("APP_DEBUG", ""),
 		Telescope:      proj.HasPackage(telescopePackage),
 		Packages:       nil,
 	}

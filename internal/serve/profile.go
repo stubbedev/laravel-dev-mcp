@@ -437,15 +437,15 @@ func readOctaneServer(project *laravel.Project) (octaneServer, string, error) {
 		return "", "", err
 	}
 
-	envValue := project.Env(octaneServerEnv, "")
+	envValue, envSet := project.LookupEnv(octaneServerEnv)
 	name, fromConfig := value.Value.(string)
 
 	var reason string
 
 	switch {
-	case fromConfig && name != "" && name != envValue:
+	case fromConfig && (!envSet || name != envValue):
 		reason = octaneServerKey + "=" + name
-	case envValue != "":
+	case fromConfig || envSet:
 		name, reason = envValue, octaneServerEnv+"="+envValue
 	default:
 		name, reason = string(octaneDefault), "Octane's default server "+string(octaneDefault)

@@ -8,6 +8,23 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
+func TestRedisTargetTakesEnvNullAsNoPassword(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	env := []byte("REDIS_PASSWORD=null\nREDIS_USERNAME=(empty)\n")
+
+	writeErr := os.WriteFile(filepath.Join(root, laravel.DotEnv), env, 0o600)
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	target := RedisTarget(laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil}), "default")
+	if target.Password != "" || target.Username != "" {
+		t.Errorf("credentials = %q, %q; want none, as env() gives null and ''", target.Username, target.Password)
+	}
+}
+
 func TestRebind(t *testing.T) {
 	t.Parallel()
 
