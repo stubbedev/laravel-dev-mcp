@@ -63,7 +63,7 @@ const (
 // InComposerLock is the reason naming pkg as found in composer.lock.
 func InComposerLock(pkg string) string { return pkg + inPhrase + laravel.ComposerLockFile }
 
-// InConfig is the reason naming key as set in laraveld.json.
+// InConfig is the reason naming key as set in laraveld.yaml.
 func InConfig(key string) string { return key + inPhrase + devconfig.FileName }
 
 // PortVar is the environment variable that sets the port of any server, and

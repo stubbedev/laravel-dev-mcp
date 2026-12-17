@@ -49,7 +49,7 @@ const (
 	Queue
 	// WebSocket is the websocket server.
 	WebSocket
-	// Process is a command of the processes in laraveld.json, or the asset
+	// Process is a command of the processes in laraveld.yaml, or the asset
 	// dev server.
 	Process
 )
