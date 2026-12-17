@@ -185,7 +185,12 @@ func configuredServe(cfg devconfig.Serve) serveRequest {
 }
 
 func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
-	err := req.settings.Validate()
+	err := checkPortFlag(req.port)
+	if err != nil {
+		return servePlan{}, invalid(err)
+	}
+
+	err = req.settings.Validate()
 	if err != nil {
 		return servePlan{}, fmt.Errorf("check the serve settings: %w", err)
 	}

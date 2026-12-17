@@ -437,6 +437,31 @@ func TestServePortPrecedence(t *testing.T) {
 	}
 }
 
+func TestServeInvalidPortIsAUsageErrorBeforeDetection(t *testing.T) {
+	t.Parallel()
+
+	withoutOctane := newFakePHPApp(t, plainLockJSON)
+	externalReload := newFakeApp(t, "swoole")
+	externalReload.touch(t, devconfig.FileName, "serve:\n  reload: ["+externalReload.environ[devconfig.PHPEnv]+"]\n")
+
+	for _, run := range []struct {
+		app  fakeApp
+		args []string
+	}{
+		{app: withoutOctane, args: []string{serveName, "--" + serverFlag, string(devconfig.ServerOctane)}},
+		{app: externalReload, args: []string{serveName}},
+	} {
+		process := testHost(t, false, run.app.environ, new(fakeServer).serve)
+		got := runWith(t, process, slices.Concat([]string{"-C", run.app.root}, run.args,
+			[]string{"--" + portFlag, "70000"})...)
+
+		want := "--" + portFlag + "=70000 " + errPortRange.Error()
+		if got.exit != exitUsage || !strings.Contains(got.stderr, want) {
+			t.Errorf("%v: exit = %d, stderr = %q; want %d and %q", run.args, got.exit, got.stderr, exitUsage, want)
+		}
+	}
+}
+
 func TestServePlansOctanePortAndHostFromConfig(t *testing.T) {
 	t.Parallel()
 
