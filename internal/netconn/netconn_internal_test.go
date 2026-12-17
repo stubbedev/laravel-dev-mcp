@@ -161,13 +161,20 @@ func wantReadInterrupted(t *testing.T, conn net.Conn) {
 	}
 }
 
+type deadlineOnlyContext struct {
+	context.Context
+
+	deadline time.Time
+}
+
+func (c deadlineOnlyContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
 func TestCallEndsAtTheContextsDeadline(t *testing.T) {
 	t.Parallel()
 
 	conn := pipe(t)
 
-	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
-	defer cancel()
+	ctx := deadlineOnlyContext{Context: t.Context(), deadline: time.Now().Add(10 * time.Millisecond)}
 
 	release, err := Call(ctx, conn)
 	if err != nil {
