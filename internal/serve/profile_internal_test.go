@@ -28,6 +28,11 @@ const (
 	testPHP       = "php"
 	phpCLI        = "php-cli"
 	ipv6Loopback  = "::1"
+	loopbackFlag  = "--host=127.0.0.1"
+	octaneReload  = "octane:reload"
+	frankenFlag   = "--server=frankenphp"
+	portFlag8000  = "--port=8000"
+	twoWorkers    = "--workers=2"
 )
 
 type app struct {
@@ -203,6 +208,24 @@ func configuredCases() []detectCase {
 			profile: command, managed: true, reason: runFromConfig, err: nil,
 		},
 		{
+			name: "serve.run starts octane",
+			app: configured(
+				octaneLock,
+				octaneConfig,
+				"OCTANE_SERVER=frankenphp",
+				settings(devconfig.ServerOctane, run, nil),
+			),
+			profile: "octane (frankenphp)",
+			managed: true,
+			reason:  "OCTANE_SERVER=frankenphp, " + runFromConfig,
+			err:     nil,
+		},
+		{
+			name:    "serve.run with octane without octane",
+			app:     configured(plainLock, "", "", settings(devconfig.ServerOctane, run, nil)),
+			profile: "", managed: false, reason: "", err: errOctaneMissing,
+		},
+		{
 			name:    "serve.reload without serve.run",
 			app:     configured(plainLock, "", "", settings(devconfig.ServerCommand, nil, reload)),
 			profile: command, managed: false, reason: "serve.reload in laraveld.yaml without serve.run", err: nil,
@@ -362,19 +385,19 @@ func argvCases() []argvCase {
 		{
 			name: "octane swoole", profile: octaneProfile(swoole), options: local,
 			argv: []string{
-				testPHP, artisan, "octane:start", "--server=swoole", "--host=127.0.0.1", "--port=8000", "--workers=2",
+				testPHP, artisan, octaneStart, "--server=swoole", loopbackFlag, portFlag8000, twoWorkers,
 			},
 			env:    nil,
-			reload: []string{testPHP, artisan, "octane:reload", "--server=swoole"},
+			reload: []string{testPHP, artisan, octaneReload, "--server=swoole"},
 		},
 		{
 			name: "octane frankenphp through php-cli", profile: octaneProfile(frankenPHP), options: cli,
 			argv: []string{
-				frankenPHPBin, phpCLI, artisan, "octane:start", "--server=frankenphp", "--host=::1",
+				frankenPHPBin, phpCLI, artisan, octaneStart, frankenFlag, "--host=::1",
 				"--port=9000", "--workers=4",
 			},
 			env:    nil,
-			reload: []string{frankenPHPBin, phpCLI, artisan, "octane:reload", "--server=frankenphp"},
+			reload: []string{frankenPHPBin, phpCLI, artisan, octaneReload, frankenFlag},
 		},
 		{
 			name: frankenPHPBin, profile: frankenPHPProfile(), options: cli,
@@ -384,7 +407,7 @@ func argvCases() []argvCase {
 		},
 		{
 			name: artisan, profile: artisanProfile(), options: local,
-			argv:   []string{testPHP, artisan, "serve", "--host=127.0.0.1", "--port=8000"},
+			argv:   []string{testPHP, artisan, "serve", loopbackFlag, portFlag8000},
 			env:    nil,
 			reload: nil,
 		},
@@ -396,6 +419,58 @@ func argvCases() []argvCase {
 			env:     []string{"PORT=8000"},
 			reload:  nil,
 		},
+	}
+}
+
+func TestOctaneStartedWithRun(t *testing.T) {
+	t.Parallel()
+
+	run := devconfig.Command{
+		testPHP, laravel.ArtisanFile, octaneStart, frankenFlag, "--host={host}", "--port={port}",
+		twoWorkers, "--caddyfile=resources/frankenphp/Caddyfile", "--max-requests=1000000",
+	}
+	project := app{
+		lock: octaneLock, config: octaneConfig, env: "OCTANE_SERVER=frankenphp", caddy: false,
+		onPath: false, settings: settings(devconfig.ServerOctane, run, nil),
+	}.project(t)
+
+	profile, _, err := Detect(project, settings(devconfig.ServerOctane, run, nil), exec.LookPath)
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+
+	options := testOptions()
+	want := []string{
+		testPHP, laravel.ArtisanFile, octaneStart, frankenFlag, loopbackFlag, portFlag8000,
+		twoWorkers, "--caddyfile=resources/frankenphp/Caddyfile", "--max-requests=1000000",
+	}
+
+	if got := profile.Argv(options); !slices.Equal(got, want) {
+		t.Errorf("Argv = %q, want %q", got, want)
+	}
+
+	if got := profile.Env(options); !slices.Equal(got, []string{"PORT=8000"}) {
+		t.Errorf("Env = %q, want PORT=8000", got)
+	}
+
+	if profile.Workers {
+		t.Error("Workers = true, want false: serve.run says the workers")
+	}
+
+	reload := []string{testPHP, laravel.ArtisanFile, octaneReload, frankenFlag}
+	if got := profile.Reload(options); !slices.Equal(got, reload) {
+		t.Errorf("Reload = %q, want %q", got, reload)
+	}
+
+	octanePort := func(key string) string { return map[string]string{octanePortEnv: "9001"}[key] }
+	if got := firstSet(profile.Lookup(octanePort), profile.PortEnv); got != "9001" {
+		t.Errorf("port = %q, want OCTANE_PORT's 9001", got)
+	}
+
+	for kind, want := range map[watch.Kind]Reaction{watch.Code: Restart, watch.Env: Restart} {
+		if got := profile.OnChange(kind); got != want {
+			t.Errorf("kind %d reacts %s, want %s", kind, got, want)
+		}
 	}
 }
 

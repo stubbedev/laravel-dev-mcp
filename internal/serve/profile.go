@@ -269,15 +269,15 @@ func artisanProfile() Profile {
 func commandProfile(run, reload devconfig.Command) Profile {
 	return Profile{
 		Name:     string(devconfig.ServerCommand),
-		Argv:     func(o Options) []string { return run.Expand(o.Host, o.Port) },
-		Env:      func(o Options) []string { return CommandEnv(o.Port) },
+		Argv:     nil,
+		Env:      noEnv,
 		PortEnv:  nil,
 		HostEnv:  nil,
 		config:   nil,
 		Workers:  false,
 		OnChange: codeOr(Restart, Restart),
 		Reload:   fixedReload(reload),
-	}
+	}.startedWith(run)
 }
 
 // CommandEnv is the environment a custom server command listening on port
@@ -351,11 +351,23 @@ func (p Profile) WithOnChange(onChange devconfig.OnChange) (Profile, error) {
 	return p, nil
 }
 
+// startedWith is p started with run instead of its own command: a custom
+// server command whose {host} and {port} are replaced and which gets its port
+// in PortVar. Options.Workers does not apply, since run says the workers.
+func (p Profile) startedWith(run devconfig.Command) Profile {
+	p.Argv = func(o Options) []string { return run.Expand(o.Host, o.Port) }
+	p.Env = func(o Options) []string { return CommandEnv(o.Port) }
+	p.Workers = false
+
+	return p
+}
+
 // Detect picks the profile for the app from cfg.Server, and for auto from
 // serve.run and serve.reload, composer.lock, config('octane.server') read
 // statically, a Caddyfile in the app root and a frankenphp binary found by
-// lookPath; it never boots PHP. reason says what decided it, empty when
-// cfg.Server named the server and nothing else was read.
+// lookPath; it never boots PHP. Octane with serve.run is the Octane profile
+// started with serve.run. reason says what decided it, empty when cfg.Server
+// named the server and nothing else was read.
 func Detect(
 	project *laravel.Project, cfg devconfig.Serve, lookPath func(string) (string, error),
 ) (Profile, string, error) {
@@ -367,7 +379,7 @@ func Detect(
 			return Profile{}, "", errOctaneMissing
 		}
 
-		return detectOctane(project)
+		return detectExplicitOctane(project, cfg.Run)
 	case devconfig.ServerFrankenPHP:
 		return frankenPHPProfile(), "", nil
 	case devconfig.ServerArtisan:
@@ -430,6 +442,17 @@ func configured(cfg devconfig.Serve) (Profile, string, bool) {
 
 		return none, "", false
 	}
+}
+
+// detectExplicitOctane is the Octane profile of serve.server octane, started
+// with run instead of octane:start when run is set.
+func detectExplicitOctane(project *laravel.Project, run devconfig.Command) (Profile, string, error) {
+	profile, reason, err := detectOctane(project)
+	if err != nil || run == nil {
+		return profile, reason, err
+	}
+
+	return profile.startedWith(run), reason + ", " + InConfig(runKey), nil
 }
 
 func detectOctane(project *laravel.Project) (Profile, string, error) {

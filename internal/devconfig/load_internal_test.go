@@ -434,6 +434,10 @@ func invalidValues() []invalidFile {
 		invalid("lazy process without a port", "processes:\n  a:\n    run: x\n    lazy: true\n", "/processes/a/port",
 			errLazyWithoutPort.Error()),
 		invalid("zero idle", "idle: 0s\n", idlePointer, errNotPositive.Error()),
+		invalid("serve.run with artisan", "serve:\n  server: artisan\n  run: [php, -S, \"{host}:{port}\"]\n",
+			"/serve/run", errRunWithServer.Error(), "not artisan"),
+		invalid("serve.run with frankenphp", "serve:\n  server: frankenphp\n  run: frankenphp run\n", "/serve/run",
+			errRunWithServer.Error(), "not frankenphp"),
 		invalid("url without a port", "processes:\n  a:\n    run: x\n    url: https://app.test:{port}/\n",
 			"/processes/a/port", errURLWithoutPort.Error()),
 		invalid("placeholder without a port", "processes:\n  a:\n    run: x\n    env:\n      P: \"{port}\"\n",
@@ -722,6 +726,32 @@ func TestServeValidateNamesTheSetting(t *testing.T) {
 	cfgErr, ok := errors.AsType[*Error](err)
 	if !ok || cfgErr.Pointer != PointerWorkers || cfgErr.File != "" {
 		t.Fatalf("workers 0: %v, want an Error at %s", err, PointerWorkers)
+	}
+}
+
+func TestServeValidateRun(t *testing.T) {
+	t.Parallel()
+
+	for server, allowed := range map[Server]bool{
+		ServerAuto: true, ServerOctane: true, ServerCommand: true, ServerArtisan: false, ServerFrankenPHP: false,
+	} {
+		serve := Defaults().Serve
+		serve.Server = server
+		serve.Run = Command{"octane-server", "--port={port}"}
+
+		err := serve.Validate()
+		if allowed {
+			if err != nil {
+				t.Errorf("server %s with run: %v, want nil", server, err)
+			}
+
+			continue
+		}
+
+		cfgErr, ok := errors.AsType[*Error](err)
+		if !ok || cfgErr.Pointer != PointerServer || !errors.Is(err, errRunWithServer) {
+			t.Errorf("server %s with run: %v, want %v at %s", server, err, errRunWithServer, PointerServer)
+		}
 	}
 }
 

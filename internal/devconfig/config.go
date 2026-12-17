@@ -61,6 +61,7 @@ const MaxPort = 65535
 // can set too: Error.Pointer names them when such a setting is invalid.
 const (
 	PointerWorkers       = "/workers"
+	PointerServer        = "/server"
 	PointerQueues        = "/queues"
 	PointerMin           = "/min"
 	PointerMax           = "/max"
@@ -69,6 +70,7 @@ const (
 
 const (
 	serveKey         = "serve"
+	runPointer       = "/run"
 	idlePointer      = "/idle"
 	processesPointer = "/processes"
 	portPointer      = "/port"
@@ -78,6 +80,8 @@ var (
 	errLazyWithoutPort        = errors.New("lazy needs a port")
 	errURLWithoutPort         = errors.New("url needs a port")
 	errPlaceholderWithoutPort = errors.New(placeholderHost + " and " + placeholderPort + " need a port")
+	errRunWithServer          = errors.New("serve.run applies only to serve.server " + string(ServerAuto) + ", " +
+		string(ServerOctane) + " or " + string(ServerCommand))
 )
 
 // Config is laraveld.yaml with every default applied.
@@ -104,10 +108,10 @@ type Watch struct {
 //
 //nolint:lll // struct tags cannot be wrapped
 type Serve struct {
-	Server   Server   `json:"server"          jsonschema:"auto detects octane, frankenphp or artisan; command runs serve.run."`
-	Workers  int      `json:"workers"         jsonschema:"Workers of an Octane server (octane:start --workers); the other servers ignore it." minimum:"1"`
+	Server   Server   `json:"server"          jsonschema:"auto detects octane, frankenphp or artisan, or runs serve.run when set; octane starts Octane with serve.run when set; command runs serve.run."`
+	Workers  int      `json:"workers"         jsonschema:"Workers of an Octane server (octane:start --workers); the other servers and serve.run ignore it."                                                                                                                                                                            minimum:"1"`
 	OnChange OnChange `json:"on_change"       jsonschema:"Reaction to a code change; auto follows the server."`
-	Run      Command  `json:"run,omitzero"    jsonschema:"A custom server command; {host} and {port} are replaced."`
+	Run      Command  `json:"run,omitzero"    jsonschema:"A custom server command; {host} and {port} are replaced and the port is in $PORT. With server octane, Octane's start command, such as php artisan octane:start with extra flags; its workers are then in it, not in workers. Not allowed with server artisan or frankenphp."`
 	Reload   Command  `json:"reload,omitzero" jsonschema:"A command run on change instead of managing a server process."`
 	Lazy     bool     `json:"lazy"            jsonschema:"Start the server on its first connection, stop it after idle."`
 }
@@ -178,12 +182,17 @@ func Defaults() Config {
 	}
 }
 
-// check reports what the schema cannot express: an idle of 0s, and a
-// process without a port that is lazy or has a placeholder, with the pointer
-// src locates.
+// check reports what the schema cannot express: an idle of 0s, a serve.run
+// the server does not run, and a process without a port that is lazy or has
+// a placeholder, with the pointer src locates.
 func (c Config) check(src source) error {
 	if c.Idle <= 0 {
 		return src.fail(idlePointer, fmt.Errorf("%s: %w", c.Idle, errNotPositive))
+	}
+
+	err := c.Serve.checkRun()
+	if err != nil {
+		return src.fail("/"+serveKey+runPointer, err)
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(c.Processes)) {
@@ -216,7 +225,9 @@ func (p Process) checkPort() error {
 }
 
 // Validate reports the first setting of s that laraveld.yaml does not allow,
-// with its JSON pointer relative to serve.
+// with its JSON pointer relative to serve: a serve.run with a server that
+// does not run it is reported at PointerServer, since laraveld.yaml itself
+// refuses it at serve.run and only a server set elsewhere can cause it.
 func (s Serve) Validate() error {
 	schema, err := compiled()
 	if err != nil {
@@ -228,5 +239,26 @@ func (s Serve) Validate() error {
 		return err
 	}
 
-	return newValidation(schema, source{file: "", positions: nil}).check(schema.root.Properties[serveKey], doc, "")
+	src := source{file: "", positions: nil}
+
+	err = newValidation(schema, src).check(schema.root.Properties[serveKey], doc, "")
+	if err != nil {
+		return err
+	}
+
+	err = s.checkRun()
+	if err != nil {
+		return src.fail(PointerServer, err)
+	}
+
+	return nil
+}
+
+// checkRun refuses a serve.run with a server that runs a command of its own.
+func (s Serve) checkRun() error {
+	if s.Run != nil && (s.Server == ServerArtisan || s.Server == ServerFrankenPHP) {
+		return fmt.Errorf("%w, not %s", errRunWithServer, s.Server)
+	}
+
+	return nil
 }

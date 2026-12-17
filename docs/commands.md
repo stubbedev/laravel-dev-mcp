@@ -23,7 +23,7 @@ way the server needs.
 | Server | Picked by `--server auto` when | Port from | Code change | `.env` or `composer.lock` change |
 |---|---|---|---|---|
 | `command` | `serve.run` (or only `serve.reload`) is set in `laraveld.yaml` | `$PORT` | restart | restart |
-| `octane` | `laravel/octane` is in `composer.lock` | `config('octane.port')`, `OCTANE_PORT` | Swoole, RoadRunner: `octane:reload`; FrankenPHP: restart | restart |
+| `octane` | `laravel/octane` is in `composer.lock` (started with `serve.run` when `serve.server` is `octane`) | `config('octane.port')`, `OCTANE_PORT` | Swoole, RoadRunner: `octane:reload`; FrankenPHP: restart | restart |
 | `frankenphp` | the app has a `Caddyfile`, or `frankenphp` is on `PATH` | `SERVER_PORT` | nothing | restart |
 | `artisan` | otherwise (`php artisan serve`) | `SERVER_PORT` | nothing | nothing (it restarts itself) |
 
@@ -43,6 +43,22 @@ starts on the first connection to its port and stops after `idle` (see
 laraveld serve
 laraveld serve --port 8080 --workers 4
 laraveld serve -- --log-level=debug        # extra arguments go to the server
+```
+
+**Octane with your own start command.** With `serve.server: octane` (or
+`--server octane`), `serve.run` replaces the `octane:start` command laraveld
+builds, so `octane:start` flags such as `--caddyfile` or `--max-requests` can
+live in `laraveld.yaml`. Everything else stays Octane's: the server it detects,
+its reload, its reactions and its port and host keys. `{host}` and `{port}` in
+`serve.run` are replaced and the port is in `$PORT`; the workers go in
+`serve.run` too, so `serve.workers` is ignored and `--workers` is an error.
+With `serve.server: auto`, `serve.run` is the `command` server, and with
+`artisan` or `frankenphp` it is an error.
+
+```yaml
+serve:
+  server: octane
+  run: [php, artisan, octane:start, --server=frankenphp, "--host={host}", "--port={port}", --workers=2, --caddyfile=resources/frankenphp/Caddyfile, --max-requests=1000000]
 ```
 
 **Octane on FrankenPHP restarts instead of reloading.** An in-process worker

@@ -76,7 +76,9 @@ func newServeCmd(env *Env) *cobra.Command {
 		"needs: a worker reload for Octane on Swoole or RoadRunner, a restart for Octane on FrankenPHP and on " +
 		".env or composer.lock changes, nothing where every request boots the app.\n\n" +
 		"--" + serverFlag + " auto picks serve.run from " + devconfig.FileName + ", Octane when laravel/octane is " +
-		"installed, FrankenPHP when the app has a Caddyfile or frankenphp is on PATH, else php artisan serve.\n" +
+		"installed, FrankenPHP when the app has a Caddyfile or frankenphp is on PATH, else php artisan serve. " +
+		"--" + serverFlag + " octane with serve.run keeps Octane's reload and change reactions but starts it with " +
+		"serve.run, where the workers and any other octane:start flags go.\n" +
 		"The port is --" + portFlag + ", else $" + serve.PortVar + ", else the server's config or .env key " +
 		"(such as octane.port, then OCTANE_PORT), else the server's default. " + devconfig.PHPEnv +
 		" overrides the PHP command.\n" +
@@ -132,7 +134,9 @@ func (f *serveFlags) run(cmd *cobra.Command, env *Env, extra []string) error {
 
 	plan, err := planServe(env, app, f.request(cmd.Flags(), app.cfg.Serve, extra))
 	if err != nil {
-		return flagError(cmd, err, map[string]string{devconfig.PointerWorkers: workersFlag})
+		return flagError(cmd, err, map[string]string{
+			devconfig.PointerWorkers: workersFlag, devconfig.PointerServer: serverFlag,
+		})
 	}
 
 	err = checkServeFlags(cmd, plan, extra)

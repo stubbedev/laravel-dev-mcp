@@ -264,7 +264,7 @@ Flags:
 
 Run the app's web server as its own process group and react to file changes the way the server needs: a worker reload for Octane on Swoole or RoadRunner, a restart for Octane on FrankenPHP and on .env or composer.lock changes, nothing where every request boots the app.
 
---server auto picks serve.run from laraveld.yaml, Octane when laravel/octane is installed, FrankenPHP when the app has a Caddyfile or frankenphp is on PATH, else php artisan serve.
+--server auto picks serve.run from laraveld.yaml, Octane when laravel/octane is installed, FrankenPHP when the app has a Caddyfile or frankenphp is on PATH, else php artisan serve. --server octane with serve.run keeps Octane's reload and change reactions but starts it with serve.run, where the workers and any other octane:start flags go.
 The port is --port, else $PORT, else the server's config or .env key (such as octane.port, then OCTANE\_PORT), else the server's default. LARAVELD\_PHP overrides the PHP command.
 With serve.reload and no serve.run, serve runs no server and only runs serve.reload on change.
 A lazy part (serve.lazy, ws.lazy, processes.\<name\>.lazy in laraveld.yaml) is idle until the first connection to its port: laraveld holds the port, starts the server on a loopback port of its own and proxies to it, and stops it once no connection has been open for the idle period (idle, default 10m).
@@ -472,9 +472,9 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `serve.lazy` | boolean | `false` | Start the server on its first connection, stop it after idle. |
 | `serve.on_change` | string: `auto`, `restart`, `reload`, `none` | `"auto"` | Reaction to a code change; auto follows the server. |
 | `serve.reload` | string or array of string (`laraveld-command`) |  | A command run on change instead of managing a server process. |
-| `serve.run` | string or array of string (`laraveld-command`) |  | A custom server command; {host} and {port} are replaced. |
-| `serve.server` | string: `auto`, `octane`, `artisan`, `frankenphp`, `command` | `"auto"` | auto detects octane, frankenphp or artisan; command runs serve.run. |
-| `serve.workers` | integer, at least 1 | `2` | Workers of an Octane server (octane:start --workers); the other servers ignore it. |
+| `serve.run` | string or array of string (`laraveld-command`) |  | A custom server command; {host} and {port} are replaced and the port is in $PORT. With server octane, Octane's start command, such as php artisan octane:start with extra flags; its workers are then in it, not in workers. Not allowed with server artisan or frankenphp. |
+| `serve.server` | string: `auto`, `octane`, `artisan`, `frankenphp`, `command` | `"auto"` | auto detects octane, frankenphp or artisan, or runs serve.run when set; octane starts Octane with serve.run when set; command runs serve.run. |
+| `serve.workers` | integer, at least 1 | `2` | Workers of an Octane server (octane:start --workers); the other servers and serve.run ignore it. |
 | `watch` | object |  | Which paths count as a change, relative to the app root. |
 | `watch.exclude` | array of string | `["bootstrap/cache","storage","vendor","node_modules","public",".git","*.log","*.swp","*~"]` | Path prefixes, and \*suffix patterns such as \*.log, to ignore. |
 | `watch.include` | array of string | `["app","bootstrap","config","database","lang","resources/views","routes","composer.lock",".env"]` | Paths to watch; directories are watched recursively. |

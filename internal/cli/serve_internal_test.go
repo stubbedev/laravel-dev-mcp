@@ -255,6 +255,73 @@ func TestServeSwooleReloadsCodeAndRestartsOnEnv(t *testing.T) {
 	}
 }
 
+func TestServeOctaneStartsWithServeRunAndReloads(t *testing.T) {
+	t.Parallel()
+
+	app := newFakeApp(t, "swoole")
+	app.touch(t, devconfig.FileName, "serve:\n  server: octane\n  run: ["+app.environ[devconfig.PHPEnv]+
+		", artisan, octane:start, --server=swoole, \"--port={port}\", --max-requests=7]\n")
+
+	live, port := app.start(t)
+	requireStarted(t, live, serveName)
+
+	address := serve.DefaultHost + ":" + strconv.Itoa(port)
+	serving := statusPrefix + "serving with octane (swoole) on http://" + address +
+		", reload on change (serve.server in laraveld.yaml, OCTANE_SERVER=swoole, serve.run in laraveld.yaml)\n"
+
+	if !strings.HasPrefix(live.stderr.String(), serving) {
+		t.Fatalf("stderr %q does not start with the status line %q", live.stderr, serving)
+	}
+
+	app.awaitLog(t, fakeStarted, 1)
+
+	wantStart := fakeStarted + " artisan octane:start --server=swoole --port=" + strconv.Itoa(
+		port,
+	) + " --max-requests=7"
+	if got := app.logLines(t)[0]; got != wantStart {
+		t.Fatalf("the server ran %q, want %q", got, wantStart)
+	}
+
+	app.touch(t, changedPath, "<?php\n")
+	requireReloadFor(t, live, supervise.Reloaded, changedPath)
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
+	}
+}
+
+func TestServeRunRejectsWhatItDoesNotApplyTo(t *testing.T) {
+	t.Parallel()
+
+	app := newFakeApp(t, "swoole")
+	app.touch(t, devconfig.FileName, "serve:\n  server: octane\n  run: [php, artisan, octane:start]\n")
+
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{
+			args: []string{"--" + serverFlag, string(devconfig.ServerArtisan)},
+			want: "--" + serverFlag + ": serve.run applies only to",
+		},
+		{
+			args: []string{"--" + serverFlag, string(devconfig.ServerFrankenPHP)},
+			want: "--" + serverFlag + ": serve.run applies only to",
+		},
+		{args: []string{"--" + workersFlag, "4"}, want: "--" + workersFlag + " does not apply to octane (swoole)"},
+	}
+
+	for _, misuse := range cases {
+		process := testHost(t, false, app.environ, new(fakeServer).serve)
+
+		got := runWith(t, process, slices.Concat([]string{"-C", app.root, serveName}, misuse.args)...)
+		if got.exit != exitUsage || !strings.Contains(got.stderr, misuse.want) {
+			t.Errorf("%v: exit = %d, stderr = %q; want %d with %q", misuse.args, got.exit, got.stderr, exitUsage,
+				misuse.want)
+		}
+	}
+}
+
 func TestServeOctaneFrankenPHPRestartsOnCodeAndEnv(t *testing.T) {
 	t.Parallel()
 
