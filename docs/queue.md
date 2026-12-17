@@ -196,7 +196,7 @@ A process manager that starts `queue` on a Redis push and stops it after a
 quiet spell sees no keyspace write while a long job runs, nor when a delayed
 job falls due. Ask `laraveld status --busy` before stopping it: it exits 0
 while any queue group has workers or pending, reserved or delayed jobs (or a
-failed probe), 1 when none has, and 4 when nothing runs (see
+failed probe), and 1 when none has, also when nothing runs (see
 [Commands](commands.md#status-logs-restart-stop)). With treeman:
 
 ```yaml

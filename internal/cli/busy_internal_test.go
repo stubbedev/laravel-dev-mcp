@@ -175,7 +175,7 @@ func TestStatusBusyWhenTheProbeFails(t *testing.T) {
 	}
 }
 
-func TestStatusBusyWithNothingRunningIsNotFound(t *testing.T) {
+func TestStatusBusyWithNothingRunningIsNotBusy(t *testing.T) {
 	t.Parallel()
 
 	app := fakeApp{
@@ -183,8 +183,8 @@ func TestStatusBusyWithNothingRunningIsNotFound(t *testing.T) {
 		environ: map[string]string{pathVar: os.Getenv(pathVar), rundir.StateHomeEnv: t.TempDir()},
 	}
 
-	if got := app.run(t, statusName, busyArg); got.exit != exitNotFound {
-		t.Fatalf("status --busy exit = %d, stderr %q; want %d", got.exit, got.stderr, exitNotFound)
+	if got := app.run(t, statusName, busyArg); got.exit != exitFailure {
+		t.Fatalf("status --busy exit = %d, stderr %q; want %d", got.exit, got.stderr, exitFailure)
 	}
 
 	if got := app.run(t, statusName, busyArg, "--"+waitFlag); got.exit != exitUsage {

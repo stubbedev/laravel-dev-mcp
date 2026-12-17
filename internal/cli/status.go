@@ -60,7 +60,7 @@ func newStatusCmd(env *Env) *cobra.Command {
 		"accepts connections, and exits 5 after --" + timeoutFlag + "; an idle part is not dialled, which would " +
 		"start it.\n\n" +
 		"--" + busyFlag + " is a quiet predicate for a process manager that stops " + queueName + " when idle: it " +
-		"exits 0 when a queue group has work, 1 when none has, and 4 when nothing runs for the app. A group has " +
+		"exits 0 when a queue group has work and 1 when none has, also when nothing runs for the app. A group has " +
 		"work while it has workers or its last backlog has pending, reserved or delayed jobs; delayed ones count " +
 		"because nothing wakes a stopped " + queueName + " when they fall due. A group whose backlog laraveld " +
 		"cannot read (no read yet, a failed probe, or fixed workers) has work while it runs; a failed probe is " +
@@ -118,12 +118,12 @@ func (f *statusFlags) run(cmd *cobra.Command, env *Env) error {
 		return err
 	}
 
-	if !status.Running {
-		return notRunning(app.root)
-	}
-
 	if f.busy {
 		return writeBusy(env, status)
+	}
+
+	if !status.Running {
+		return notRunning(app.root)
 	}
 
 	err = env.Output().Result(status, func(w io.Writer) { writeStatus(w, status) })

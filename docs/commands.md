@@ -149,8 +149,8 @@ symlink) owned by you with mode 0700.
   last backlog read (`pending`, `reserved`, `delayed`).
 - `status --busy` is a quiet predicate for a process manager that stops
   `queue` when idle (see [Queue](queue.md#running-under-a-process-manager)):
-  it exits 0 when any queue group has work, 1 when none has (also when no
-  queue group runs) and 4 when nothing runs. A group has work while it has
+  it exits 0 when any queue group has work and 1 when none has, also when
+  no queue group or nothing at all runs. A group has work while it has
   workers, or while its last backlog has pending, reserved or delayed jobs;
   delayed ones count because nothing wakes a stopped `queue` when they fall
   due. A group laraveld cannot tell about has work while it runs, so no job is

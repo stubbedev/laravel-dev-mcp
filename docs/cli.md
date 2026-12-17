@@ -304,7 +304,7 @@ A lazy part is "idle" while it waits for a connection on its port, which starts 
 Exits 0 when every part is running or idle, 1 when a part is not, and 4 when nothing runs for the app.
 --wait first waits until every part is running or idle and every running listening part accepts connections, and exits 5 after --timeout; an idle part is not dialled, which would start it.
 
---busy is a quiet predicate for a process manager that stops queue when idle: it exits 0 when a queue group has work, 1 when none has, and 4 when nothing runs for the app. A group has work while it has workers or its last backlog has pending, reserved or delayed jobs; delayed ones count because nothing wakes a stopped queue when they fall due. A group whose backlog laraveld cannot read (no read yet, a failed probe, or fixed workers) has work while it runs; a failed probe is reported on stderr. With --json, the verdict of every group.
+--busy is a quiet predicate for a process manager that stops queue when idle: it exits 0 when a queue group has work and 1 when none has, also when nothing runs for the app. A group has work while it has workers or its last backlog has pending, reserved or delayed jobs; delayed ones count because nothing wakes a stopped queue when they fall due. A group whose backlog laraveld cannot read (no read yet, a failed probe, or fixed workers) has work while it runs; a failed probe is reported on stderr. With --json, the verdict of every group.
 
 Usage:
 
