@@ -261,7 +261,7 @@ Flags:
 Run the app's web server as its own process group and react to file changes the way the server needs: a worker reload for Octane on Swoole or RoadRunner, a restart for Octane on FrankenPHP and on .env or composer.lock changes, nothing where every request boots the app.
 
 --server auto picks serve.run from laraveld.yaml, Octane when laravel/octane is installed, FrankenPHP when the app has a Caddyfile or frankenphp is on PATH, else php artisan serve.
-The port is --port, else $PORT, else the server's .env key (such as OCTANE\_PORT), else the server's default. LARAVELD\_PHP overrides the PHP command.
+The port is --port, else $PORT, else the server's config or .env key (such as octane.port, then OCTANE\_PORT), else the server's default. LARAVELD\_PHP overrides the PHP command.
 With serve.reload and no serve.run, serve runs no server and only runs serve.reload on change.
 
 Usage:
@@ -282,10 +282,10 @@ laraveld serve -- --log-level=debug
 Flags:
 
 ```text
-      --host string                                     the address to listen on (default "127.0.0.1")
+      --host string                                     the address to listen on; when unset, the server's config or .env key, else 127.0.0.1
       --no-watch                                        do not watch files; restart only after a crash
       --on-change auto|restart|reload|none              the reaction to a code change; when unset, serve.on_change from laraveld.yaml (default auto)
-      --port int                                        the port to listen on; when unset, $PORT, the server's .env key, else its default
+      --port int                                        the port to listen on; when unset, $PORT, the server's config or .env key, else its default
       --server auto|octane|artisan|frankenphp|command   the server to run; when unset, serve.server from laraveld.yaml (default auto)
       --workers int                                     workers of an Octane server; when unset, serve.workers from laraveld.yaml (default 2)
 ```

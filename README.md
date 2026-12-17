@@ -114,18 +114,19 @@ way the server needs.
 | Server | Picked by `--server auto` when | Port from | Code change | `.env` or `composer.lock` change |
 |---|---|---|---|---|
 | `command` | `serve.run` (or only `serve.reload`) is set in `laraveld.yaml` | `$PORT` | restart | restart |
-| `octane` | `laravel/octane` is in `composer.lock` | `OCTANE_PORT` | Swoole, RoadRunner: `octane:reload`; FrankenPHP: restart | restart |
+| `octane` | `laravel/octane` is in `composer.lock` | `config('octane.port')`, `OCTANE_PORT` | Swoole, RoadRunner: `octane:reload`; FrankenPHP: restart | restart |
 | `frankenphp` | the app has a `Caddyfile`, or `frankenphp` is on `PATH` | `SERVER_PORT` | nothing | restart |
 | `artisan` | otherwise (`php artisan serve`) | `SERVER_PORT` | nothing | nothing (it restarts itself) |
 
 Octane's server is `config('octane.server')`, else `OCTANE_SERVER`, else
 Octane's default, RoadRunner. The port is `--port`, else `$PORT`, else the
-server's `.env` key above, else 8000; the host is `--host`, default
-`127.0.0.1`. The port is checked before the server starts, and a port in use
-fails with exit 1 instead of the server's own error. `--on-change
-auto|restart|reload|none` (or `serve.on_change`) overrides the reaction to a
-code change. With `serve.reload` and no `serve.run`, `serve` runs no server and
-only runs that command on change, for a server it does not own such as php-fpm.
+server's config or `.env` key above, else 8000; the host is `--host`, else
+Octane's `config('octane.host')`, else `OCTANE_HOST`, else `127.0.0.1`. The
+port is checked before the server starts, and a port in use fails with exit 1
+instead of the server's own error. `--on-change auto|restart|reload|none` (or
+`serve.on_change`) overrides the reaction to a code change. With `serve.reload`
+and no `serve.run`, `serve` runs no server and only runs that command on change,
+for a server it does not own such as php-fpm.
 
 ```sh
 laraveld serve

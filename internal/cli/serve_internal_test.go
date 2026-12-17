@@ -437,6 +437,33 @@ func TestServePortPrecedence(t *testing.T) {
 	}
 }
 
+func TestServePlansOctanePortAndHostFromConfig(t *testing.T) {
+	t.Parallel()
+
+	app := newFakeApp(t, "swoole")
+	app.touch(t, filepath.Join("config", "octane.php"),
+		"<?php\n\nreturn ['server' => 'swoole', 'port' => 8123, 'host' => '0.0.0.0'];\n")
+	app.touch(t, laravel.DotEnv, "OCTANE_SERVER=swoole\nOCTANE_PORT=9000\nOCTANE_HOST=127.0.0.2\n")
+
+	env := newEnv(testHost(t, false, app.environ, new(fakeServer).serve))
+	env.dir = app.root
+
+	loaded, err := env.loadApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := planServe(env, loaded, configuredServe(loaded.cfg.Serve))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if plan.options.Port != 8123 || plan.options.Host != "0.0.0.0" {
+		t.Fatalf("planned %s:%d, want octane.port and octane.host over the .env keys", plan.options.Host,
+			plan.options.Port)
+	}
+}
+
 func TestServeUsageErrors(t *testing.T) {
 	t.Parallel()
 

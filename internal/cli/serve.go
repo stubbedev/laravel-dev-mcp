@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -74,8 +75,9 @@ func newServeCmd(env *Env) *cobra.Command {
 		".env or composer.lock changes, nothing where every request boots the app.\n\n" +
 		"--" + serverFlag + " auto picks serve.run from " + devconfig.FileName + ", Octane when laravel/octane is " +
 		"installed, FrankenPHP when the app has a Caddyfile or frankenphp is on PATH, else php artisan serve.\n" +
-		"The port is --" + portFlag + ", else $" + serve.PortVar + ", else the server's .env key " +
-		"(such as OCTANE_PORT), else the server's default. " + devconfig.PHPEnv + " overrides the PHP command.\n" +
+		"The port is --" + portFlag + ", else $" + serve.PortVar + ", else the server's config or .env key " +
+		"(such as octane.port, then OCTANE_PORT), else the server's default. " + devconfig.PHPEnv +
+		" overrides the PHP command.\n" +
 		"With serve.reload and no serve.run, serve runs no server and only runs serve.reload on change."
 	cmd.Example = "  " + version.Name + " serve\n" +
 		"  " + version.Name + " serve --" + portFlag + " 8080 --" + workersFlag + " 4\n" +
@@ -96,12 +98,13 @@ func (f *serveFlags) register(flags *pflag.FlagSet) {
 
 	flags.Var(&enumFlag[devconfig.Server]{value: &f.server, allowed: devconfig.Servers()}, serverFlag,
 		"the server to run; when unset, serve.server from "+devconfig.FileName)
-	flags.StringVar(&f.host, hostFlag, defaultHost, "the address to listen on")
+	flags.StringVar(&f.host, hostFlag, "",
+		"the address to listen on; when unset, the server's config or .env key, else "+defaultHost)
 	flags.IntVar(
 		&f.port,
 		portFlag,
 		0,
-		"the port to listen on; when unset, $"+serve.PortVar+", the server's .env key, else its default",
+		"the port to listen on; when unset, $"+serve.PortVar+", the server's config or .env key, else its default",
 	)
 	flags.IntVar(&f.workers, workersFlag, defaults.Workers,
 		"workers of an Octane server; when unset, serve.workers from "+devconfig.FileName)
@@ -178,7 +181,7 @@ func checkServeFlags(cmd *cobra.Command, plan servePlan, extra []string) error {
 }
 
 func configuredServe(cfg devconfig.Serve) serveRequest {
-	return serveRequest{settings: cfg, source: configSource(cfg.Server), host: defaultHost, port: 0, extra: nil}
+	return serveRequest{settings: cfg, source: configSource(cfg.Server), host: "", port: 0, extra: nil}
 }
 
 func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
@@ -199,14 +202,19 @@ func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
 
 	port := 0
 	if profile.Managed() {
-		port, err = resolvePort(req.port, app.env,
+		port, err = resolvePort(req.port, profile.Lookup(app.env),
 			slices.Concat([]string{serve.PortVar}, profile.PortEnv), serve.DefaultPort)
 		if err != nil {
 			return servePlan{}, invalid(err)
 		}
 	}
 
-	options := serve.Options{Host: req.host, Port: port, PHP: app.php, Workers: req.settings.Workers}
+	options := serve.Options{
+		Host:    cmp.Or(req.host, profile.Host(app.env), defaultHost),
+		Port:    port,
+		PHP:     app.php,
+		Workers: req.settings.Workers,
+	}
 
 	var argv []string
 	if profile.Managed() {
