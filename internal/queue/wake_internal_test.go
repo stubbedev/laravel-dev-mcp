@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -22,8 +23,6 @@ const (
 	burstSize  = 10
 	wakeFlags  = "Ex"
 	wakeAlways = "AKE"
-	// pidOfNoProcess is above every system's pid range.
-	pidOfNoProcess = 1 << 30
 )
 
 func watchedQueues() []string { return []string{testQueue, testHashTagged} }
@@ -223,13 +222,23 @@ func TestWakeRestoresKeyspaceEventsACrashedLaraveldTurnedOn(t *testing.T) {
 	home := t.TempDir()
 	setting := &keyspaceSetting{target: resp.Target{Addr: srv.Addr(), Username: "", Password: "", DB: 0}, conn: nil}
 
-	err := errors.Join(
-		testClaims(t, home, pidOfNoProcess).Raise(t.Context(), srv.Addr(), setting, withAllFlags),
+	crashing := exec.CommandContext(t.Context(), "sleep", "60")
+
+	err := crashing.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = errors.Join(
+		testClaims(t, home, crashing.Process.Pid).Raise(t.Context(), srv.Addr(), setting, withAllFlags),
 		setting.Close(),
+		crashing.Process.Kill(),
 	)
 	if err != nil {
 		t.Fatalf("claim as a laraveld that then crashed: %v", err)
 	}
+
+	_ = crashing.Wait()
 
 	run := startWakeClaiming(t, srv.Addr(), clock.System{}, testClaims(t, home, os.Getpid()))
 	run.wantWake(t, watchedQueues())

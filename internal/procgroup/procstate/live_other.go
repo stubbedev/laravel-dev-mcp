@@ -15,5 +15,11 @@ func groupLive(pgid int) (bool, error) {
 }
 
 func processLive(pid int) (bool, error) {
-	return false, fmt.Errorf("%w for process %d on %s", errUnsupported, pid, runtime.GOOS)
+	_, live, err := processStarted(pid)
+
+	return live, err
+}
+
+func processStarted(pid int) (StartTime, bool, error) {
+	return 0, false, fmt.Errorf("%w for process %d on %s", errUnsupported, pid, runtime.GOOS)
 }

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stubbedev/laraveld/internal/procgroup/procstate"
 )
 
 const (
@@ -107,6 +109,25 @@ func claimsOf(t *testing.T, home string, pid int) Claims {
 	return claims
 }
 
+// claimsOfExited are the claims of a process pid that started at start and
+// has exited since, though another process may have reused its pid.
+func claimsOfExited(t *testing.T, home string, pid int, start procstate.StartTime) Claims {
+	t.Helper()
+
+	return Claims{root: claimsOf(t, home, os.Getpid()).root, pid: pid, start: start}
+}
+
+func startOf(t *testing.T, pid int) procstate.StartTime {
+	t.Helper()
+
+	start, live, err := procstate.Started(pid)
+	if err != nil || !live {
+		t.Fatalf("Started(%d) = %v, %v, %v; want live", pid, start, live, err)
+	}
+
+	return start
+}
+
 func raise(t *testing.T, claims Claims, setting Setting) {
 	t.Helper()
 
@@ -172,7 +193,12 @@ func TestClaimsInheritAndDropTheClaimOfADeadProcess(t *testing.T) {
 	home := t.TempDir()
 	setting := &memorySetting{mu: sync.Mutex{}, value: testOriginal, busy: false, overlap: false}
 
-	raise(t, claimsOf(t, home, pidOfNoProcess), setting)
+	raise(t, claimsOfExited(t, home, pidOfNoProcess, 1), setting)
+	wantInheritedFromTheDead(t, home, setting)
+}
+
+func wantInheritedFromTheDead(t *testing.T, home string, setting *memorySetting) {
+	t.Helper()
 
 	live := claimsOf(t, home, os.Getpid())
 	raise(t, live, setting)
@@ -184,6 +210,44 @@ func TestClaimsInheritAndDropTheClaimOfADeadProcess(t *testing.T) {
 	if rel := release(t, live, setting); rel.Outcome != ReleaseRestored || setting.current() != testOriginal {
 		t.Errorf("release = %+v leaving %q, want restored to %q", rel, setting.current(), testOriginal)
 	}
+}
+
+func TestClaimsTellAClaimantFromALaterProcessOnItsPid(t *testing.T) {
+	t.Parallel()
+
+	for name, pid := range map[string]int{"another pid": os.Getppid(), "its own pid": os.Getpid()} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			home := t.TempDir()
+			setting := &memorySetting{mu: sync.Mutex{}, value: testOriginal, busy: false, overlap: false}
+
+			raise(t, claimsOfExited(t, home, pid, startOf(t, pid)+1), setting)
+			wantInheritedFromTheDead(t, home, setting)
+		})
+	}
+}
+
+func TestClaimsCountAClaimWithoutAStartTimeAsDead(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	setting := &memorySetting{mu: sync.Mutex{}, value: testOriginal + raisedSuffix, busy: false, overlap: false}
+
+	held, err := claimsOf(t, home, os.Getppid()).hold(testEndpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = errors.Join(
+		writeJSONAtomic(held.path(os.Getppid()), claim{Original: testOriginal, Raised: setting.current()}),
+		held.unlock(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantInheritedFromTheDead(t, home, setting)
 }
 
 func TestClaimsLeaveASettingSomeoneElseChanged(t *testing.T) {

@@ -2,6 +2,7 @@ package procstate
 
 import (
 	"fmt"
+	"slices"
 
 	"golang.org/x/sys/unix"
 )
@@ -9,6 +10,9 @@ import (
 const (
 	stateZombie = 5
 	flagExiting = 0x2000
+	// microsPerSecond turns a start time's seconds into the microseconds
+	// its fraction counts.
+	microsPerSecond = 1_000_000
 )
 
 func groupLive(pgid int) (bool, error) {
@@ -21,20 +25,32 @@ func groupLive(pgid int) (bool, error) {
 }
 
 func processLive(pid int) (bool, error) {
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
-	if err != nil {
-		return false, fmt.Errorf("look up process %d: %w", pid, err)
-	}
+	_, live, err := processStarted(pid)
 
-	return anyLive(procs), nil
+	return live, err
 }
 
-func anyLive(procs []unix.KinfoProc) bool {
+func processStarted(pid int) (StartTime, bool, error) {
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
+	if err != nil {
+		return 0, false, fmt.Errorf("look up process %d: %w", pid, err)
+	}
+
 	for _, proc := range procs {
-		if proc.Proc.P_stat != stateZombie && proc.Proc.P_flag&flagExiting == 0 {
-			return true
+		if live(proc) {
+			started := proc.Proc.P_starttime
+
+			return StartTime(started.Sec*microsPerSecond + int64(started.Usec)), true, nil
 		}
 	}
 
-	return false
+	return 0, false, nil
+}
+
+func anyLive(procs []unix.KinfoProc) bool {
+	return slices.ContainsFunc(procs, live)
+}
+
+func live(proc unix.KinfoProc) bool {
+	return proc.Proc.P_stat != stateZombie && proc.Proc.P_flag&flagExiting == 0
 }

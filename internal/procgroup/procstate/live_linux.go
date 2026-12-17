@@ -17,6 +17,9 @@ const (
 	stateZombie  = "Z"
 	stateDead    = "X"
 	statPgrpSlot = 2
+	// statStartSlot is the field of the start time, in clock ticks since
+	// boot, counted from the state field after the command name.
+	statStartSlot = 19
 )
 
 var errMalformedStat = errors.New("procstate: malformed /proc stat")
@@ -24,6 +27,7 @@ var errMalformedStat = errors.New("procstate: malformed /proc stat")
 type procStat struct {
 	state string
 	pgrp  int
+	start StartTime
 }
 
 func (s procStat) exited() bool {
@@ -60,16 +64,22 @@ func groupLive(pgid int) (bool, error) {
 }
 
 func processLive(pid int) (bool, error) {
+	_, live, err := processStarted(pid)
+
+	return live, err
+}
+
+func processStarted(pid int) (StartTime, bool, error) {
 	stat, err := readStat(pid)
 	if gone(err) {
-		return false, nil
+		return 0, false, nil
 	}
 
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 
-	return !stat.exited(), nil
+	return stat.start, !stat.exited(), nil
 }
 
 func gone(err error) bool {
@@ -99,7 +109,7 @@ func parseStat(raw string) (procStat, error) {
 	}
 
 	fields := strings.Fields(afterName)
-	if len(fields) <= statPgrpSlot {
+	if len(fields) <= statStartSlot {
 		return procStat{}, fmt.Errorf("%w: too few fields in %q", errMalformedStat, raw)
 	}
 
@@ -108,5 +118,10 @@ func parseStat(raw string) (procStat, error) {
 		return procStat{}, fmt.Errorf("%w: process group %q: %w", errMalformedStat, fields[statPgrpSlot], err)
 	}
 
-	return procStat{state: fields[0], pgrp: pgrp}, nil
+	start, err := strconv.ParseUint(fields[statStartSlot], 10, 64)
+	if err != nil {
+		return procStat{}, fmt.Errorf("%w: start time %q: %w", errMalformedStat, fields[statStartSlot], err)
+	}
+
+	return procStat{state: fields[0], pgrp: pgrp, start: StartTime(start)}, nil
 }

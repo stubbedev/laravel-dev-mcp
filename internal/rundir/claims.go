@@ -27,8 +27,9 @@ const (
 var (
 	// ErrNoClaims is a Claims value not made by NewClaims, which has
 	// nowhere to keep its claims.
-	ErrNoClaims   = errors.New("claims not made by NewClaims")
-	errClaimsRoot = errors.New("the state root of claims is not an absolute path")
+	ErrNoClaims     = errors.New("claims not made by NewClaims")
+	errClaimsRoot   = errors.New("the state root of claims is not an absolute path")
+	errClaimantGone = errors.New("no live process to claim for")
 )
 
 // Setting is one setting of a server that laraveld processes raise while
@@ -44,8 +45,9 @@ type Setting interface {
 // made or released, holding one file per claiming process with the value the
 // setting had before laraveld first raised it.
 type Claims struct {
-	root string
-	pid  int
+	root  string
+	pid   int
+	start procstate.StartTime
 }
 
 // ReleaseOutcome is what Release did to a setting.
@@ -82,6 +84,15 @@ type claim struct {
 	Raised   string `json:"raised"`
 }
 
+// claimFile is a claim as its process keeps it, with when that process
+// started, so a later process that reuses the pid is not taken for it. A
+// file without a start time counts as the claim of a process that exited.
+type claimFile struct {
+	claim
+
+	Start *procstate.StartTime `json:"start"`
+}
+
 type pidClaim struct {
 	pid   int
 	live  bool
@@ -92,19 +103,29 @@ type pidClaim struct {
 type heldClaims struct {
 	dir    string
 	pid    int
+	start  procstate.StartTime
 	lock   *os.File
 	own    *claim
 	others []pidClaim
 }
 
-// NewClaims returns the claims of the process pid, kept below stateHome,
-// which must be an absolute path, as StateHome returns.
+// NewClaims returns the claims of the live process pid, kept below
+// stateHome, which must be an absolute path, as StateHome returns.
 func NewClaims(stateHome string, pid int) (Claims, error) {
 	if !filepath.IsAbs(stateHome) {
 		return Claims{}, fmt.Errorf("%w: %q", errClaimsRoot, stateHome)
 	}
 
-	return Claims{root: filepath.Join(stateHome, version.Name, claimsDir), pid: pid}, nil
+	start, live, err := procstate.Started(pid)
+	if err != nil {
+		return Claims{}, fmt.Errorf("look up when the claiming process started: %w", err)
+	}
+
+	if !live {
+		return Claims{}, fmt.Errorf("%w: pid %d", errClaimantGone, pid)
+	}
+
+	return Claims{root: filepath.Join(stateHome, version.Name, claimsDir), pid: pid, start: start}, nil
 }
 
 // Raise sets the setting of endpoint to raise(current) when that differs
@@ -232,7 +253,7 @@ func (c Claims) hold(endpoint string) (*heldClaims, error) {
 		return nil, err
 	}
 
-	held := &heldClaims{dir: dir, pid: c.pid, lock: lock, own: nil, others: nil}
+	held := &heldClaims{dir: dir, pid: c.pid, start: c.start, lock: lock, own: nil, others: nil}
 
 	err = held.read()
 	if err != nil {
@@ -279,18 +300,18 @@ func (h *heldClaims) read() error {
 			return err
 		}
 
-		if pid == h.pid {
-			h.own = &found
+		if pid == h.pid && found.startedAt(h.start) {
+			h.own = &found.claim
 
 			continue
 		}
 
-		live, err := procstate.Live(pid)
+		live, err := found.live(pid)
 		if err != nil {
 			return fmt.Errorf("check the claim of pid %d in %s: %w", pid, h.dir, err)
 		}
 
-		h.others = append(h.others, pidClaim{pid: pid, live: live, claim: found})
+		h.others = append(h.others, pidClaim{pid: pid, live: live, claim: found.claim})
 	}
 
 	slices.SortFunc(h.others, func(a, b pidClaim) int { return cmp.Compare(a.pid, b.pid) })
@@ -298,8 +319,22 @@ func (h *heldClaims) read() error {
 	return nil
 }
 
-func readClaim(path string) (claim, error) {
-	var found claim
+func (f claimFile) startedAt(start procstate.StartTime) bool {
+	return f.Start != nil && *f.Start == start
+}
+
+func (f claimFile) live(pid int) (bool, error) {
+	if f.Start == nil {
+		return false, nil
+	}
+
+	start, live, err := procstate.Started(pid)
+
+	return live && start == *f.Start, err //nolint:wrapcheck // the caller names the claim
+}
+
+func readClaim(path string) (claimFile, error) {
+	var found claimFile
 
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: our own runtime file
 	if err != nil {
@@ -337,7 +372,7 @@ func (h *heldClaims) othersLive() bool {
 }
 
 func (h *heldClaims) record(own claim) error {
-	return writeJSONAtomic(h.path(h.pid), own)
+	return writeJSONAtomic(h.path(h.pid), claimFile{claim: own, Start: &h.start})
 }
 
 func (h *heldClaims) removeOwn() error {
@@ -348,7 +383,7 @@ func (h *heldClaims) removeDead() error {
 	errs := make([]error, 0, len(h.others))
 
 	for _, other := range h.others {
-		if !other.live {
+		if !other.live && other.pid != h.pid {
 			errs = append(errs, removeFile(h.path(other.pid)))
 		}
 	}

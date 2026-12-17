@@ -48,3 +48,27 @@ func TestLiveOfNoProcessIsFalse(t *testing.T) {
 		}
 	}
 }
+
+func TestStartedIsStableForALiveProcessAndAbsentOnceItExits(t *testing.T) {
+	t.Parallel()
+
+	start, live, err := procstate.Started(os.Getpid())
+	if err != nil || !live {
+		t.Fatalf("Started(own pid) = %v, %v, %v; want live", start, live, err)
+	}
+
+	again, _, err := procstate.Started(os.Getpid())
+	if err != nil || again != start {
+		t.Errorf("Started(own pid) again = %v, %v; want %v", again, err, start)
+	}
+
+	child := testwait.StartUnreaped(t, 0)
+	testwait.Gone(t, child)
+
+	for _, pid := range []int{child, pidOfNoProcess} {
+		_, live, err = procstate.Started(pid)
+		if err != nil || live {
+			t.Errorf("Started(%d) = %v, %v; want not live", pid, live, err)
+		}
+	}
+}
