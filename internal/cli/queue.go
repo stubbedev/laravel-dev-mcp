@@ -99,7 +99,8 @@ func newQueueCmd(env *Env) *cobra.Command {
 	cmd.Long = "Run queue:work workers per queue group, as many as the backlog needs and none while idle.\n\n" +
 		"With group names, run those groups of " + devconfig.FileName + "; without, all of its groups. With none " +
 		"configured, an app with " + laravel.HorizonPackage + " gets one group per supervisor of " +
-		queue.HorizonConfigFile() + " for its environment, any other one group " + strconv.Quote(adHocGroup) +
+		queue.HorizonConfigFile() + " merged over " + queue.HorizonPackageConfigFile() +
+		" (alone when the config is not published) for its environment, any other one group " + strconv.Quote(adHocGroup) +
 		" on the connection's default queue.\n" +
 		"Every group setting is a flag too (" + flagList(flags.adHoc) + "); any of them defines one ad-hoc group " +
 		strconv.Quote(adHocGroup) + " instead, the settings it does not give at their defaults.\n\n" +

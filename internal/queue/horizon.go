@@ -45,9 +45,14 @@ var (
 )
 
 // HorizonConfigFile is the app's config/horizon.php, relative to its root,
-// that queue groups are detected from, merged over laravel/horizon's own
-// config file when the package ships one.
+// that queue groups are detected from, merged over HorizonPackageConfigFile
+// when the package ships one.
 func HorizonConfigFile() string { return laravel.ConfigFilePaths(horizonConfigName).App }
+
+// HorizonPackageConfigFile is laravel/horizon's own config/horizon.php below
+// vendor, relative to the app root, that queue groups come from when the app
+// has not published HorizonConfigFile.
+func HorizonPackageConfigFile() string { return laravel.ConfigFilePaths(horizonConfigName).Package }
 
 // DetectedGroups is an app's queue configuration with the groups DetectGroups
 // found for it, or the error finding them gave. Config is its only reader, so

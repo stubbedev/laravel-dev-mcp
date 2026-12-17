@@ -166,7 +166,10 @@ laraveld queue --queues transcode --timeout 1h --memory 512
 
 **Horizon's supervisors become queue groups.** When `laravel/horizon` is in
 `composer.lock` and `laraveld.yaml` defines no `queue.groups`, every
-supervisor of `config/horizon.php` for the app's environment (`app.env`) is a
+supervisor of `config/horizon.php`, merged over
+`vendor/laravel/horizon/config/horizon.php` as Horizon's service provider
+merges it (that file alone when the config is not published), for the app's
+environment (`app.env`) is a
 group of the same name: `environments.<env>` merged over `defaults` as Horizon
 merges them, or `defaults` alone when no environment matches (Horizon itself
 starts nothing then). An environment key may be a `*` pattern; the exact key
@@ -186,8 +189,9 @@ an error, since one `queue` runs one connection; define `queue.groups` then.
 The error fails only `queue`, the queue parts of `up` (`up --except queue`
 still runs) and doctor's backlog check; `serve`, `ws` and `run` are unaffected,
 and `laraveld config` shows it under `queue.error`.
-Without a `config/horizon.php` the default group applies. `laraveld config`
-shows the derived groups with `"detected_from": "config/horizon.php"`; any
+Without either file the default group applies. `laraveld config`
+shows the derived groups with `detected_from` naming the files they came
+from; any
 `queue.groups` in `laraveld.yaml` replace them all.
 
 **Redis wakes idle groups at once.** With the `redis` driver, `queue` subscribes
@@ -301,7 +305,8 @@ laraveld -C ../shop stop
 Prints the configuration every command runs with as JSON: `laraveld.yaml` and
 its overlays merged over the defaults, the server `serve` and `ws` would pick
 and what decided it, the resolved ports, the queue groups derived from
-`config/horizon.php` and the files read. Nothing is
+`config/horizon.php` (or Horizon's own config when it is not published) and
+the files read. Nothing is
 started. `--check` only validates the files and exits 0, or 2 with the file,
 line, column and JSON pointer of the first error; `--schema` prints the JSON
 schema that editors validate `laraveld.yaml` against through its
