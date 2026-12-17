@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -54,6 +55,7 @@ func TestGroupSettingsSetTheGroup(t *testing.T) {
 		"tries":           "3",
 		"sleep":           "2s",
 		"max_time":        "2m",
+		"verbose":         "true",
 	}
 
 	group := DefaultGroup()
@@ -81,6 +83,7 @@ func TestGroupSettingsSetTheGroup(t *testing.T) {
 		Tries:         3,
 		Sleep:         Seconds(2 * time.Second),
 		MaxTime:       &maxTime,
+		Verbose:       true,
 	}
 
 	if !reflect.DeepEqual(group, want) {
@@ -103,6 +106,7 @@ func TestGroupSettingsRejectWhatTheSchemaRejects(t *testing.T) {
 		"timeout": {text: "1.5s", want: errFractionalSeconds},
 		"sleep":   {text: "-1s", want: errNegativeDuration},
 		"poll":    {text: "-1s", want: errNegativeDuration},
+		"verbose": {text: "loud", want: strconv.ErrSyntax},
 	}
 
 	group := DefaultGroup()

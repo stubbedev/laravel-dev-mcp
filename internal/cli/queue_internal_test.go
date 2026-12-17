@@ -313,6 +313,7 @@ func TestQueueAdHocFlagsSetEveryGroupSetting(t *testing.T) {
 	err := set.Parse([]string{
 		"--queues", "a,b", "--min", "1", "--max", "4", "--jobs-per-worker", "2", "--poll", "1s",
 		"--cooldown", "4", "--memory", "512", "--timeout", "1h", "--tries", "3", "--sleep", "2s", "--max-time", "2m",
+		"--verbose",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -331,6 +332,7 @@ func TestQueueAdHocFlagsSetEveryGroupSetting(t *testing.T) {
 		Tries:         3,
 		Sleep:         devconfig.Seconds(2 * time.Second),
 		MaxTime:       &maxTime,
+		Verbose:       true,
 	}
 
 	if !reflect.DeepEqual(flags.group, want) {

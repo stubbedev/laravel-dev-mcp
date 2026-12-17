@@ -183,7 +183,10 @@ func flagList(flags []groupFlag) string {
 
 func (f *queueFlags) register(flags *pflag.FlagSet) {
 	for _, flag := range f.adHoc {
-		flags.Var(flag.Value, flag.name, adHocUsage+flagUsage(flag.Description))
+		registered := flags.VarPF(flag.Value, flag.name, "", adHocUsage+flagUsage(flag.Description))
+		if flag.Value.IsBool() {
+			registered.NoOptDefVal = strconv.FormatBool(true)
+		}
 	}
 
 	flags.StringVar(

@@ -224,6 +224,11 @@
             "additionalProperties": false
           }
         }
+              },
+              "verbose": {
+                "type": "boolean",
+                "description": "queue:work -v, naming each job's id, connection and queue.",
+                "default": false
       },
       "description": "Queue workers, autoscaled per group.",
       "additionalProperties": false

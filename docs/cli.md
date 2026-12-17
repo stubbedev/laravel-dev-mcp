@@ -166,7 +166,7 @@ Flags:
 Run queue:work workers per queue group, as many as the backlog needs and none while idle.
 
 With group names, run those groups of laraveld.yaml; without, all of its groups. With none configured, an app with laravel/horizon gets one group per supervisor of config/horizon.php merged over vendor/laravel/horizon/config/horizon.php (alone when the config is not published) for its environment, any other one group "default" on the connection's default queue. A connection whose driver runs no worker (background, deferred, null, sync) has nothing to run: the command says why and exits 1. A driver laraveld has no probe for (it has one for beanstalkd, database, redis, sqs; not for a package's driver) runs each group's min workers, at least one, without autoscaling or wake, says so once at start, and marks its status "fixed"; max, jobs\_per\_worker, poll, cooldown have no effect there, and a group that sets them is warned about. A failover connection pushes to the first of its connections that takes a job, so each group runs on every connection it lists, as that connection's driver allows, as the part queue:\<group\>:\<connection\>.
-Every group setting is a flag too (--queues, --min, --max, --jobs-per-worker, --poll, --cooldown, --memory, --timeout, --tries, --sleep, --max-time); any of them defines one ad-hoc group "default" instead, the settings it does not give at their defaults.
+Every group setting is a flag too (--queues, --min, --max, --jobs-per-worker, --poll, --cooldown, --memory, --timeout, --tries, --sleep, --max-time, --verbose); any of them defines one ad-hoc group "default" instead, the settings it does not give at their defaults.
 
 With the redis driver, a push to a watched queue starts the first worker at once and idle groups read their backlog every 30s, unless --no-wake or queue.wake is false.
 A code change drains every worker (it finishes its current job) unless --no-watch. Workers get LARAVELD=1.
@@ -204,6 +204,7 @@ Flags:
       --sleep duration        ad-hoc group: queue:work --sleep (default 1s)
       --timeout duration      ad-hoc group: queue:work --timeout (default 1m)
       --tries int             ad-hoc group: queue:work --tries (default 1)
+      --verbose               ad-hoc group: queue:work -v, naming each job's id, connection and queue
 ```
 
 ## laraveld restart
@@ -444,6 +445,7 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `queue.wake` | boolean | `true` | Start the first worker on a Redis keyspace event. |
 | `queue.worker` | string or array of string (`laraveld-command`) |  | The command queue:work is run with; unset means php artisan. |
 | `serve` | object |  | The app's web server. |
+| `queue.groups.<name>.verbose` | boolean | `false` | queue:work -v, naming each job's id, connection and queue. |
 | `serve.on_change` | string: `auto`, `restart`, `reload`, `none` | `"auto"` | Reaction to a code change; auto follows the server. |
 | `serve.reload` | string or array of string (`laraveld-command`) |  | A command run on change instead of managing a server process. |
 | `serve.run` | string or array of string (`laraveld-command`) |  | A custom server command; {host} and {port} are replaced. |

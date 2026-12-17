@@ -172,3 +172,16 @@ func TestWorkerArgv(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerArgvVerbose(t *testing.T) {
+	t.Parallel()
+
+	conn := testConnection(DriverRedis)
+	group := newTestGroup(t, conn, func(g *devconfig.Group) { g.Verbose = true })
+	workers := Workers{Command: testCommand(), Connection: conn, EnvName: ""}
+
+	want := wantArgv(defaultQueue, verboseFlag)
+	if got := workers.argv(group, nil); !slices.Equal(got, want) {
+		t.Errorf("argv:\n got %q\nwant %q", got, want)
+	}
+}

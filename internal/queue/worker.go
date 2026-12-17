@@ -13,6 +13,7 @@ import (
 
 const (
 	workCommand            = "queue:work"
+	verboseFlag            = "-v"
 	frankenPHPBinary       = "frankenphp"
 	godebugKey             = "GODEBUG"
 	godebugSeparator       = ","
@@ -82,6 +83,10 @@ func (w Workers) argv(group Group, depths []Depth) []string {
 
 	if group.maxTime > 0 {
 		argv = append(argv, option("max-time", strconv.Itoa(group.maxTime.Whole())))
+	}
+
+	if group.verbose {
+		argv = append(argv, verboseFlag)
 	}
 
 	if w.EnvName != "" {

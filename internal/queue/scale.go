@@ -41,6 +41,7 @@ type Group struct {
 	tries         int
 	sleep         devconfig.Seconds
 	maxTime       devconfig.Seconds
+	verbose       bool
 	ignored       []string
 }
 
@@ -67,6 +68,7 @@ func NewGroup(name string, cfg devconfig.Group, conn Connection) (Group, error) 
 		tries:         cfg.Tries,
 		sleep:         cfg.Sleep,
 		maxTime:       conn.spec.defaultMaxTime,
+		verbose:       cfg.Verbose,
 		ignored:       nil,
 	}
 

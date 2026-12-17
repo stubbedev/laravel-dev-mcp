@@ -14,6 +14,7 @@ const (
 	intType         = "int"
 	listType        = "strings"
 	durationType    = "duration"
+	boolType        = "bool"
 )
 
 // SettingValue is a setting read from and written as text, as a
@@ -33,6 +34,11 @@ func (v SettingValue) Set(text string) error { return v.set(text) }
 
 // Type names the kind of value in command-line help.
 func (v SettingValue) Type() string { return v.kind }
+
+// IsBool says whether the setting is a switch, given on a command line
+// without a value. It is not pflag's IsBoolFlag: pflag would then take every
+// setting's default for a boolean one in help.
+func (v SettingValue) IsBool() bool { return v.kind == boolType }
 
 // GroupSetting is one key of a queue group.
 type GroupSetting struct {
@@ -109,6 +115,8 @@ func settingValue(field any) SettingValue {
 	switch target := field.(type) {
 	case *int:
 		return newSettingValue(target, parseInt, strconv.Itoa, intType)
+	case *bool:
+		return newSettingValue(target, parseBool, strconv.FormatBool, boolType)
 	case *[]string:
 		return newSettingValue(target, parseQueues, formatQueues, listType)
 	case *Duration:
@@ -134,6 +142,15 @@ func parseInt(text string) (int, error) {
 	parsed, err := strconv.Atoi(text)
 	if err != nil {
 		return 0, fmt.Errorf("integer: %w", err)
+	}
+
+	return parsed, nil
+}
+
+func parseBool(text string) (bool, error) {
+	parsed, err := strconv.ParseBool(text)
+	if err != nil {
+		return false, fmt.Errorf("boolean: %w", err)
 	}
 
 	return parsed, nil

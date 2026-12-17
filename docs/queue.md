@@ -61,7 +61,11 @@ laraveld queue
 laraveld queue default mail
 laraveld queue --queues high,default --max 3
 laraveld queue --queues transcode --timeout 1h --memory 512
+laraveld queue --verbose
 ```
+
+A group with `verbose: true` starts its workers with `queue:work -v`, so each
+job line names its id, connection and queue, and memory when it finishes.
 
 **Horizon's supervisors become queue groups.** When `laravel/horizon` is in
 `composer.lock` and `laraveld.yaml` defines no `queue.groups`, every

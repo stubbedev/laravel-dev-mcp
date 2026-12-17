@@ -68,6 +68,7 @@ type Group struct {
 	Tries         int      `json:"tries"             jsonschema:"queue:work --tries."                                             laraveld:"any"         minimum:"0"`
 	Sleep         Seconds  `json:"sleep"             jsonschema:"queue:work --sleep."                                             laraveld:"any"`
 	MaxTime       *Seconds `json:"max_time,omitzero" jsonschema:"queue:work --max-time; unset: none, or 60s for database queues." laraveld:"any"`
+	Verbose       bool     `json:"verbose"           jsonschema:"queue:work -v, naming each job's id, connection and queue."      laraveld:"any"`
 }
 
 // DefaultGroup is the configuration of a queue group that sets no keys.
@@ -84,6 +85,7 @@ func DefaultGroup() Group {
 		Tries:         defaultTries,
 		Sleep:         Seconds(defaultSleep),
 		MaxTime:       nil,
+		Verbose:       false,
 	}
 }
 
