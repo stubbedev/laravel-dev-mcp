@@ -25,6 +25,7 @@ const (
 	runFromConfig = "serve.run in laraveld.yaml"
 	testPHP       = "php"
 	phpCLI        = "php-cli"
+	ipv6Loopback  = "::1"
 )
 
 type app struct {
@@ -202,6 +203,79 @@ func configuredCases() []detectCase {
 	}
 }
 
+type listenCase struct {
+	name    string
+	config  string
+	env     string
+	process map[string]string
+	port    string
+	host    string
+}
+
+func TestOctaneListen(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range listenCases() {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			project := app{
+				lock: octaneLock, config: test.config, env: test.env, caddy: false, onPath: false,
+				settings: settings(devconfig.ServerOctane, nil, nil),
+			}.project(t)
+
+			profile, _, err := Detect(project, settings(devconfig.ServerOctane, nil, nil), exec.LookPath)
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+
+			env := func(key string) string { return test.process[key] }
+
+			if got := firstSet(profile.Lookup(env), profile.PortEnv); got != test.port {
+				t.Errorf("port = %q, want %q", got, test.port)
+			}
+
+			if got := profile.Host(env); got != test.host {
+				t.Errorf("host = %q, want %q", got, test.host)
+			}
+		})
+	}
+}
+
+func listenCases() []listenCase {
+	processEnv := map[string]string{octanePortEnv: "9002", octaneHostEnv: ipv6Loopback}
+
+	return []listenCase{
+		{
+			name:    "config over env",
+			config:  "<?php\n\nreturn ['server' => 'swoole', 'port' => 9001, 'host' => '0.0.0.0'];\n",
+			env:     "",
+			process: processEnv,
+			port:    "9001",
+			host:    "0.0.0.0",
+		},
+		{
+			name:    "config reading .env",
+			config:  "<?php\n\nreturn ['port' => env('OCTANE_PORT', 8000), 'host' => env('OCTANE_HOST', '127.0.0.1')];\n",
+			env:     "OCTANE_PORT=9003",
+			process: processEnv,
+			port:    "9003",
+			host:    "127.0.0.1",
+		},
+		{
+			name: "env when the config sets neither", config: octaneConfig, env: "", process: processEnv,
+			port: "9002", host: ipv6Loopback,
+		},
+		{
+			name: "env without published config", config: "", env: "", process: processEnv,
+			port: "9002", host: ipv6Loopback,
+		},
+		{
+			name: "nothing set", config: "", env: "", process: map[string]string{}, port: "", host: "",
+		},
+	}
+}
+
 type argvCase struct {
 	name    string
 	profile Profile
@@ -237,7 +311,7 @@ func TestArgv(t *testing.T) {
 
 func argvCases() []argvCase {
 	local := testOptions()
-	cli := Options{Host: "::1", Port: 9000, PHP: devconfig.Command{frankenPHPBin, phpCLI}, Workers: 4}
+	cli := Options{Host: ipv6Loopback, Port: 9000, PHP: devconfig.Command{frankenPHPBin, phpCLI}, Workers: 4}
 	artisan := laravel.ArtisanFile
 
 	return []argvCase{

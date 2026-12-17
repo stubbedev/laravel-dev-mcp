@@ -47,7 +47,10 @@ const (
 	octanePackage   = "laravel/octane"
 	octaneServerKey = "octane.server"
 	octaneServerEnv = "OCTANE_SERVER"
+	octanePortKey   = "octane.port"
 	octanePortEnv   = "OCTANE_PORT"
+	octaneHostKey   = "octane.host"
+	octaneHostEnv   = "OCTANE_HOST"
 	octaneDefault   = roadRunner
 	serverPortEnv   = "SERVER_PORT"
 	frankenPHPBin   = "frankenphp"
@@ -122,8 +125,12 @@ type Profile struct {
 	Argv func(o Options) []string
 	// Env is the environment the server gets on top of serve's own.
 	Env func(o Options) []string
-	// PortEnv are the environment keys consulted for the port, in order.
+	// PortEnv are the keys consulted for the port in the environment Lookup
+	// gives, in order.
 	PortEnv []string
+	// HostEnv are the keys consulted for the host in the environment Lookup
+	// gives, in order.
+	HostEnv []string
 	// Workers reports whether Options.Workers applies.
 	Workers bool
 	// OnChange is the reaction to a batch of changes of the given kind.
@@ -131,6 +138,8 @@ type Profile struct {
 	// Reload is the command that reloads the running server; nil when the
 	// server has no reload.
 	Reload func(o Options) []string
+
+	config map[string]string
 }
 
 // octaneProfile serves the app with `php artisan octane:start` on server. Swoole
@@ -139,7 +148,10 @@ type Profile struct {
 // worker reload can hang behind a long streamed response. octane:start
 // --server --host --port --workers and octane:reload --server exist since
 // laravel/octane 1.0, and octane:reload exits 1 when no server runs; Octane
-// reads OCTANE_PORT since 1.3.6 and runs FrankenPHP since 2.2.0.
+// takes its port from config('octane.port'), else OCTANE_PORT, since 1.3.6,
+// its host from config('octane.host'), else OCTANE_HOST, since 1.3.7, and
+// runs FrankenPHP since 2.2.0. The config Octane merges from its package sets
+// neither key.
 func octaneProfile(server octaneServer) Profile {
 	serverFlag := "--server=" + string(server)
 	codeReaction := Reload
@@ -155,10 +167,12 @@ func octaneProfile(server octaneServer) Profile {
 				[]string{"--workers=" + strconv.Itoa(o.Workers)})...)
 		},
 		Env:      noEnv,
-		PortEnv:  []string{octanePortEnv},
+		PortEnv:  []string{octanePortKey, octanePortEnv},
+		HostEnv:  []string{octaneHostKey, octaneHostEnv},
 		Workers:  true,
 		OnChange: codeOr(codeReaction, Restart),
 		Reload:   func(o Options) []string { return laravel.ArtisanCommand(o.PHP, "octane:reload", serverFlag) },
+		config:   nil,
 	}
 }
 
@@ -173,9 +187,11 @@ func frankenPHPProfile() Profile {
 		},
 		Env:      noEnv,
 		PortEnv:  []string{serverPortEnv},
+		HostEnv:  nil,
 		Workers:  false,
 		OnChange: codeOr(Nothing, Restart),
 		Reload:   nil,
+		config:   nil,
 	}
 }
 
@@ -189,9 +205,11 @@ func artisanProfile() Profile {
 		},
 		Env:      noEnv,
 		PortEnv:  []string{serverPortEnv},
+		HostEnv:  nil,
 		Workers:  false,
 		OnChange: codeOr(Nothing, Nothing),
 		Reload:   nil,
+		config:   nil,
 	}
 }
 
@@ -205,9 +223,11 @@ func commandProfile(run, reload devconfig.Command) Profile {
 		Argv:     func(o Options) []string { return run.Expand(o.Host, o.Port) },
 		Env:      func(o Options) []string { return CommandEnv(o.Port) },
 		PortEnv:  nil,
+		HostEnv:  nil,
 		Workers:  false,
 		OnChange: codeOr(Restart, Restart),
 		Reload:   fixedReload(reload),
+		config:   nil,
 	}
 }
 
@@ -223,14 +243,44 @@ func externalReloadProfile(reload devconfig.Command) Profile {
 		Argv:     nil,
 		Env:      noEnv,
 		PortEnv:  nil,
+		HostEnv:  nil,
 		Workers:  false,
 		OnChange: codeOr(Reload, Reload),
 		Reload:   fixedReload(reload),
+		config:   nil,
 	}
 }
 
 // Managed reports whether serve runs the server process itself.
 func (p Profile) Managed() bool { return p.Argv != nil }
+
+// Lookup is env with the app's config keys among PortEnv and HostEnv
+// resolved to their static config values, empty when unset.
+func (p Profile) Lookup(env func(string) string) func(string) string {
+	return func(key string) string {
+		if value, ok := p.config[key]; ok {
+			return value
+		}
+
+		return env(key)
+	}
+}
+
+// Host is the first non-empty value of the HostEnv keys in the environment
+// Lookup gives, empty when none is set.
+func (p Profile) Host(env func(string) string) string {
+	return firstSet(p.Lookup(env), p.HostEnv)
+}
+
+func firstSet(lookup func(string) string, keys []string) string {
+	for _, key := range keys {
+		if value := lookup(key); value != "" {
+			return value
+		}
+	}
+
+	return ""
+}
 
 // WithOnChange returns p reacting to code changes as onChange says; env and
 // dependency changes keep the profile's reaction. Auto keeps p as it is.
@@ -357,13 +407,34 @@ func detectOctane(project *laravel.Project) (Profile, string, error) {
 		return Profile{}, "", err
 	}
 
-	return octaneProfile(server), reason, nil
+	profile := octaneProfile(server)
+	profile.config = make(map[string]string)
+
+	for _, key := range [...]string{octanePortKey, octaneHostKey} {
+		value, err := staticConfig(project, key)
+		if err != nil {
+			return Profile{}, "", err
+		}
+
+		profile.config[key] = laravel.ScalarString(value.Value)
+	}
+
+	return profile, reason, nil
+}
+
+func staticConfig(project *laravel.Project, key string) (laravel.ConfigValue, error) {
+	value, err := project.Config(key)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return value, fmt.Errorf("read config('%s'): %w", key, err)
+	}
+
+	return value, nil
 }
 
 func readOctaneServer(project *laravel.Project) (octaneServer, string, error) {
-	value, err := project.Config(octaneServerKey)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", "", fmt.Errorf("read config('%s'): %w", octaneServerKey, err)
+	value, err := staticConfig(project, octaneServerKey)
+	if err != nil {
+		return "", "", err
 	}
 
 	envValue := project.Env(octaneServerEnv, "")
