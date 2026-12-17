@@ -170,12 +170,14 @@ func TestLoadIssueExample(t *testing.T) {
 
 	want.Queue.Groups = map[string]Group{DefaultGroupName: defaultGroup, mediaGroup: media}
 	want.Processes = map[string]Process{
-		"vite": {Run: Command{"npm", "run", "dev"}, Watch: false, Cwd: "", Env: nil},
+		"vite": {Run: Command{"npm", "run", "dev"}, Watch: false, Cwd: "", Env: nil, Port: 0, Lazy: false},
 		"scheduler": {
 			Run:   Command{"php", "artisan", "schedule:work"},
 			Watch: true,
 			Cwd:   "",
 			Env:   map[string]string{"A": "b"},
+			Port:  0,
+			Lazy:  false,
 		},
 	}
 
@@ -373,13 +375,13 @@ func invalidGroup(name, key, value string, message ...string) invalidFile {
 func invalidKeys() []invalidFile {
 	return []invalidFile{
 		invalid("unknown top-level key", "serv: {}\n", "/serv",
-			`unknown key "serv"`, "valid keys: $schema, php, processes, queue, serve, watch, ws"),
+			`unknown key "serv"`, "valid keys: $schema, idle, php, processes, queue, serve, watch, ws"),
 		invalid("unknown nested key", "serve:\n  workers: 2\n  servr: octane\n", "/serve/servr",
-			`unknown key "servr"`, "valid keys: on_change, reload, run, server, workers"),
+			`unknown key "servr"`, "valid keys: lazy, on_change, reload, run, server, workers"),
 		invalid("unknown key in a queue group", "queue:\n  groups:\n    media:\n      maxx: 1\n",
 			"/queue/groups/media/maxx", `unknown key "maxx"`, "jobs_per_worker"),
 		invalid("unknown key in a process", "processes:\n  a/b:\n    run: x\n    restart: true\n",
-			"/processes/a~1b/restart", `unknown key "restart"`, "valid keys: cwd, env, run, watch"),
+			"/processes/a~1b/restart", `unknown key "restart"`, "valid keys: cwd, env, lazy, port, run, watch"),
 		invalid("missing required key", "processes:\n  vite:\n    watch: true\n", "/processes/vite", "run"),
 		invalid("not an object", "[]\n", "", `want "object"`),
 		invalid("a null document", "---\n", "", `got null, want "object"`),
@@ -405,6 +407,19 @@ func invalidValues() []invalidFile {
 		invalid("empty value is null", "watch:\n  include:\n", "/watch/include", `got null, want "array"`),
 		invalid("serve workers below 1", "serve:\n  workers: 0\n", "/serve/workers",
 			"0 "+errBelowMinimum.Error()+" 1"),
+		invalid(
+			"process port above the maximum",
+			"processes:\n  a:\n    run: x\n    port: 65536\n",
+			"/processes/a/port",
+			"65536 "+errAboveMaximum.Error()+" 65535",
+		),
+		invalid("process port 0", "processes:\n  a:\n    run: x\n    port: 0\n", "/processes/a/port",
+			"0 "+errBelowMinimum.Error()+" 1"),
+		invalid("lazy process without a port", "processes:\n  a:\n    run: x\n    lazy: true\n", "/processes/a/port",
+			errLazyWithoutPort.Error()),
+		invalid("zero idle", "idle: 0s\n", idlePointer, errNotPositive.Error()),
+		invalid("placeholder without a port", "processes:\n  a:\n    run: x\n    env:\n      P: \"{port}\"\n",
+			"/processes/a/port", errPlaceholderWithoutPort.Error()),
 		invalid("an infinite number", "serve:\n  workers: .inf\n", "/serve/workers", errNotFinite.Error()),
 	}
 }
