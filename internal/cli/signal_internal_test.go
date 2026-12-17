@@ -153,10 +153,7 @@ func requireGroupGone(t *testing.T, leader, grandchild int) {
 
 	testwait.Gone(t, leader)
 	testwait.Gone(t, grandchild)
-
-	if testwait.Alive(-leader) {
-		t.Fatalf("process group %d is still alive", leader)
-	}
+	testwait.Gone(t, -leader)
 }
 
 func TestMainFirstSignalStopsTheGroupAndExitsZero(t *testing.T) {

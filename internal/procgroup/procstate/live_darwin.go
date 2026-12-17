@@ -1,4 +1,4 @@
-package procgroup
+package procstate
 
 import (
 	"fmt"
@@ -14,11 +14,24 @@ func groupLive(pgid int) (bool, error) {
 		return false, fmt.Errorf("list the members of process group %d: %w", pgid, err)
 	}
 
+	return anyLive(procs), nil
+}
+
+func processLive(pid int) (bool, error) {
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
+	if err != nil {
+		return false, fmt.Errorf("look up process %d: %w", pid, err)
+	}
+
+	return anyLive(procs), nil
+}
+
+func anyLive(procs []unix.KinfoProc) bool {
 	for _, proc := range procs {
 		if proc.Proc.P_stat != stateZombie {
-			return true, nil
+			return true
 		}
 	}
 
-	return false, nil
+	return false
 }

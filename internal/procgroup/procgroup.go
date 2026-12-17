@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/stubbedev/laraveld/internal/procgroup/procstate"
 )
 
 const (
@@ -182,7 +184,7 @@ func (g *Group) signalLive(sig syscall.Signal) error {
 }
 
 func (g *Group) unlessAllExited(signalErr error) error {
-	live, err := groupLive(g.pid)
+	live, err := procstate.Live(-g.pid)
 	if err != nil {
 		return errors.Join(signalErr, err)
 	}

@@ -1,4 +1,4 @@
-package procgroup
+package procstate
 
 import (
 	"errors"
@@ -19,7 +19,7 @@ const (
 	statPgrpSlot = 2
 )
 
-var errMalformedStat = errors.New("procgroup: malformed /proc stat")
+var errMalformedStat = errors.New("procstate: malformed /proc stat")
 
 type procStat struct {
 	state string
@@ -43,7 +43,7 @@ func groupLive(pgid int) (bool, error) {
 		}
 
 		stat, err := readStat(pid)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		if gone(err) {
 			continue
 		}
 
@@ -57,6 +57,23 @@ func groupLive(pgid int) (bool, error) {
 	}
 
 	return false, nil
+}
+
+func processLive(pid int) (bool, error) {
+	stat, err := readStat(pid)
+	if gone(err) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	return !stat.exited(), nil
+}
+
+func gone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }
 
 func readStat(pid int) (procStat, error) {

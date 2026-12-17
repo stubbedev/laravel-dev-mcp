@@ -390,7 +390,7 @@ func TestServeSecondSignalKillsAReloadInFlight(t *testing.T) {
 		t.Fatalf("serve exited %v after the second signal, past the reload's grace: it was not killed", took)
 	}
 
-	if testwait.Alive(-pid) {
+	if testwait.Alive(t, -pid) {
 		t.Fatalf("the reload's process group %d outlived the second signal", pid)
 	}
 }
