@@ -147,11 +147,13 @@ in `laraveld.yaml`.
 Runs `queue:work` workers per queue group, as many as the backlog needs and
 none while idle: one worker per `jobs_per_worker` pending jobs, between `min`
 and `max`, scaled down only after `cooldown` polls below the current size. The
-backlog is read from the queue's store directly, for the `redis` and
-`database` drivers.
+backlog is read from the queue's store directly, for the `redis`, `database`
+and `beanstalkd` drivers: for `beanstalkd` from `stats-tube` of each queue's
+tube (ready jobs are pending, reserved and delayed jobs as beanstalkd counts
+them), on the connection's `host` and `port` (default 11300).
 
 **Other drivers run fixed workers.** On a driver laraveld has no probe for
-(`sqs`, `beanstalkd`, or a package's such as RabbitMQ's), each group runs its
+(`sqs`, or a package's such as RabbitMQ's), each group runs its
 `min` workers, at least one, with no autoscaling and no wake. A worker that
 exits is replaced, and a code change still drains every worker and starts
 fresh ones. `queue` says so once at start; the group's status events (and

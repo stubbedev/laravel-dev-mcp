@@ -24,6 +24,7 @@ const (
 	DriverDeferred   Driver = "deferred"
 	DriverBackground Driver = "background"
 	DriverFailover   Driver = "failover"
+	DriverBeanstalkd Driver = "beanstalkd"
 )
 
 // nullConnection is the connection name Laravel's QueueManager resolves to
@@ -57,7 +58,7 @@ type noWorker struct {
 }
 
 // fixedWorkers is the spec of every driver laraveld has no probe for, such as
-// sqs, beanstalkd or a package's driver: workers listen on every queue of
+// sqs or a package's driver: workers listen on every queue of
 // their group and are never recycled.
 //
 //nolint:gochecknoglobals // the kind of every driver the table does not name
@@ -110,6 +111,20 @@ var drivers = map[Driver]driverKind{
 		},
 		defaultMaxTime: databaseMaxTime,
 		workerQueues:   pendingQueues,
+		openWake:       nil,
+		why:            "",
+	},
+	DriverBeanstalkd: driverSpec{
+		open: func(_ context.Context, _ *laravel.Project, conn Connection) (Probe, error) {
+			probe, err := openBeanstalkdProbe(conn)
+			if err != nil {
+				return nil, err
+			}
+
+			return probe, nil
+		},
+		defaultMaxTime: 0,
+		workerQueues:   allQueues,
 		openWake:       nil,
 		why:            "",
 	},

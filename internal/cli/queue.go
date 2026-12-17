@@ -117,7 +117,7 @@ func newQueueCmd(env *Env) *cobra.Command {
 		") has nothing to run: the command says why and exits 1. A driver laraveld has no probe for (it has one for " +
 		driversWith(
 			scaling.Auto,
-		) + "; not for sqs, beanstalkd or a package's driver) runs each group's min workers, at " +
+		) + "; not for sqs or a package's driver) runs each group's min workers, at " +
 		"least one, without autoscaling or wake, says so once at start, and marks its status " +
 		strconv.Quote(string(scaling.Fixed)) + "; " + strings.Join(devconfig.AutoscalingKeys(), ", ") +
 		" have no effect there, and a group that sets them is warned about. A " + string(queue.DriverFailover) +

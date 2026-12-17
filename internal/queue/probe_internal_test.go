@@ -275,6 +275,7 @@ func TestResolveClassifiesTheFrameworkDrivers(t *testing.T) {
 		DriverBackground: scaling.None,
 		DriverRedis:      scaling.Auto,
 		DriverDatabase:   scaling.Auto,
+		DriverBeanstalkd: scaling.Auto,
 		testUnprobed:     scaling.Fixed,
 	}
 
@@ -343,7 +344,7 @@ func TestResolveRejectsAnUnconfiguredConnection(t *testing.T) {
 func TestResolveRunsFixedWorkersOnADriverWithoutAProbe(t *testing.T) {
 	t.Parallel()
 
-	for _, driver := range []Driver{testUnprobed, "beanstalkd", "rabbitmq"} {
+	for _, driver := range []Driver{testUnprobed, "rabbitmq"} {
 		wantResolved(t, driver, scaling.Fixed)
 
 		project := newProject(t, `['connections' => ['jobs' => ['driver' => '`+string(driver)+`']]]`, `[]`)
