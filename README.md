@@ -495,7 +495,8 @@ is listed with `partial: true`.
 ### laraveld.yaml
 
 Optional, in the app root; every key has a default. Durations are Go
-durations (`5s`, `1m30s`). A command is a list of strings, or a string split
+durations (`5s`, `1m30s`); a queue group's `timeout`, `sleep` and `max_time`
+are passed to `queue:work` in seconds and take whole seconds only. A command is a list of strings, or a string split
 into words with single quotes, double quotes and backslash escapes honoured; no
 shell is involved either way. Only plain YAML is read: anchors, aliases, merge
 keys, non-string keys, tags other than the core ones and more than one document
