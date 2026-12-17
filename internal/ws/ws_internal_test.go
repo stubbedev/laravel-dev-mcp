@@ -76,7 +76,7 @@ func detectCases() []detectCase {
 		{
 			name:       "reverb installed",
 			lock:       reverbLock,
-			cfg:        devconfig.WS{Run: nil},
+			cfg:        devconfig.WS{Run: nil, Lazy: false},
 			options:    options,
 			want:       Server{Name: reverb, Argv: reverbArgv, Env: nil},
 			wantReason: "laravel/reverb in composer.lock",
@@ -84,7 +84,7 @@ func detectCases() []detectCase {
 		{
 			name:       "reverb with debug",
 			lock:       reverbLock,
-			cfg:        devconfig.WS{Run: nil},
+			cfg:        devconfig.WS{Run: nil, Lazy: false},
 			options:    debug,
 			want:       Server{Name: reverb, Argv: slices.Concat(reverbArgv, []string{debugFlag}), Env: nil},
 			wantReason: "laravel/reverb in composer.lock",
@@ -92,7 +92,7 @@ func detectCases() []detectCase {
 		{
 			name:    "custom command wins over reverb",
 			lock:    reverbLock,
-			cfg:     devconfig.WS{Run: soketi},
+			cfg:     devconfig.WS{Run: soketi, Lazy: false},
 			options: options,
 			want: Server{
 				Name: soketiName,
@@ -107,7 +107,7 @@ func detectCases() []detectCase {
 func TestChooseServerErrors(t *testing.T) {
 	t.Parallel()
 
-	custom := devconfig.WS{Run: devconfig.Command{soketiName, soketiStart}}
+	custom := devconfig.WS{Run: devconfig.Command{soketiName, soketiStart}, Lazy: false}
 	debug := Options{Host: "127.0.0.1", Port: DefaultPort, PHP: devconfig.Command{testPHP}, Debug: true}
 
 	cases := []struct {
@@ -116,7 +116,7 @@ func TestChooseServerErrors(t *testing.T) {
 		cfg  devconfig.WS
 		want error
 	}{
-		{name: "reverb not installed", lock: plainLock, cfg: devconfig.WS{Run: nil}, want: ErrNotFound},
+		{name: "reverb not installed", lock: plainLock, cfg: devconfig.WS{Run: nil, Lazy: false}, want: ErrNotFound},
 		{name: "debug with a custom command", lock: reverbLock, cfg: custom, want: ErrNoDebug},
 	}
 
@@ -142,7 +142,7 @@ func TestChooseListenKeys(t *testing.T) {
 	packageFile := filepath.ToSlash(laravel.VendorConfigFile(laravel.ReverbPackage, reverbConfigName))
 	packageConfig := `<?php return ['servers' => ['reverb' => [` +
 		`'host' => env('REVERB_SERVER_HOST', '0.0.0.0'), 'port' => env('REVERB_SERVER_PORT', 8080)]]];`
-	soketi := devconfig.WS{Run: devconfig.Command{soketiName, soketiStart}}
+	soketi := devconfig.WS{Run: devconfig.Command{soketiName, soketiStart}, Lazy: false}
 
 	cases := []struct {
 		name     string
@@ -154,14 +154,14 @@ func TestChooseListenKeys(t *testing.T) {
 		{
 			name:     "only the package config",
 			files:    laraveltest.Files{packageFile: packageConfig},
-			cfg:      devconfig.WS{Run: nil},
+			cfg:      devconfig.WS{Run: nil, Lazy: false},
 			wantPort: []string{PortKey, PortEnv},
 			wantHost: []string{HostEnv},
 		},
 		{
 			name:     "a published config",
 			files:    laraveltest.Files{packageFile: packageConfig, filepath.ToSlash(ConfigFile()): packageConfig},
-			cfg:      devconfig.WS{Run: nil},
+			cfg:      devconfig.WS{Run: nil, Lazy: false},
 			wantPort: []string{PortKey, PortEnv},
 			wantHost: []string{HostKey, HostEnv},
 		},

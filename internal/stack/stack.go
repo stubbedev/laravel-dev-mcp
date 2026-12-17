@@ -220,7 +220,7 @@ func builtIn(name string, kind Kind) Part {
 }
 
 func noProcess() devconfig.Process {
-	return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil}
+	return devconfig.Process{Run: nil, Watch: false, Cwd: "", Env: nil, Port: 0, Lazy: false}
 }
 
 func noWS() ws.Choice {
@@ -276,6 +276,8 @@ func viteProcess(app fs.FS) (devconfig.Process, bool, error) {
 		Watch: false,
 		Cwd:   "",
 		Env:   nil,
+		Port:  0,
+		Lazy:  false,
 	}, true, nil
 }
 
