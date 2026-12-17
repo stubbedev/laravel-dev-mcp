@@ -87,6 +87,34 @@ func TestBeanstalkdProbeKeepsItsConnectionAndReconnectsOnce(t *testing.T) {
 	}
 }
 
+func TestBeanstalkdProbeKeepsItsConnectionAfterAFailureThatLeavesItUsable(t *testing.T) {
+	t.Parallel()
+
+	const failingQueue = "failing"
+
+	srv := beanstalktest.Start(t)
+	srv.Put(testQueue, "a")
+	srv.Fail(failingQueue, "INTERNAL_ERROR")
+
+	probe := newTestProbe(t, beanstalkdProjectOn(t, srv.Addr()), testBeanstalkConn)
+	want := []Depth{{Queue: testQueue, Pending: 1, Reserved: 0, Delayed: 0, NextDue: time.Time{}}}
+
+	wantDepths(t, probe, []string{testQueue}, want)
+
+	for _, queues := range [][]string{{failingQueue, testQueue}, {"two words"}} {
+		_, err := probe.Depths(t.Context(), queues, testTime())
+		if err == nil {
+			t.Errorf("Depths(%q) succeeded, want its error", queues)
+		}
+	}
+
+	wantDepths(t, probe, []string{testQueue}, want)
+
+	if accepted := srv.Accepted(); accepted != 1 {
+		t.Errorf("%d connections, want 1: an error reply and an invalid tube name leave it usable", accepted)
+	}
+}
+
 func TestBeanstalkdAddrDefaultsThePortButNotTheHost(t *testing.T) {
 	t.Parallel()
 

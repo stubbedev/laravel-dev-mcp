@@ -20,6 +20,8 @@ const (
 	tubeDefault = "default"
 	tubeEmails  = "emails"
 	tubeMissing = "missing"
+	tubeFailing = "failing"
+	replyFailed = "INTERNAL_ERROR"
 	silentWait  = 50 * time.Millisecond
 
 	beanstalkdAddrEnv = "LARAVELD_TEST_BEANSTALKD_ADDR"
@@ -110,6 +112,81 @@ func TestInvalidTubeNamesAreNeverSent(t *testing.T) {
 	if trips := srv.RoundTrips(); trips != 0 {
 		t.Errorf("%d round trips, want none for invalid tube names", trips)
 	}
+
+	if !conn.Usable() {
+		t.Error("a refused tube name left the connection unusable")
+	}
+}
+
+func wantReplyError(t *testing.T, err error, command string) {
+	t.Helper()
+
+	var reply *beanstalk.ReplyError
+	if !errors.As(err, &reply) || reply.Reply != replyFailed || reply.Command != command {
+		t.Fatalf("error = %v, want a ReplyError %s to %s", err, replyFailed, command)
+	}
+}
+
+func TestAnErrorReplyInAPipelineLeavesTheConnectionInStep(t *testing.T) {
+	t.Parallel()
+
+	srv := beanstalktest.Start(t)
+	srv.Put(tubeDefault, "a")
+	srv.Put(tubeEmails, "mail")
+	srv.Fail(tubeFailing, replyFailed)
+
+	conn := dial(t, srv.Addr())
+
+	_, err := conn.StatsTubes(t.Context(), []string{tubeFailing, tubeDefault})
+	wantReplyError(t, err, beanstalk.CommandStatsTube+" "+tubeFailing)
+
+	if !conn.Usable() {
+		t.Fatal("an error reply left the connection unusable")
+	}
+
+	got, err := conn.StatsTubes(t.Context(), []string{tubeDefault, tubeEmails})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]beanstalk.TubeStats{
+		tubeDefault: {Name: tubeDefault, Ready: 1, Reserved: 0, Delayed: 0},
+		tubeEmails:  {Name: tubeEmails, Ready: 1, Reserved: 0, Delayed: 0},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("StatsTubes after an error reply = %+v, want %+v", got, want)
+	}
+}
+
+func TestAFailedUseInPeekReadyLeavesTheConnectionInStep(t *testing.T) {
+	t.Parallel()
+
+	srv := beanstalktest.Start(t)
+	srv.Put(tubeDefault, "first")
+	srv.Put(tubeEmails, "mail")
+	srv.Fail(tubeFailing, replyFailed)
+
+	conn := dial(t, srv.Addr())
+
+	_, err := conn.PeekReady(t.Context(), []string{tubeEmails, tubeFailing, tubeDefault})
+	wantReplyError(t, err, beanstalk.CommandUse+" "+tubeFailing)
+
+	if !conn.Usable() {
+		t.Fatal("an error reply to use left the connection unusable")
+	}
+
+	got, err := conn.PeekReady(t.Context(), []string{tubeDefault, tubeEmails})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []beanstalk.Job{
+		{Tube: tubeDefault, ID: 1, Body: []byte("first")},
+		{Tube: tubeEmails, ID: 2, Body: []byte("mail")},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("PeekReady after an error reply = %+v, want %+v", got, want)
+	}
 }
 
 // replyWith answers the first command line with reply and then stays silent.
@@ -142,13 +219,8 @@ func replyWith(t *testing.T, reply string) string {
 func TestAnErrorReplyIsAReplyError(t *testing.T) {
 	t.Parallel()
 
-	_, err := dial(t, replyWith(t, "INTERNAL_ERROR"+beanstalk.CRLF)).StatsTubes(t.Context(), []string{tubeDefault})
-
-	var reply *beanstalk.ReplyError
-	if !errors.As(err, &reply) || reply.Reply != "INTERNAL_ERROR" ||
-		reply.Command != beanstalk.CommandStatsTube+" "+tubeDefault {
-		t.Fatalf("StatsTubes = %v, want a ReplyError for INTERNAL_ERROR", err)
-	}
+	_, err := dial(t, replyWith(t, replyFailed+beanstalk.CRLF)).StatsTubes(t.Context(), []string{tubeDefault})
+	wantReplyError(t, err, beanstalk.CommandStatsTube+" "+tubeDefault)
 }
 
 func TestACallEndsAtItsDeadline(t *testing.T) {
@@ -162,6 +234,10 @@ func TestACallEndsAtItsDeadline(t *testing.T) {
 	_, err := conn.StatsTubes(ctx, []string{tubeDefault})
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("StatsTubes on a silent server = %v, want a deadline error", err)
+	}
+
+	if conn.Usable() {
+		t.Error("a call that timed out reading its reply left the connection usable")
 	}
 }
 

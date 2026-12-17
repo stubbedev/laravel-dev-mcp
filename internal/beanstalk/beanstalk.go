@@ -22,12 +22,26 @@ import (
 const DefaultPort = 11300
 
 // Conn is one connection to a beanstalkd server. Each call bounds its own I/O
-// by the context it is given, so a connection can be kept open between calls;
-// a call that fails leaves it unusable. It is not safe for concurrent use.
+// by the context it is given, so a connection can be kept open between calls,
+// until a call fails in a way that leaves it unusable, as Usable reports. It
+// is not safe for concurrent use.
 type Conn struct {
 	conn net.Conn
 	r    *bufio.Reader
+	// outOfStep is set once a call failed on I/O or on a reply it could not
+	// read whole: the replies still to come no longer match the commands.
+	outOfStep bool
 }
+
+// stepError is a reply read whole that the call cannot use, as an error
+// reply: the replies after it are still in step with their commands.
+type stepError struct{ err error }
+
+// Error is the unusable reply's error.
+func (e *stepError) Error() string { return e.err.Error() }
+
+// Unwrap returns the unusable reply's error.
+func (e *stepError) Unwrap() error { return e.err }
 
 // The commands the client sends, and the replies it reads.
 const (
@@ -83,8 +97,9 @@ var (
 	// cannot start with a hyphen.
 	tubeNameRe = regexp.MustCompile(`^[A-Za-z0-9+/;.$_()][A-Za-z0-9\-+/;.$_()]*$`)
 
-	errTubeName = errors.New("not a beanstalkd tube name")
-	errReply    = errors.New("unexpected beanstalkd reply")
+	errTubeName  = errors.New("not a beanstalkd tube name")
+	errReply     = errors.New("unexpected beanstalkd reply")
+	errOutOfStep = errors.New("beanstalkd connection out of step after an earlier failure")
 )
 
 // Dial connects to the beanstalkd server at addr. Every failure names the
@@ -95,8 +110,14 @@ func Dial(ctx context.Context, addr string) (*Conn, error) {
 		return nil, fmt.Errorf("beanstalkd connect (%s): %w", addr, err)
 	}
 
-	return &Conn{conn: netConn, r: bufio.NewReader(netConn)}, nil
+	return &Conn{conn: netConn, r: bufio.NewReader(netConn), outOfStep: false}, nil
 }
+
+// Usable reports whether the connection still serves calls. A call refused
+// before it is sent, as for an invalid tube name, one whose context ended
+// before it was sent, and one answered with error replies leave it usable;
+// one that failed on I/O or on a reply it could not read whole does not.
+func (c *Conn) Usable() bool { return !c.outOfStep }
 
 // Close closes the connection.
 func (c *Conn) Close() error {
@@ -166,17 +187,24 @@ func (c *Conn) PeekReady(ctx context.Context, tubes []string) ([]Job, error) {
 }
 
 // pipeline writes cmds, one per tube, then reads each tube's replies with
-// read, in order. The round trip is bounded as netconn.Call bounds it.
+// read, in order. The round trip is bounded as netconn.Call bounds it. A
+// *stepError from read is a reply read whole, so the replies of the tubes
+// after it are still read, and the call fails with the errors of every such
+// reply; any other error leaves the connection out of step and ends it.
 func (c *Conn) pipeline(ctx context.Context, tubes, cmds []string, read func(tube string) error) error {
-	for _, tube := range tubes {
-		err := validateTube(tube)
-		if err != nil {
-			return err
-		}
+	if c.outOfStep {
+		return errOutOfStep
+	}
+
+	err := validateTubes(tubes)
+	if err != nil {
+		return err
 	}
 
 	release, err := netconn.Call(ctx, c.conn)
 	if err != nil {
+		c.outOfStep = ctx.Err() == nil
+
 		return fmt.Errorf("beanstalkd call: %w", err)
 	}
 	defer release()
@@ -190,22 +218,42 @@ func (c *Conn) pipeline(ctx context.Context, tubes, cmds []string, read func(tub
 
 	_, err = io.WriteString(c.conn, wire.String())
 	if err != nil {
+		c.outOfStep = true
+
 		return fmt.Errorf("send beanstalkd commands: %w", err)
 	}
 
+	return c.readReplies(tubes, read)
+}
+
+// readReplies reads each tube's replies with read, as pipeline describes.
+func (c *Conn) readReplies(tubes []string, read func(tube string) error) error {
+	unusable := make([]error, 0, len(tubes))
+
 	for _, tube := range tubes {
-		err = read(tube)
-		if err != nil {
+		err := read(tube)
+
+		var stepped *stepError
+
+		switch {
+		case errors.As(err, &stepped):
+			unusable = append(unusable, stepped.err)
+		case err != nil:
+			c.outOfStep = true
+
 			return err
+		default:
 		}
 	}
 
-	return nil
+	return errors.Join(unusable...)
 }
 
-func validateTube(tube string) error {
-	if len(tube) > maxTubeName || !tubeNameRe.MatchString(tube) {
-		return fmt.Errorf("%w: %q", errTubeName, tube)
+func validateTubes(tubes []string) error {
+	for _, tube := range tubes {
+		if len(tube) > maxTubeName || !tubeNameRe.MatchString(tube) {
+			return fmt.Errorf("%w: %q", errTubeName, tube)
+		}
 	}
 
 	return nil
@@ -237,18 +285,32 @@ func (c *Conn) readStats(tube string) (TubeStats, bool, error) {
 
 	err = yaml.Unmarshal(data, &stats)
 	if err != nil {
-		return TubeStats{}, false, fmt.Errorf("parse beanstalkd %s: %w", command, err)
+		return TubeStats{}, false, &stepError{err: fmt.Errorf("parse beanstalkd %s: %w", command, err)}
 	}
 
 	return stats, true, nil
 }
 
+// readPeek reads the replies to use and peek-ready for tube. When use fails
+// with an error reply, peek-ready still answers, for the tube used before,
+// so its reply is read and dropped.
 func (c *Conn) readPeek(tube string) (Job, bool, error) {
-	err := c.readUsing(tube)
-	if err != nil {
-		return Job{}, false, err
+	usingErr := c.readUsing(tube)
+
+	var stepped *stepError
+	if usingErr != nil && !errors.As(usingErr, &stepped) {
+		return Job{}, false, usingErr
 	}
 
+	job, found, err := c.readPeekReady(tube)
+	if usingErr != nil && (err == nil || errors.As(err, &stepped)) {
+		return Job{}, false, usingErr
+	}
+
+	return job, found, err
+}
+
+func (c *Conn) readPeekReady(tube string) (Job, bool, error) {
 	fields, err := c.readLine(CommandPeekReady)
 	if err != nil {
 		return Job{}, false, err
@@ -329,10 +391,11 @@ func (c *Conn) readData(command, size string) ([]byte, error) {
 }
 
 // unexpected is the error for a reply line command does not expect: a
-// *ReplyError for one of beanstalkd's error replies, which have one field.
+// *ReplyError for one of beanstalkd's error replies, which have one field and
+// no data, so the replies after it stay in step.
 func unexpected(command string, fields []string) error {
 	if len(fields) == 1 && strings.ToUpper(fields[0]) == fields[0] {
-		return &ReplyError{Command: command, Reply: fields[0]}
+		return &stepError{err: &ReplyError{Command: command, Reply: fields[0]}}
 	}
 
 	return fmt.Errorf("%w to %s: %q", errReply, command, strings.Join(fields, " "))

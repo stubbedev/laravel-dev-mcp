@@ -23,7 +23,9 @@ type Server struct {
 
 	mu         sync.Mutex
 	tubes      map[string]*tubeJobs
+	failures   map[string]string
 	conns      map[net.Conn]struct{}
+	accepted   int
 	nextID     uint64
 	roundTrips int
 }
@@ -62,7 +64,9 @@ func Start(tb testing.TB) *Server {
 		listener:   testnet.ListenEphemeral(tb),
 		mu:         sync.Mutex{},
 		tubes:      map[string]*tubeJobs{},
+		failures:   map[string]string{},
 		conns:      map[net.Conn]struct{}{},
+		accepted:   0,
 		nextID:     0,
 		roundTrips: 0,
 	}
@@ -129,6 +133,23 @@ func (s *Server) Reserve(name string) {
 	jobs.ready = jobs.ready[1:]
 }
 
+// Fail makes the server answer every command naming the tube called name
+// with the error reply, as beanstalkd answers INTERNAL_ERROR.
+func (s *Server) Fail(name, reply string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.failures[name] = reply
+}
+
+// Accepted counts the client connections accepted so far.
+func (s *Server) Accepted() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.accepted
+}
+
 // RoundTrips counts the batches of commands answered so far: each time the
 // server has read every command a client sent and flushes the replies.
 func (s *Server) RoundTrips() int {
@@ -176,6 +197,7 @@ func (s *Server) accept() {
 
 		s.mu.Lock()
 		s.conns[conn] = struct{}{}
+		s.accepted++
 		s.mu.Unlock()
 
 		go s.serve(conn)
@@ -218,6 +240,10 @@ func (s *Server) answer(state *client, args []string) string {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if reply, failed := s.failures[args[len(args)-1]]; failed {
+		return reply + crlf
+	}
 
 	switch {
 	case args[0] == beanstalk.CommandStatsTube && len(args) == 2:
