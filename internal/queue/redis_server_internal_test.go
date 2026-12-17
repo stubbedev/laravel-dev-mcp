@@ -191,10 +191,7 @@ func redisServerWake(t *testing.T, server redisServer, target resp.Target) wakeR
 
 	project := redisProjectOn(t, target, server.prefix, "90")
 
-	conn, err := LoadConnection(project, testRedisConn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := resolvedWorker(t, project, testRedisConn)
 
 	return runWake(t, clock.System{}, testClaims(t, t.TempDir(), os.Getpid()), func(deps WakeDeps) *Wake {
 		wake, ok := NewWake(project, conn, watchedQueues(), deps)

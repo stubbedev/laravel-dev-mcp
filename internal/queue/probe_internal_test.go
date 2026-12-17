@@ -87,16 +87,27 @@ func redisProjectOn(t *testing.T, target resp.Target, prefix, retryAfter string)
 	)
 }
 
+func resolvedWorker(t *testing.T, project *laravel.Project, name string) Connection {
+	t.Helper()
+
+	resolved, err := Resolve(project, name)
+	if err != nil {
+		t.Fatalf("Resolve(%s): %v", name, err)
+	}
+
+	workers := resolved.Workers()
+	if resolved.Expanded() || len(workers) != 1 || workers[0].Name() != name {
+		t.Fatalf("Resolve(%s) = %+v, want workers on %s itself", name, resolved, name)
+	}
+
+	return workers[0]
+}
+
 //nolint:ireturn // the probe of the connection's driver, as NewProbe returns it
 func newTestProbe(t *testing.T, project *laravel.Project, connection string) Probe {
 	t.Helper()
 
-	conn, err := LoadConnection(project, connection)
-	if err != nil {
-		t.Fatalf("LoadConnection(%s): %v", connection, err)
-	}
-
-	probed, ok := conn.Probed()
+	probed, ok := resolvedWorker(t, project, connection).Probed()
 	if !ok {
 		t.Fatalf("connection %s is not probed", connection)
 	}
@@ -328,17 +339,6 @@ func TestResolveRejectsAnUnconfiguredConnection(t *testing.T) {
 	}
 }
 
-func TestLoadConnectionRejectsAConnectionWithoutWorkers(t *testing.T) {
-	t.Parallel()
-
-	p := newProject(t, `['connections' => ['inline' => ['driver' => 'sync']]]`, `[]`)
-
-	_, err := LoadConnection(p, "inline")
-	if !errors.Is(err, errNoWorkers) || !strings.Contains(err.Error(), string(DriverSync)) {
-		t.Fatalf("LoadConnection(inline) = %v, want errNoWorkers naming the sync driver", err)
-	}
-}
-
 func TestResolveRunsFixedWorkersOnADriverWithoutAProbe(t *testing.T) {
 	t.Parallel()
 
@@ -347,10 +347,7 @@ func TestResolveRunsFixedWorkersOnADriverWithoutAProbe(t *testing.T) {
 
 		project := newProject(t, `['connections' => ['jobs' => ['driver' => '`+string(driver)+`']]]`, `[]`)
 
-		conn, err := LoadConnection(project, "jobs")
-		if err != nil {
-			t.Fatalf("LoadConnection(%s): %v", driver, err)
-		}
+		conn := resolvedWorker(t, project, "jobs")
 
 		if _, probed := conn.Probed(); probed {
 			t.Errorf("%s connection is probed, want fixed workers", driver)
@@ -611,14 +608,5 @@ func TestResolveFailoverErrors(t *testing.T) {
 		if !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.says) {
 			t.Errorf("%s: Resolve = %v, want %v saying %s", name, err, test.want, test.says)
 		}
-	}
-}
-
-func TestLoadConnectionNamesWhereAFailoverConnectionsJobsRun(t *testing.T) {
-	t.Parallel()
-
-	_, err := LoadConnection(failoverProject(t, `['redis', 'database']`), testFailover)
-	if !errors.Is(err, errNoWorkers) || !strings.Contains(err.Error(), "its jobs run on redis, database") {
-		t.Fatalf("LoadConnection(failover) = %v, want errNoWorkers naming redis and database", err)
 	}
 }

@@ -43,10 +43,7 @@ func redisClusterProject(t *testing.T, seeds []string, prefix, retryAfter string
 func clusterWake(t *testing.T, project *laravel.Project, queues []string) wakeRun {
 	t.Helper()
 
-	conn, err := LoadConnection(project, testRedisConn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := resolvedWorker(t, project, testRedisConn)
 
 	return runWake(t, clock.System{}, testClaims(t, t.TempDir(), os.Getpid()), func(deps WakeDeps) *Wake {
 		wake, ok := NewWake(project, conn, queues, deps)

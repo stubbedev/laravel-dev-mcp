@@ -38,7 +38,6 @@ var (
 	// ErrNoConnection is an app that names no queue connection.
 	ErrNoConnection  = errors.New("no queue connection: " + DefaultConnectionKey + " is empty")
 	errNotConfigured = errors.New("is not configured")
-	errNoWorkers     = errors.New("runs no workers")
 	errFailoverLoop  = errors.New("failover connections loop")
 	errFailoverList  = errors.New("must list queue connections")
 )
@@ -215,15 +214,6 @@ func (r Resolved) Idle() string {
 	return strings.Join(reasons, "; ")
 }
 
-func (r Resolved) connectionNames() []string {
-	names := make([]string, len(r.routes))
-	for i, route := range r.routes {
-		names[i] = route.Connection
-	}
-
-	return names
-}
-
 type resolution struct {
 	project *laravel.Project
 	out     Resolved
@@ -355,26 +345,4 @@ func failoverConnections(value any) ([]string, error) {
 	}
 
 	return names, nil
-}
-
-// LoadConnection is the app's queue connection called name, which workers
-// run on itself.
-func LoadConnection(p *laravel.Project, name string) (Connection, error) {
-	resolved, err := Resolve(p, name)
-	if err != nil {
-		return Connection{}, err
-	}
-
-	for _, conn := range resolved.workers {
-		if conn.name == name {
-			return conn, nil
-		}
-	}
-
-	if resolved.expanded {
-		return Connection{}, fmt.Errorf("queue connection %q %w itself: its jobs run on %s",
-			name, errNoWorkers, strings.Join(resolved.connectionNames(), ", "))
-	}
-
-	return Connection{}, fmt.Errorf("queue connection %q %w: %s", name, errNoWorkers, resolved.Idle())
 }
