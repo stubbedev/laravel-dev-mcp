@@ -1,6 +1,6 @@
 {
   "name": "@stubbedev/laraveld",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Laravel dev CLI (serve with reload, autoscaled queues, websockets) and MCP server, distributed as a prebuilt Go binary",
   "keywords": [
     "laravel",
