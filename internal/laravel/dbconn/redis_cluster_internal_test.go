@@ -25,14 +25,14 @@ func redisProject(t *testing.T, redis string) *laravel.Project {
 func wantCluster(t *testing.T, proj *laravel.Project, connection string, want resp.ClusterSeeds) {
 	t.Helper()
 
-	store, err := RedisStore(proj, connection)
+	redis, err := OpenRedis(proj, connection)
 	if err != nil {
-		t.Fatalf("RedisStore(%s): %v", connection, err)
+		t.Fatalf("OpenRedis(%s): %v", connection, err)
 	}
 
-	cluster, isCluster := store.(*resp.Cluster)
+	cluster, isCluster := redis.Store.(*resp.Cluster)
 	if !isCluster {
-		t.Fatalf("RedisStore(%s) = %T, want a cluster", connection, store)
+		t.Fatalf("OpenRedis(%s) = %T, want a cluster", connection, redis.Store)
 	}
 
 	if got := cluster.Seeds(); got.Username != want.Username || got.Password != want.Password ||
@@ -41,7 +41,7 @@ func wantCluster(t *testing.T, proj *laravel.Project, connection string, want re
 	}
 }
 
-func TestRedisStoreReadsAPhpRedisClusterWithItsOptions(t *testing.T) {
+func TestOpenRedisReadsAPhpRedisClusterWithItsOptions(t *testing.T) {
 	t.Parallel()
 
 	proj := redisProject(t, `[
@@ -61,7 +61,7 @@ func TestRedisStoreReadsAPhpRedisClusterWithItsOptions(t *testing.T) {
 		resp.ClusterSeeds{Addrs: []string{clusterSeedA, clusterSeedB}, Username: "user", Password: "own"})
 }
 
-func TestRedisStoreReadsANativePredisCluster(t *testing.T) {
+func TestOpenRedisReadsANativePredisCluster(t *testing.T) {
 	t.Parallel()
 
 	proj := redisProject(t, `[
@@ -77,7 +77,7 @@ func TestRedisStoreReadsANativePredisCluster(t *testing.T) {
 		resp.ClusterSeeds{Addrs: []string{clusterSeedA, clusterSeedB}, Username: "", Password: "secret"})
 }
 
-func TestRedisStoreRefusesClusterConfigsItCannotConnectWith(t *testing.T) {
+func TestOpenRedisRefusesClusterConfigsItCannotConnectWith(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]string{
@@ -90,14 +90,14 @@ func TestRedisStoreRefusesClusterConfigsItCannotConnectWith(t *testing.T) {
 	}
 
 	for name, redis := range cases {
-		_, err := RedisStore(redisProject(t, redis), "default")
+		_, err := OpenRedis(redisProject(t, redis), "default")
 		if !errors.Is(err, ErrRedisConfig) {
-			t.Errorf("%s: RedisStore = %v, want ErrRedisConfig", name, err)
+			t.Errorf("%s: OpenRedis = %v, want ErrRedisConfig", name, err)
 		}
 	}
 }
 
-func TestRedisStorePrefersAConnectionOverAClusterOfTheSameName(t *testing.T) {
+func TestOpenRedisPrefersAConnectionOverAClusterOfTheSameName(t *testing.T) {
 	t.Parallel()
 
 	proj := redisProject(t, `[
@@ -105,12 +105,12 @@ func TestRedisStorePrefersAConnectionOverAClusterOfTheSameName(t *testing.T) {
 		'clusters' => ['default' => [['host' => '10.0.0.1', 'port' => 7000]]],
 	]`)
 
-	store, err := RedisStore(proj, "default")
+	redis, err := OpenRedis(proj, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, isStandalone := store.(*resp.Standalone); !isStandalone {
-		t.Errorf("RedisStore = %T, want the standalone connection, as RedisManager resolves it first", store)
+	if _, isStandalone := redis.Store.(*resp.Standalone); !isStandalone {
+		t.Errorf("OpenRedis = %T, want the standalone connection, as RedisManager resolves it first", redis.Store)
 	}
 }

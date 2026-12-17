@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net"
 	"slices"
@@ -41,36 +42,6 @@ const (
 // with.
 var ErrRedisConfig = errors.New("unusable redis connection config")
 
-// RedisStore is the store a named redis connection reads keys from, as
-// Laravel's RedisManager resolves the name: database.redis.<name> is one
-// server, else database.redis.clusters.<name> a Redis Cluster, else the
-// REDIS_* env vars name one server, as RedisTarget reads them. A cluster
-// config laraveld cannot connect with fails with an error wrapping
-// ErrRedisConfig.
-//
-//nolint:ireturn // a standalone server or a cluster, as the app configures the connection
-func RedisStore(proj *laravel.Project, connection string) (resp.Store, error) {
-	if proj.ConfigMap(redisConfigKey+connection) != nil {
-		return resp.NewStandalone(RedisTarget(proj, connection)), nil
-	}
-
-	cluster, found, err := clusterConfig(proj, connection)
-	if err != nil {
-		return nil, fmt.Errorf("redis cluster %q: %w", connection, err)
-	}
-
-	if !found {
-		return resp.NewStandalone(RedisTarget(proj, connection)), nil
-	}
-
-	seeds, err := cluster.seeds(proj.ConfigStringOr(redisClientKey, clientPhpRedis))
-	if err != nil {
-		return nil, fmt.Errorf("redis cluster %q: %w", connection, err)
-	}
-
-	return resp.NewCluster(seeds), nil
-}
-
 // clusterSettings are the nodes of database.redis.clusters.<name> and the
 // options its connector merges: database.redis.options, then
 // database.redis.clusters.options, then the cluster's own options.
@@ -83,6 +54,10 @@ func clusterConfig(proj *laravel.Project, name string) (clusterSettings, bool, e
 	none := clusterSettings{nodes: nil, options: nil}
 
 	value, err := proj.Config(redisClustersKey + "." + name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return none, false, nil
+	}
+
 	if err != nil {
 		return none, false, fmt.Errorf("read %s: %w", redisClustersKey, err)
 	}

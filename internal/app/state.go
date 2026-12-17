@@ -179,12 +179,13 @@ func cachePrefix(proj *laravel.Project, store cacheStore) string {
 
 func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStore, key string) (toolResult, error) {
 	conn := cmp.Or(laravel.ScalarString(store.config[laravel.ConnectionKey]), stateDefaultName)
-	prefix := dbconn.RedisPrefix(proj) + cachePrefix(proj, store)
 
-	redis, err := dbconn.RedisStore(proj, conn)
+	opened, err := dbconn.OpenRedis(proj, conn)
 	if err != nil {
 		return toolResult{}, fmt.Errorf("the cache's redis: %w", err)
 	}
+
+	redis, prefix := opened.Store, opened.Prefix+cachePrefix(proj, store)
 	defer func() { _ = redis.Close() }()
 
 	primaries, err := redis.Primaries(ctx)
@@ -612,19 +613,18 @@ func queueSampleRedis(
 	conn queue.Connection,
 	names []string,
 ) ([]map[string]any, error) {
-	keys := queue.NewRedisKeys(proj)
+	store, keys, err := conn.OpenRedis(proj)
+	if err != nil {
+		return nil, fmt.Errorf("the queue's redis: %w", err)
+	}
+	defer func() { _ = store.Close() }()
+
 	last := strconv.Itoa(stateQueueSampleSize - 1)
 
 	cmds := make([][]string, len(names))
 	for i, name := range names {
 		cmds[i] = []string{resp.CommandLRange, keys.List(name), "0", last}
 	}
-
-	store, err := conn.RedisStore(proj)
-	if err != nil {
-		return nil, fmt.Errorf("the queue's redis: %w", err)
-	}
-	defer func() { _ = store.Close() }()
 
 	replies, err := store.Transact(ctx, cmds)
 	if err != nil {

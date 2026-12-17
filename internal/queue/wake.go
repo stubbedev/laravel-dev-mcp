@@ -83,7 +83,9 @@ func NewWake(p *laravel.Project, conn Connection, queues []string, deps WakeDeps
 }
 
 func openRedisWake(p *laravel.Project, conn Connection, queues []string, deps WakeDeps) *Wake {
-	return wakeOn(conn.openRedisStore(p), NewRedisKeys(p), queues, deps)
+	store, keys := conn.resolveRedis(p)
+
+	return wakeOn(store, keys, queues, deps)
 }
 
 func wakeOn(store resp.Store, keys RedisKeys, queues []string, deps WakeDeps) *Wake {

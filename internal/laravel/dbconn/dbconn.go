@@ -22,7 +22,6 @@ import (
 	_ "modernc.org/sqlite"             // registers the "sqlite" database/sql driver
 
 	"github.com/stubbedev/laraveld/internal/laravel"
-	"github.com/stubbedev/laraveld/internal/resp"
 )
 
 // Driver is a normalized database driver name, as Laravel's config spells it.
@@ -60,7 +59,6 @@ const (
 	defaultConnectionKey = "database.default"
 	connectionsKey       = "database.connections."
 	redisConfigKey       = "database.redis."
-	redisPrefixKey       = redisConfigKey + "options.prefix"
 )
 
 // Connection settings keys in config/database.php.
@@ -274,30 +272,6 @@ func EnvSettings(proj *laravel.Project, connection string) map[string]any {
 		keyDatabase:       proj.EnvOr("DB_DATABASE", ""),
 		keyUsername:       proj.EnvOr("DB_USERNAME", ""),
 		keyPassword:       proj.EnvOr("DB_PASSWORD", ""),
-	}
-}
-
-// RedisPrefix is the prefix Laravel's redis client puts in front of every
-// key: config('database.redis.options.prefix'), empty when unset.
-func RedisPrefix(proj *laravel.Project) string {
-	prefix, _ := proj.LookupConfigString(redisPrefixKey)
-
-	return prefix
-}
-
-// RedisTarget returns the connection target for a named redis connection from
-// config/database.php, falling back to the REDIS_* env vars.
-func RedisTarget(proj *laravel.Project, connection string) resp.Target {
-	settings := proj.ConfigMap(redisConfigKey + connection)
-	host := cmp.Or(laravel.ScalarString(settings[keyHost]), proj.Env("REDIS_HOST", stockHost))
-	port := cmp.Or(laravel.ScalarString(settings[keyPort]), proj.Env("REDIS_PORT", "6379"))
-	dbIndex, _ := strconv.Atoi(cmp.Or(laravel.ScalarString(settings[keyDatabase]), proj.Env("REDIS_DB", "0")))
-
-	return resp.Target{
-		Addr:     net.JoinHostPort(host, port),
-		Username: cmp.Or(laravel.ScalarString(settings[keyUsername]), proj.Env("REDIS_USERNAME", "")),
-		Password: cmp.Or(laravel.ScalarString(settings[keyPassword]), proj.Env("REDIS_PASSWORD", "")),
-		DB:       dbIndex,
 	}
 }
 

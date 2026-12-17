@@ -40,14 +40,10 @@ type redisProbe struct {
 	cut   cutoffs
 }
 
-// RedisKeys names a project's redis queue keys.
+// RedisKeys names a redis queue connection's keys, under the prefix its
+// redis connection puts in front of every key.
 type RedisKeys struct {
 	prefix string
-}
-
-// NewRedisKeys returns the key names under the project's dbconn.RedisPrefix.
-func NewRedisKeys(p *laravel.Project) RedisKeys {
-	return RedisKeys{prefix: dbconn.RedisPrefix(p)}
 }
 
 // List is the full key of queue's ready list; the delayed and reserved sets
@@ -68,12 +64,18 @@ func (k RedisKeys) ListPattern() string {
 	return resp.GlobEscape(k.List("")) + "*"
 }
 
-// RedisStore is the store a redis queue's lists live in, as
-// dbconn.RedisStore resolves its redis connection.
+// OpenRedis is the store a redis queue's lists live in and the names of its
+// keys, as dbconn.OpenRedis resolves its redis connection. The caller owns
+// the store and must Close it.
 //
 //nolint:ireturn // a standalone server or a cluster, as the app configures the connection
-func (c Connection) RedisStore(p *laravel.Project) (resp.Store, error) {
-	return dbconn.RedisStore(p, c.redisConnection()) //nolint:wrapcheck // RedisStore names the connection
+func (c Connection) OpenRedis(p *laravel.Project) (resp.Store, RedisKeys, error) {
+	redis, err := dbconn.OpenRedis(p, c.redisConnection())
+	if err != nil {
+		return nil, RedisKeys{prefix: ""}, err //nolint:wrapcheck // OpenRedis names the connection
+	}
+
+	return redis.Store, RedisKeys{prefix: redis.Prefix}, nil
 }
 
 func (c Connection) redisConnection() string {
@@ -81,13 +83,13 @@ func (c Connection) redisConnection() string {
 }
 
 //nolint:ireturn // a standalone server or a cluster, as the app configures the connection
-func (c Connection) openRedisStore(p *laravel.Project) resp.Store {
-	store, err := c.RedisStore(p)
+func (c Connection) resolveRedis(p *laravel.Project) (resp.Store, RedisKeys) {
+	store, keys, err := c.OpenRedis(p)
 	if err != nil {
-		return failedStore{err: err}
+		return failedStore{err: err}, keys
 	}
 
-	return store
+	return store, keys
 }
 
 // failedStore is a redis connection whose config laraveld cannot connect
@@ -103,7 +105,9 @@ func (f failedStore) Primaries(context.Context) ([]resp.Target, error) { return 
 func (failedStore) Close() error { return nil }
 
 func openRedisProbe(p *laravel.Project, conn Connection) *redisProbe {
-	return &redisProbe{store: conn.openRedisStore(p), keys: NewRedisKeys(p), cut: conn.cut}
+	store, keys := conn.resolveRedis(p)
+
+	return &redisProbe{store: store, keys: keys, cut: conn.cut}
 }
 
 // Depths reads every queue's counts in as few MULTI/EXEC transactions as the
