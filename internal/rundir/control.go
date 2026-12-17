@@ -123,18 +123,13 @@ func Failed(err error) Response {
 // Handler answers control requests.
 type Handler func(ctx context.Context, req Request) Response
 
-func socketPath(dir string, pid int) string {
-	return filepath.Join(dir, pidFileName(socketPrefix, pid, socketSuffix))
-}
-
-func listen(ctx context.Context, dir string, pid int) (net.Listener, error) {
-	path := socketPath(dir, pid)
-	if len(path) > maxSocketPath {
-		return nil, fmt.Errorf("control socket %s %w (%d bytes); set %s to a shorter directory",
-			path, errLongPath, maxSocketPath, StateHomeEnv)
+func listen(ctx context.Context, path string) (net.Listener, error) {
+	err := os.Mkdir(filepath.Dir(path), dirMode)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("create the control socket directory %s: %w", filepath.Dir(path), err)
 	}
 
-	err := removeFile(path)
+	err = removeFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -212,9 +207,15 @@ func closeOnDone(ctx context.Context, conn net.Conn) func() {
 	}
 }
 
-// call sends req to the control socket at path and returns the answer; a
-// failed request is an error wrapping the *RequestError.
-func call(ctx context.Context, path string, req Request) ([]Part, error) {
+// call sends req to the control socket of the command pid of the runtime
+// directory dir and returns the answer; a failed request is an error wrapping
+// the *RequestError.
+func call(ctx context.Context, dir string, pid int, req Request) ([]Part, error) {
+	path, err := socketPath(dir, pid)
+	if err != nil {
+		return nil, err
+	}
+
 	conn, err := new(net.Dialer).DialContext(ctx, unixNetwork, path)
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", path, err)
@@ -269,7 +270,7 @@ func Restart(ctx context.Context, dir string, names []string) ([]Part, error) {
 			continue
 		}
 
-		restarted, err := call(ctx, socketPath(dir, state.PID), Request{Op: OpRestart, Names: owned[owner]})
+		restarted, err := call(ctx, dir, state.PID, Request{Op: OpRestart, Names: owned[owner]})
 		if err != nil {
 			return nil, err
 		}
@@ -289,7 +290,7 @@ func Stop(ctx context.Context, dir string) error {
 	}
 
 	for _, state := range states {
-		_, err = call(ctx, socketPath(dir, state.PID), Request{Op: OpStop, Names: nil})
+		_, err = call(ctx, dir, state.PID, Request{Op: OpStop, Names: nil})
 		if err != nil {
 			return err
 		}

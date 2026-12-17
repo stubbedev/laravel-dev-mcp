@@ -348,7 +348,16 @@ func readOwner(dir, name string) (State, bool, error) {
 		return state, err == nil, err
 	}
 
-	return state, false, errors.Join(removeFile(path), removeFile(socketPath(dir, state.PID)))
+	return state, false, errors.Join(removeFile(path), removeSocket(dir, state.PID))
+}
+
+func removeSocket(dir string, pid int) error {
+	path, err := socketPath(dir, pid)
+	if err != nil {
+		return err
+	}
+
+	return removeFile(path)
 }
 
 func isStale(dir string, state State) (bool, error) {

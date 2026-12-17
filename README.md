@@ -277,8 +277,13 @@ second command for a running part exits 1.
 ### status, logs, restart, stop
 
 These talk to whatever `up`, `serve`, `queue`, `ws` or `run` runs for the app,
-from any shell. Each command keeps its state file, control socket and a lock per
-part in `$XDG_STATE_HOME/laraveld/<app>-<hash>/` (default `~/.local/state`).
+from any shell. Each command keeps its state file, its parts' logs and a lock
+per part in `$XDG_STATE_HOME/laraveld/<app>-<hash>/` (default
+`~/.local/state`), and its control socket in
+`/tmp/laraveld-<uid>/<hash>/`, which stays within the unix socket path limit
+however deep the state directory is. `/tmp/laraveld-<uid>` is created with mode
+0700, and every command refuses it unless it is a real directory (not a
+symlink) owned by you with mode 0700.
 
 - `status` shows every part: its state (`starting`, `running`, `backoff`,
   `gave_up`, `stopped`), pid or workers, port, restarts, reloads and the reason

@@ -3,7 +3,9 @@
 // Package rundir is the state directory of the laraveld commands running
 // for one app: where it lives, the per-part locks that keep two commands off
 // one part, the state file and control socket of each command, and the logs
-// of each part.
+// of each part. The control sockets live apart, below a private per-user
+// directory in /tmp, so their paths stay within the unix limit however deep
+// the state directory is.
 package rundir
 
 import (
@@ -77,11 +79,23 @@ func StateHome(getenv func(string) string) (string, error) {
 	return filepath.Join(home, userStateDir, stateDir), nil
 }
 
+// pathKey is the start of the SHA-256 of a path: a fixed size, so its hex
+// form is always keyHexDigits long.
+type pathKey [keyHexDigits / 2]byte
+
+func keyOf(path string) pathKey {
+	sum := sha256.Sum256([]byte(path))
+
+	return pathKey(sum[:len(pathKey{})])
+}
+
+// String is the key's keyHexDigits hex digits.
+func (k pathKey) String() string { return hex.EncodeToString(k[:]) }
+
 // Dir is the runtime directory of the app at root below stateHome:
 // laraveld/<base>-<key>, where base is the app directory's name cut to 24
-// bytes, which keeps the control socket inside within a unix socket path, and
-// key is the first 16 hex digits of the SHA-256 of root's resolved path, so
-// every path to one app names the same directory.
+// bytes and key is the pathKey of root's resolved path, so every path to one
+// app names the same directory.
 func Dir(stateHome, root string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -93,11 +107,7 @@ func Dir(stateHome, root string) (string, error) {
 		return "", fmt.Errorf("resolve the app root %s: %w", root, err)
 	}
 
-	sum := sha256.Sum256([]byte(resolved))
-	key := truncate.UTF8(
-		filepath.Base(resolved),
-		keyBaseBytes,
-	) + keySeparator + hex.EncodeToString(sum[:])[:keyHexDigits]
+	key := truncate.UTF8(filepath.Base(resolved), keyBaseBytes) + keySeparator + keyOf(resolved).String()
 
 	return filepath.Join(stateHome, version.Name, key), nil
 }

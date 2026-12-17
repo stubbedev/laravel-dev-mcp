@@ -14,6 +14,7 @@ import (
 // locks of its parts, its state file, its control socket and its parts' logs.
 type Session struct {
 	dir      string
+	socket   string
 	locks    *partLocks
 	state    *StateFile
 	logs     map[string]*RingLog
@@ -39,6 +40,7 @@ func Open(ctx context.Context, dir string, state State) (*Session, error) {
 
 	session := &Session{
 		dir:      dir,
+		socket:   "",
 		locks:    locks,
 		state:    nil,
 		logs:     make(map[string]*RingLog, len(state.Parts)),
@@ -99,6 +101,10 @@ func (s *Session) Close() error {
 
 	errs = append(errs, s.locks.release(), removeEmptyDir(filepath.Join(s.dir, logsDir)), removeEmptyDir(s.dir))
 
+	if s.socket != "" {
+		errs = append(errs, removeEmptyDir(filepath.Dir(s.socket)))
+	}
+
 	return errors.Join(errs...)
 }
 
@@ -119,7 +125,12 @@ func (s *Session) open(ctx context.Context, state State) error {
 		return err
 	}
 
-	s.listener, err = listen(ctx, s.dir, state.PID)
+	s.socket, err = socketPath(s.dir, state.PID)
+	if err != nil {
+		return err
+	}
+
+	s.listener, err = listen(ctx, s.socket)
 
 	return err
 }

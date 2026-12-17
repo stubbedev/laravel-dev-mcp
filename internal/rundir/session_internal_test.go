@@ -139,6 +139,11 @@ func TestWhatADeadCommandLeftIsNotRunningAndRemoved(t *testing.T) {
 		t.Fatalf("state file of the dead command: %v, want it removed", err)
 	}
 
+	_, err = os.Stat(session.socket)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("control socket of the dead command: %v, want it removed", err)
+	}
+
 	next := openSession(t, dir, testState(os.Getpid(), testServe))
 
 	err = next.Close()
@@ -223,7 +228,7 @@ func TestAFailedRequestCarriesItsCode(t *testing.T) {
 		}
 	})
 
-	_, err := call(t.Context(), socketPath(dir, os.Getpid()), Request{Op: OpRestart, Names: []string{"x"}})
+	_, err := call(t.Context(), dir, os.Getpid(), Request{Op: OpRestart, Names: []string{"x"}})
 
 	var failure *RequestError
 	if !errors.As(err, &failure) || failure.Code != CodeNotFound || !errors.Is(err, ErrUnknownPart) {
