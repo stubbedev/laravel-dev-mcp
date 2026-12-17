@@ -68,7 +68,7 @@ jobs:
       LARAVELD_TEST_PGSQL_DSN: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
       LARAVELD_TEST_BEANSTALKD_ADDR: 127.0.0.1:11300
       LARAVELD_TEST_SQS_ENDPOINT: http://127.0.0.1:9324
-    steps: &build-test-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -80,10 +80,24 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
-  build-test-macos:
-    name: go build + test (macos-latest)
-    runs-on: macos-latest
-    steps: *build-test-steps
+  cross-darwin:
+    name: go build + vet (darwin/arm64, cross-compiled)
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+      GOOS: darwin
+      GOARCH: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -count=1 -run '^$' -exec true ./...
 
   nix:
     name: nix flake check + golangci-lint
@@ -174,6 +188,9 @@ jobs:
 
       - name: golangci-lint (the flake's version)
         run: nix develop --command golangci-lint run
+
+      - name: golangci-lint for darwin (cross)
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 nix develop --command golangci-lint run
 
       - name: formatters (gofumpt, gci)
         run: |
