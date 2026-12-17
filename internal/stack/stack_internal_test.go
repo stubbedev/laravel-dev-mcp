@@ -248,7 +248,7 @@ func unknownPart(name string) string {
 
 func unmappableHorizon() laraveltest.Files {
 	return laraveltest.Files{
-		laravel.ComposerLockFile: `{"packages": [{"name": "` + queue.HorizonPackage + `", "version": "v5.30.0"}]}`,
+		laravel.ComposerLockFile: `{"packages": [{"name": "` + laravel.HorizonPackage + `", "version": "v5.30.0"}]}`,
 		queue.HorizonConfigFile(): `<?php return ['defaults' => [
 			'a' => ['connection' => 'redis'], 'b' => ['connection' => 'redis-long']]];`,
 		queueConfig: redisQueue,
