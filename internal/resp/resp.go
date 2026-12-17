@@ -263,7 +263,7 @@ func readArray(reader *bufio.Reader, header string) (any, error) {
 
 // Get returns a string key's value and whether the key exists.
 func (c *Conn) Get(ctx context.Context, key string) (string, bool, error) {
-	reply, err := c.Cmd(ctx, "GET", key)
+	reply, err := c.Cmd(ctx, CommandGet, key)
 	if err != nil {
 		return "", false, err
 	}
@@ -274,7 +274,7 @@ func (c *Conn) Get(ctx context.Context, key string) (string, bool, error) {
 
 	value, isString := reply.(string)
 	if !isString {
-		return "", false, fmt.Errorf("%w: GET %s replied %T, want a string", errReplyType, key, reply)
+		return "", false, fmt.Errorf("%w: %s %s replied %T, want a string", errReplyType, CommandGet, key, reply)
 	}
 
 	return value, true, nil
@@ -309,7 +309,7 @@ func (c *Conn) Scan(ctx context.Context, pattern string, limit int) ([]string, e
 	var keys []string
 
 	for {
-		reply, err := c.Cmd(ctx, "SCAN", cursor, "MATCH", pattern, "COUNT", scanBatch)
+		reply, err := c.Cmd(ctx, CommandScan, cursor, ArgMatch, pattern, ArgCount, scanBatch)
 		if err != nil {
 			return nil, err
 		}
@@ -336,9 +336,9 @@ func (c *Conn) Scan(ctx context.Context, pattern string, limit int) ([]string, e
 // handshake authenticates and selects the target database, as needed.
 func (c *Conn) handshake(ctx context.Context, target Target) error {
 	if target.Password != "" {
-		auth := []string{"AUTH", target.Password}
+		auth := []string{CommandAuth, target.Password}
 		if target.Username != "" {
-			auth = []string{"AUTH", target.Username, target.Password}
+			auth = []string{CommandAuth, target.Username, target.Password}
 		}
 
 		_, err := c.Cmd(ctx, auth...)
@@ -348,7 +348,7 @@ func (c *Conn) handshake(ctx context.Context, target Target) error {
 	}
 
 	if target.DB != 0 {
-		_, err := c.Cmd(ctx, "SELECT", strconv.Itoa(target.DB))
+		_, err := c.Cmd(ctx, CommandSelect, strconv.Itoa(target.DB))
 		if err != nil {
 			return err
 		}

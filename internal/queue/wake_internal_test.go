@@ -65,7 +65,7 @@ func runWake(t *testing.T, clk clock.Clock, open func(WakeDeps) *Wake) wakeRun {
 func subscribed(t *testing.T, srv *resptest.Server, clk clock.Clock) wakeRun {
 	t.Helper()
 
-	srv.SetConfig(resptest.NotifyKeyspaceEvents, wakeFlags)
+	srv.SetConfig(resp.NotifyKeyspaceEvents, wakeFlags)
 
 	run := startWake(t, srv.Addr(), clk)
 	run.wantWake(t, watchedQueues())
@@ -104,8 +104,8 @@ func TestWakeTurnsKeyspaceNotificationsOn(t *testing.T) {
 	srv := resptest.Start(t)
 	subscribed(t, srv, clock.System{})
 
-	if got, want := srv.Config(resptest.NotifyKeyspaceEvents), wakeFlags+keyspaceFlag+classFlags; got != want {
-		t.Errorf("%s = %q, want %q", notifyKeyspaceEvents, got, want)
+	if got, want := srv.Config(resp.NotifyKeyspaceEvents), wakeFlags+keyspaceFlag+classFlags; got != want {
+		t.Errorf("%s = %q, want %q", resp.NotifyKeyspaceEvents, got, want)
 	}
 }
 
@@ -113,14 +113,14 @@ func TestWakeLeavesSufficientFlagsAlone(t *testing.T) {
 	t.Parallel()
 
 	srv := resptest.Start(t)
-	srv.SetConfig(resptest.NotifyKeyspaceEvents, wakeAlways)
+	srv.SetConfig(resp.NotifyKeyspaceEvents, wakeAlways)
 	srv.RefuseConfigSet()
 
 	run := startWake(t, srv.Addr(), clock.System{})
 	run.wantWake(t, watchedQueues())
 
-	if got := srv.Config(resptest.NotifyKeyspaceEvents); got != wakeAlways {
-		t.Errorf("%s = %q, want it left at %q", notifyKeyspaceEvents, got, wakeAlways)
+	if got := srv.Config(resp.NotifyKeyspaceEvents); got != wakeAlways {
+		t.Errorf("%s = %q, want it left at %q", resp.NotifyKeyspaceEvents, got, wakeAlways)
 	}
 }
 
@@ -149,7 +149,7 @@ func TestWakeIgnoresUnwatchedKeysAndEvents(t *testing.T) {
 	timers := clocktest.New(time.Time{})
 	run := subscribed(t, srv, timers)
 
-	srv.SetConfig(resptest.NotifyKeyspaceEvents, wakeAlways)
+	srv.SetConfig(resp.NotifyKeyspaceEvents, wakeAlways)
 	srv.RPush(redisList(testOtherQueue), "job")
 	srv.ZAdd(redisList(testQueue)+redisReservedSuffix, at(60), "in-flight")
 	srv.RPush(testRedisPrefix+"cache", "value")
@@ -201,9 +201,9 @@ func (r wakeRun) wantUnavailable(t *testing.T) {
 	}
 
 	msg := err.Error()
-	if strings.Contains(msg, "\n") || !strings.Contains(msg, notifyKeyspaceEvents) ||
+	if strings.Contains(msg, "\n") || !strings.Contains(msg, resp.NotifyKeyspaceEvents) ||
 		!strings.Contains(msg, keyspaceFlag+classFlags) {
-		t.Errorf("message %q is not one line naming %s and %s", msg, notifyKeyspaceEvents, keyspaceFlag+classFlags)
+		t.Errorf("message %q is not one line naming %s and %s", msg, resp.NotifyKeyspaceEvents, keyspaceFlag+classFlags)
 	}
 
 	if len(r.lost) != 0 || len(r.wake.Wakes()) != 0 {

@@ -67,34 +67,24 @@ const (
 	replyQueued    = "+QUEUED" + crlf
 	replyNil       = "$-1" + crlf
 	replyWrongType = "-WRONGTYPE Operation against a key holding the wrong kind of value" + crlf
-	cmdMulti       = "MULTI"
-	cmdExec        = "EXEC"
-	cmdGet         = "GET"
-	cmdSet         = "SET"
-	cmdSelect      = "SELECT"
 	// databases is how many databases the server has, numbered from 0, as
 	// Redis's default databases setting.
-	databases    = 16
-	keyArg       = 1
-	keyValueArgs = 2
-	keyRangeArgs = 3
-	limitArgs    = 3
-	// NotifyKeyspaceEvents is the server setting that selects the keyspace
-	// notifications published; it starts empty, as in Redis.
-	NotifyKeyspaceEvents = "notify-keyspace-events"
-	keyspaceChannel      = "__keyspace@%d__:"
-	flagKeyspace         = 'K'
-	flagAllClasses       = 'A'
-	classGeneric         = 'g'
-	classString          = '$'
-	classList            = 'l'
-	classZSet            = 'z'
-	replyNoPerm          = "-NOPERM this user has no permissions to run the 'config|set' command" + crlf
-	optWithScores        = "WITHSCORES"
-	optLimit             = "LIMIT"
-	exclusivePre         = "("
-	syntaxError          = "syntax error"
-	dbOutOfRange         = "DB index is out of range"
+	databases       = 16
+	keyArg          = 1
+	keyValueArgs    = 2
+	keyRangeArgs    = 3
+	limitArgs       = 3
+	keyspaceChannel = "__keyspace@%d__:"
+	flagKeyspace    = 'K'
+	flagAllClasses  = 'A'
+	classGeneric    = 'g'
+	classString     = '$'
+	classList       = 'l'
+	classZSet       = 'z'
+	replyNoPerm     = "-NOPERM this user has no permissions to run the 'config|set' command" + crlf
+	exclusivePre    = "("
+	syntaxError     = "syntax error"
+	dbOutOfRange    = "DB index is out of range"
 )
 
 var (
@@ -106,18 +96,18 @@ func commands() map[string]command {
 	ok := func(*database, []string) string { return replyOK }
 
 	return map[string]command{
-		"PING":          exactly(0, func(*database, []string) string { return "+PONG" + crlf }),
-		"AUTH":          atLeast(keyArg, ok),
-		cmdSelect:       exactly(keyArg, ok),
-		cmdSet:          exactly(keyValueArgs, (*database).setCmd),
-		cmdGet:          exactly(keyArg, (*database).getCmd),
-		"DBSIZE":        exactly(0, (*database).dbsize),
-		"LLEN":          exactly(keyArg, (*database).llen),
-		"LRANGE":        exactly(keyRangeArgs, (*database).lrange),
-		"ZCARD":         exactly(keyArg, (*database).zcard),
-		"ZCOUNT":        exactly(keyRangeArgs, (*database).zcount),
-		"CONFIG":        atLeast(1, (*database).configCmd),
-		"ZRANGEBYSCORE": atLeast(keyRangeArgs, (*database).zrangebyscore),
+		resp.CommandPing:          exactly(0, func(*database, []string) string { return "+PONG" + crlf }),
+		resp.CommandAuth:          atLeast(keyArg, ok),
+		resp.CommandSelect:        exactly(keyArg, ok),
+		resp.CommandSet:           exactly(keyValueArgs, (*database).setCmd),
+		resp.CommandGet:           exactly(keyArg, (*database).getCmd),
+		resp.CommandDBSize:        exactly(0, (*database).dbsize),
+		resp.CommandLLen:          exactly(keyArg, (*database).llen),
+		resp.CommandLRange:        exactly(keyRangeArgs, (*database).lrange),
+		resp.CommandZCard:         exactly(keyArg, (*database).zcard),
+		resp.CommandZCount:        exactly(keyRangeArgs, (*database).zcount),
+		resp.CommandConfig:        atLeast(1, (*database).configCmd),
+		resp.CommandZRangeByScore: atLeast(keyRangeArgs, (*database).zrangebyscore),
 	}
 }
 
@@ -145,7 +135,7 @@ func Start(tb testing.TB) *Server {
 		dbs:        make([]*database, databases),
 		conns:      map[net.Conn]struct{}{},
 		subs:       map[net.Conn][]string{},
-		config:     map[string]string{NotifyKeyspaceEvents: ""},
+		config:     map[string]string{resp.NotifyKeyspaceEvents: ""},
 		refuseSet:  false,
 		roundTrips: 0,
 	}
@@ -294,7 +284,7 @@ func (d DB) ZAdd(key string, score float64, member string) {
 }
 
 func (d *database) notify(class rune, event, key string) {
-	flags := d.srv.config[NotifyKeyspaceEvents]
+	flags := d.srv.config[resp.NotifyKeyspaceEvents]
 	if !strings.ContainsRune(flags, flagKeyspace) {
 		return
 	}
@@ -379,10 +369,10 @@ type client struct {
 // the end of the round trip to be flushed.
 func (s *Server) answer(client *client, args []string) bool {
 	switch name := strings.ToUpper(args[0]); {
-	case name == cmdMulti:
+	case name == resp.CommandMulti:
 		client.multi, client.queued = true, nil
 		_, _ = client.writer.WriteString(replyOK)
-	case name == cmdExec:
+	case name == resp.CommandExec:
 		_, _ = client.writer.WriteString(s.exec(client))
 		client.multi, client.queued = false, nil
 	case name == resp.CommandPSubscribe:
@@ -443,7 +433,7 @@ func (s *Server) runLocked(client *client, args []string) string {
 		return errReply(fmt.Sprintf("wrong number of arguments for '%s' command", strings.ToLower(args[0])))
 	}
 
-	if name == cmdSelect {
+	if name == resp.CommandSelect {
 		return client.selectDB(args[1])
 	}
 
@@ -600,14 +590,14 @@ func (d *database) zcount(args []string) string {
 
 func (d *database) configCmd(args []string) string {
 	switch sub, params := strings.ToUpper(args[0]), args[1:]; {
-	case sub == cmdGet && len(params) == 1:
+	case sub == resp.ConfigGet && len(params) == 1:
 		value, ok := d.srv.config[params[0]]
 		if !ok {
 			return array()
 		}
 
 		return array(bulk(params[0]), bulk(value))
-	case sub == cmdSet && len(params) == keyValueArgs:
+	case sub == resp.ConfigSet && len(params) == keyValueArgs:
 		if d.srv.refuseSet {
 			return replyNoPerm
 		}
@@ -666,9 +656,9 @@ func parseRangeOptions(args []string) (rangeOptions, bool) {
 
 	for len(args) > 0 {
 		switch strings.ToUpper(args[0]) {
-		case optWithScores:
+		case resp.ArgWithScores:
 			opts.withScores, args = true, args[1:]
-		case optLimit:
+		case resp.ArgLimit:
 			if len(args) < limitArgs {
 				return opts, false
 			}

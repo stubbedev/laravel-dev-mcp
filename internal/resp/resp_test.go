@@ -21,7 +21,8 @@ func TestDoPipelinesInOrder(t *testing.T) {
 
 	conn := dialTest(t, srv)
 
-	replies, err := conn.Do(t.Context(), []string{"SET", "a", "1"}, []string{"LLEN", "a"}, []string{"DBSIZE"})
+	replies, err := conn.Do(t.Context(), []string{resp.CommandSet, "a", "1"}, []string{resp.CommandLLen, "a"},
+		[]string{resp.CommandDBSize})
 	if err != nil {
 		t.Fatalf("Do: %v", err)
 	}
@@ -81,7 +82,7 @@ func TestConnOutlivesTheDialContext(t *testing.T) {
 
 	<-dialCtx.Done()
 
-	got, err := conn.Cmd(t.Context(), "PING")
+	got, err := conn.Cmd(t.Context(), resp.CommandPing)
 	if err != nil || got != "PONG" {
 		t.Fatalf("PING after the dial context ended = %v, %v; want PONG", got, err)
 	}
@@ -96,12 +97,12 @@ func TestCancelledCallLeavesTheConnUsable(t *testing.T) {
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := conn.Cmd(cancelled, "PING")
+	_, err := conn.Cmd(cancelled, resp.CommandPing)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("PING with a cancelled context = %v, want context.Canceled", err)
 	}
 
-	got, err := conn.Cmd(t.Context(), "PING")
+	got, err := conn.Cmd(t.Context(), resp.CommandPing)
 	if err != nil || got != "PONG" {
 		t.Fatalf("PING after a cancelled call = %v, %v; want PONG", got, err)
 	}
@@ -113,13 +114,13 @@ func TestConfigGetAndSetThroughCmd(t *testing.T) {
 	srv := resptest.Start(t)
 	conn := dialTest(t, srv)
 
-	_, err := conn.Cmd(t.Context(), "CONFIG", "SET", resptest.NotifyKeyspaceEvents, "Kl")
+	_, err := conn.Cmd(t.Context(), resp.CommandConfig, resp.ConfigSet, resp.NotifyKeyspaceEvents, "Kl")
 	if err != nil {
 		t.Fatalf("CONFIG SET: %v", err)
 	}
 
-	got, err := conn.Cmd(t.Context(), "CONFIG", "GET", resptest.NotifyKeyspaceEvents)
-	if err != nil || !reflect.DeepEqual(got, []any{resptest.NotifyKeyspaceEvents, "Kl"}) {
+	got, err := conn.Cmd(t.Context(), resp.CommandConfig, resp.ConfigGet, resp.NotifyKeyspaceEvents)
+	if err != nil || !reflect.DeepEqual(got, []any{resp.NotifyKeyspaceEvents, "Kl"}) {
 		t.Fatalf("CONFIG GET = %v, %v; want the name and Kl", got, err)
 	}
 }
@@ -130,7 +131,7 @@ func TestPSubscribeReceivesMatchingMessages(t *testing.T) {
 	const pattern = "__keyspace@0__:queues:*"
 
 	srv := resptest.Start(t)
-	srv.SetConfig(resptest.NotifyKeyspaceEvents, "Kl")
+	srv.SetConfig(resp.NotifyKeyspaceEvents, "Kl")
 
 	sub, err := resp.PSubscribe(t.Context(), testTarget(srv), pattern)
 	if err != nil {
@@ -181,12 +182,12 @@ func TestIntRefusesAReplyOfAnotherType(t *testing.T) {
 
 	conn := dialTest(t, resptest.Start(t))
 
-	_, err := conn.Int(t.Context(), "PING")
-	if err == nil || !strings.Contains(err.Error(), "PING") {
+	_, err := conn.Int(t.Context(), resp.CommandPing)
+	if err == nil || !strings.Contains(err.Error(), resp.CommandPing) {
 		t.Fatalf("Int(PING) = %v, want an error naming the command", err)
 	}
 
-	size, err := conn.Int(t.Context(), "DBSIZE")
+	size, err := conn.Int(t.Context(), resp.CommandDBSize)
 	if err != nil || size != 0 {
 		t.Fatalf("Int(DBSIZE) = %d, %v; want 0", size, err)
 	}

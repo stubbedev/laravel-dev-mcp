@@ -20,13 +20,9 @@ const (
 	// while the subscription was down.
 	WakeIdlePoll          = 30 * time.Second
 	wakeCoalesce          = 200 * time.Millisecond
-	notifyKeyspaceEvents  = "notify-keyspace-events"
 	keyspaceFlag          = "K"
 	classFlags            = "lz"
 	allClassesFlag        = "A"
-	cmdConfig             = "CONFIG"
-	configGet             = "GET"
-	configSet             = "SET"
 	configPairLen         = 2
 	keyspaceChannelFormat = "__keyspace@%d__:"
 	// channelsPerQueue are a queue's list and its delayed set.
@@ -291,14 +287,14 @@ func (w *Wake) enableNotifications(ctx context.Context) (err error) {
 
 	defer func() { err = errors.Join(err, conn.Close()) }()
 
-	reply, err := conn.Cmd(ctx, cmdConfig, configGet, notifyKeyspaceEvents)
+	reply, err := conn.Cmd(ctx, resp.CommandConfig, resp.ConfigGet, resp.NotifyKeyspaceEvents)
 	if err != nil {
-		return w.configFailed(configGet, err)
+		return w.configFailed(resp.ConfigGet, err)
 	}
 
 	current, err := configValue(reply)
 	if err != nil {
-		return fmt.Errorf("read %s (%s): %w", notifyKeyspaceEvents, w.target.Addr, err)
+		return fmt.Errorf("read %s (%s): %w", resp.NotifyKeyspaceEvents, w.target.Addr, err)
 	}
 
 	missing := missingFlags(current)
@@ -306,9 +302,9 @@ func (w *Wake) enableNotifications(ctx context.Context) (err error) {
 		return nil
 	}
 
-	_, err = conn.Cmd(ctx, cmdConfig, configSet, notifyKeyspaceEvents, current+missing)
+	_, err = conn.Cmd(ctx, resp.CommandConfig, resp.ConfigSet, resp.NotifyKeyspaceEvents, current+missing)
 	if err != nil {
-		return w.configFailed(configSet, err)
+		return w.configFailed(resp.ConfigSet, err)
 	}
 
 	return nil
@@ -316,12 +312,19 @@ func (w *Wake) enableNotifications(ctx context.Context) (err error) {
 
 func (w *Wake) configFailed(subcommand string, err error) error {
 	if _, refused := errors.AsType[*resp.ReplyError](err); !refused {
-		return fmt.Errorf("%s %s %s (%s): %w", cmdConfig, subcommand, notifyKeyspaceEvents, w.target.Addr, err)
+		return fmt.Errorf(
+			"%s %s %s (%s): %w",
+			resp.CommandConfig,
+			subcommand,
+			resp.NotifyKeyspaceEvents,
+			w.target.Addr,
+			err,
+		)
 	}
 
 	return fmt.Errorf("%w: %s %s refused (%w); set %s to include %q on %s to start workers as jobs are pushed",
-		ErrWakeUnavailable, cmdConfig, subcommand, err,
-		notifyKeyspaceEvents, keyspaceFlag+classFlags, w.target.Addr)
+		ErrWakeUnavailable, resp.CommandConfig, subcommand, err,
+		resp.NotifyKeyspaceEvents, keyspaceFlag+classFlags, w.target.Addr)
 }
 
 func configValue(reply any) (string, error) {

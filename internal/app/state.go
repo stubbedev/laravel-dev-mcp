@@ -189,7 +189,7 @@ func stateCacheRedis(ctx context.Context, proj *laravel.Project, store cacheStor
 		return jsonResult(ctx, out), nil
 	}
 
-	out["dbsize"], _ = client.Int(ctx, "DBSIZE")
+	out["dbsize"], _ = client.Int(ctx, resp.CommandDBSize)
 
 	keys, err := client.Scan(ctx, resp.GlobEscape(prefix)+"*", stateCacheSampleKeys)
 	if err == nil {
@@ -220,7 +220,7 @@ func redisCacheLookup(ctx context.Context, client *resp.Conn, prefix, key string
 			continue
 		}
 
-		ttl, _ := client.Int(ctx, "TTL", candidate)
+		ttl, _ := client.Int(ctx, resp.CommandTTL, candidate)
 
 		return map[string]any{"key": candidate, "value": decodeMaybe(val), "ttl_seconds": ttl, "found": true}
 	}
@@ -521,7 +521,7 @@ func queueSampleRedis(
 
 	cmds := make([][]string, len(names))
 	for i, name := range names {
-		cmds[i] = []string{"LRANGE", keys.List(name), "0", last}
+		cmds[i] = []string{resp.CommandLRange, keys.List(name), "0", last}
 	}
 
 	client, err := resp.Dial(ctx, conn.RedisTarget(proj))

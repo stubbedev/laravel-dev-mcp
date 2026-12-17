@@ -19,6 +19,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/queue"
+	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/testfs"
@@ -356,7 +357,7 @@ func TestQueuePollsWhenRedisRefusesKeyspaceNotifications(t *testing.T) {
 
 	live.untilStatus(func(e queueEvent) bool { return *e.Workers == 0 })
 
-	awaitStderr(t, live, resptest.NotifyKeyspaceEvents)
+	awaitStderr(t, live, resp.NotifyKeyspaceEvents)
 
 	srv.RPush(testRedisList, "{}")
 
@@ -369,8 +370,8 @@ func TestQueuePollsWhenRedisRefusesKeyspaceNotifications(t *testing.T) {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 
-	if got := strings.Count(live.stderr.String(), resptest.NotifyKeyspaceEvents); got != 1 {
-		t.Fatalf("stderr names %s %d times, want once: %s", resptest.NotifyKeyspaceEvents, got, live.stderr)
+	if got := strings.Count(live.stderr.String(), resp.NotifyKeyspaceEvents); got != 1 {
+		t.Fatalf("stderr names %s %d times, want once: %s", resp.NotifyKeyspaceEvents, got, live.stderr)
 	}
 }
 
@@ -393,16 +394,16 @@ func TestUpRunsEveryQueueGroupOnOneConnection(t *testing.T) {
 		t.Fatalf("status events of %v, want both queue groups", groups)
 	}
 
-	awaitStderr(t, live, resptest.NotifyKeyspaceEvents)
+	awaitStderr(t, live, resp.NotifyKeyspaceEvents)
 	time.Sleep(5 * testQueuePoll)
 
 	if exit := live.stop(); exit != exitOK {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 
-	if got := strings.Count(live.stderr.String(), resptest.NotifyKeyspaceEvents); got != 1 {
+	if got := strings.Count(live.stderr.String(), resp.NotifyKeyspaceEvents); got != 1 {
 		t.Fatalf("stderr names %s %d times, want once for the one connection: %s",
-			resptest.NotifyKeyspaceEvents, got, live.stderr)
+			resp.NotifyKeyspaceEvents, got, live.stderr)
 	}
 }
 

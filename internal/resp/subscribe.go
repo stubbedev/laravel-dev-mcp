@@ -20,12 +20,10 @@ type Subscription struct {
 	conn *Conn
 }
 
-// The command that subscribes to channel patterns, and the kinds of the
-// replies a pattern subscription receives.
+// The kinds of the replies a pattern subscription receives.
 const (
-	CommandPSubscribe = "PSUBSCRIBE"
-	KindPSubscribe    = "psubscribe"
-	KindPMessage      = "pmessage"
+	KindPSubscribe = "psubscribe"
+	KindPMessage   = "pmessage"
 )
 
 const (

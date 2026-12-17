@@ -109,7 +109,7 @@ func (s redisServer) cmd(t *testing.T, args ...string) any {
 func (s redisServer) keyspaceEvents(t *testing.T) string {
 	t.Helper()
 
-	value, err := configValue(s.cmd(t, cmdConfig, configGet, notifyKeyspaceEvents))
+	value, err := configValue(s.cmd(t, resp.CommandConfig, resp.ConfigGet, resp.NotifyKeyspaceEvents))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,13 +126,13 @@ func (s redisServer) setKeyspaceEvents(t *testing.T, value string) {
 		ctx, cancel := context.WithTimeout(context.Background(), testWait)
 		defer cancel()
 
-		_, err := s.admin.Cmd(ctx, cmdConfig, configSet, notifyKeyspaceEvents, original)
+		_, err := s.admin.Cmd(ctx, resp.CommandConfig, resp.ConfigSet, resp.NotifyKeyspaceEvents, original)
 		if err != nil {
-			t.Errorf("restore %s: %v", notifyKeyspaceEvents, err)
+			t.Errorf("restore %s: %v", resp.NotifyKeyspaceEvents, err)
 		}
 	})
 
-	s.cmd(t, cmdConfig, configSet, notifyKeyspaceEvents, value)
+	s.cmd(t, resp.CommandConfig, resp.ConfigSet, resp.NotifyKeyspaceEvents, value)
 }
 
 func (s redisServer) keys() RedisKeys { return RedisKeys{prefix: s.prefix} }
@@ -214,7 +214,7 @@ func TestRedisServerWakeTurnsNotificationsOnAndSeesLaravelPushes(t *testing.T) {
 	run.wantWake(t, watchedQueues())
 
 	if got := server.keyspaceEvents(t); missingFlags(got) != "" {
-		t.Errorf("%s = %q, want it to hold %s and %s", notifyKeyspaceEvents, got, keyspaceFlag, classFlags)
+		t.Errorf("%s = %q, want it to hold %s and %s", resp.NotifyKeyspaceEvents, got, keyspaceFlag, classFlags)
 	}
 
 	server.push(t, testQueue)
@@ -251,6 +251,6 @@ func TestRedisServerWakeUnavailableWithoutConfigSet(t *testing.T) {
 	redisServerWake(t, server, limited).wantUnavailable(t)
 
 	if got := server.keyspaceEvents(t); got != "" {
-		t.Errorf("%s = %q after a refused CONFIG SET, want it unchanged", notifyKeyspaceEvents, got)
+		t.Errorf("%s = %q after a refused CONFIG SET, want it unchanged", resp.NotifyKeyspaceEvents, got)
 	}
 }

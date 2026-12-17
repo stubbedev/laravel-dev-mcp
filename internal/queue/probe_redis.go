@@ -28,14 +28,6 @@ const (
 	redisCmdsPerQueue = redisCounts + 1
 	// redisTransactionCmds is MULTI and EXEC around the per-queue commands.
 	redisTransactionCmds = 2
-
-	cmdMulti         = "MULTI"
-	cmdExec          = "EXEC"
-	cmdLLen          = "LLEN"
-	cmdZCount        = "ZCOUNT"
-	cmdZRangeByScore = "ZRANGEBYSCORE"
-	argLimit         = "LIMIT"
-	argWithScores    = "WITHSCORES"
 )
 
 var errRedisReply = errors.New("unexpected redis reply")
@@ -171,7 +163,7 @@ func redisCommands(keys RedisKeys, queues []string, cut cutoffs, now time.Time) 
 	liveScore := strconv.FormatInt(cut.liveAfter(now)+int64(cut.retryAfter/time.Second), 10)
 
 	cmds := make([][]string, 0, len(queues)*redisCmdsPerQueue+redisTransactionCmds)
-	cmds = append(cmds, []string{cmdMulti})
+	cmds = append(cmds, []string{resp.CommandMulti})
 
 	for _, queue := range queues {
 		list, delayed := keys.List(queue), keys.Delayed(queue)
@@ -179,25 +171,25 @@ func redisCommands(keys RedisKeys, queues []string, cut cutoffs, now time.Time) 
 
 		cmds = append(
 			cmds,
-			[]string{cmdLLen, list},
-			[]string{cmdZCount, delayed, redisNegInf, nowScore},
-			[]string{cmdZCount, delayed, redisExclusive + nowScore, redisPosInf},
-			[]string{cmdZCount, reserved, redisNegInf, nowScore},
-			[]string{cmdZCount, reserved, redisExclusive + liveScore, redisPosInf},
+			[]string{resp.CommandLLen, list},
+			[]string{resp.CommandZCount, delayed, redisNegInf, nowScore},
+			[]string{resp.CommandZCount, delayed, redisExclusive + nowScore, redisPosInf},
+			[]string{resp.CommandZCount, reserved, redisNegInf, nowScore},
+			[]string{resp.CommandZCount, reserved, redisExclusive + liveScore, redisPosInf},
 			[]string{
-				cmdZRangeByScore,
+				resp.CommandZRangeByScore,
 				delayed,
 				redisExclusive + nowScore,
 				redisPosInf,
-				argLimit,
+				resp.ArgLimit,
 				"0",
 				"1",
-				argWithScores,
+				resp.ArgWithScores,
 			},
 		)
 	}
 
-	return append(cmds, []string{cmdExec})
+	return append(cmds, []string{resp.CommandExec})
 }
 
 // redisDepths reads the replies to redisCommands.
