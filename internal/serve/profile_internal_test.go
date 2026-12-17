@@ -397,7 +397,7 @@ func argvCases() []argvCase {
 				"--port=9000", "--workers=4",
 			},
 			env:    nil,
-			reload: []string{frankenPHPBin, phpCLI, artisan, octaneReload, frankenFlag},
+			reload: nil,
 		},
 		{
 			name: frankenPHPBin, profile: frankenPHPProfile(), options: cli,
@@ -457,9 +457,9 @@ func TestOctaneStartedWithRun(t *testing.T) {
 		t.Error("Workers = true, want false: serve.run says the workers")
 	}
 
-	reload := []string{testPHP, laravel.ArtisanFile, octaneReload, frankenFlag}
-	if got := profile.Reload(options); !slices.Equal(got, reload) {
-		t.Errorf("Reload = %q, want %q", got, reload)
+	if profile.Reload != nil || !profile.FrankenPHPManager {
+		t.Errorf("Reload set = %v, FrankenPHPManager = %v; want no reload and the manager replaced",
+			profile.Reload != nil, profile.FrankenPHPManager)
 	}
 
 	octanePort := func(key string) string { return map[string]string{octanePortEnv: "9001"}[key] }
@@ -491,12 +491,6 @@ func TestReactions(t *testing.T) {
 			octaneProfile(frankenPHP),
 			devconfig.OnChangeAuto,
 			[3]Reaction{Restart, Restart, Restart},
-		},
-		{
-			"octane frankenphp reload",
-			octaneProfile(frankenPHP),
-			devconfig.OnChangeReload,
-			[3]Reaction{Reload, Restart, Restart},
 		},
 		{
 			"octane swoole restart",
@@ -547,6 +541,7 @@ func TestWithOnChangeRejects(t *testing.T) {
 	}{
 		{artisanProfile(), devconfig.OnChangeReload, errNoReload},
 		{frankenPHPProfile(), devconfig.OnChangeReload, errNoReload},
+		{octaneProfile(frankenPHP), devconfig.OnChangeReload, errNoReload},
 		{commandProfile(devconfig.Command{trueCmd}, nil), devconfig.OnChangeReload, errNoReload},
 		{externalReloadProfile(devconfig.Command{trueCmd}), devconfig.OnChangeRestart, errNoProcess},
 		{artisanProfile(), devconfig.OnChange("sometimes"), errUnknownOnChange},

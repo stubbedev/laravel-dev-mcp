@@ -48,6 +48,7 @@ func newRootCmd(env *Env) *cobra.Command {
 	root.AddCommand(newQueueCmd(env))
 	root.AddCommand(newReapCmd(env))
 	root.AddCommand(newWatcherCmd())
+	root.AddCommand(newFrankenPHPShimCmd(env))
 	root.AddCommand(newRestartCmd(env))
 	root.AddCommand(newRunCmd(env))
 	root.AddCommand(newServeCmd(env))

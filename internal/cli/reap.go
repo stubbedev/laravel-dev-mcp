@@ -30,9 +30,9 @@ func newReapCmd(env *Env) *cobra.Command {
 }
 
 func spawnReaper() (io.WriteCloser, error) {
-	executable, err := os.Executable()
+	executable, err := ownExecutable()
 	if err != nil {
-		return nil, fmt.Errorf("find %s's own executable: %w", version.Name, err)
+		return nil, err
 	}
 
 	pipe, err := reaper.Spawn([]string{executable, reapName}, os.Stderr)
@@ -41,4 +41,13 @@ func spawnReaper() (io.WriteCloser, error) {
 	}
 
 	return pipe, nil
+}
+
+func ownExecutable() (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("find %s's own executable: %w", version.Name, err)
+	}
+
+	return executable, nil
 }

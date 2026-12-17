@@ -24,20 +24,32 @@ import (
 )
 
 const (
-	fakeLogEnv       = "FAKE_PHP_LOG"
-	fakeReloadEnv    = "FAKE_RELOAD_EXIT"
-	fakeReloadPIDEnv = "FAKE_RELOAD_PID"
-	fakeStarted      = "start"
-	fakeReloaded     = "reload"
-	changedPath      = "app/Changed.php"
-	octaneLockJSON   = `{"packages": [{"name": "laravel/octane", "version": "v2.6.0"}], "packages-dev": []}`
-	octaneConfig     = "<?php\n\nreturn ['server' => env('OCTANE_SERVER', 'roadrunner')];\n"
-	fakePHP          = `#!/bin/sh
+	fakeLogEnv         = "FAKE_PHP_LOG"
+	fakeReloadEnv      = "FAKE_RELOAD_EXIT"
+	fakeReloadPIDEnv   = "FAKE_RELOAD_PID"
+	fakeStarted        = "start"
+	fakeReloaded       = "reload"
+	changedPath        = "app/Changed.php"
+	octaneLockJSON     = `{"packages": [{"name": "laravel/octane", "version": "v2.6.0"}], "packages-dev": []}`
+	octaneConfig       = "<?php\n\nreturn ['server' => env('OCTANE_SERVER', 'roadrunner')];\n"
+	fakeManagerStopped = "manager stopped"
+	fakeFrankenPHPRun  = "frankenphp run"
+	fakePHP            = `#!/bin/sh
+if [ "$2 $3" = "octane:start --server=frankenphp" ]; then
+	echo "` + fakeStarted + ` $*" >> "$` + fakeLogEnv + `"
+	frankenphp run -c Caddyfile && echo "` + fakeManagerStopped + `" >> "$` + fakeLogEnv + `"
+	exit
+fi
 case "$2" in
 octane:start | serve | reverb:start) echo "` + fakeStarted + ` $*" >> "$` + fakeLogEnv + `"; exec sleep 300 ;;
 octane:reload) echo "` + fakeReloaded + ` $*" >> "$` + fakeLogEnv + `"; exit "${` + fakeReloadEnv + `:-0}" ;;
 esac
 exit 64
+`
+	fakeFrankenPHP = `#!/bin/sh
+[ "$1" = run ] || exit 64
+echo "` + fakeFrankenPHPRun + ` $* $CADDY_SERVER_LOGGER" >> "$` + fakeLogEnv + `"
+exec sleep 300
 `
 )
 
@@ -322,25 +334,64 @@ func TestServeRunRejectsWhatItDoesNotApplyTo(t *testing.T) {
 	}
 }
 
-func TestServeOctaneFrankenPHPRestartsOnCodeAndEnv(t *testing.T) {
+func TestServeOctaneFrankenPHPRunsFrankenPHPInPlaceOfTheManager(t *testing.T) {
 	t.Parallel()
 
 	app := newFakeApp(t, "frankenphp")
-	live, _ := app.start(t)
-	requireStarted(t, live, serveName)
+	bin := t.TempDir()
+	writeExecutable(t, filepath.Join(bin, "frankenphp"), fakeFrankenPHP)
+	app.environ[pathVar] = bin + string(os.PathListSeparator) + app.environ[pathVar]
+
+	live, process := startBinary(t, app.environ,
+		"-C", app.root, jsonArg, serveName, "--"+portFlag, strconv.Itoa(testnet.FreePort(t)))
+	started := requireStarted(t, live, serveName)
+	app.awaitLog(t, fakeFrankenPHPRun, 1)
+
+	want := []string{
+		fakeStarted + " artisan octane:start --server=frankenphp",
+		fakeManagerStopped,
+		fakeFrankenPHPRun + " run -c Caddyfile console",
+	}
+	if got := app.logLines(t); len(got) != len(want) || !strings.HasPrefix(got[0], want[0]) || got[1] != want[1] ||
+		got[2] != want[2] {
+		t.Fatalf("log %q, want %q: frankenphp run started once the manager is gone, logging to the console",
+			got, want)
+	}
+
+	if status := app.status(t); len(status) != 1 || status[0].PID != started.PID {
+		t.Fatalf("status parts %+v, want serve at the frankenphp group %d", status, started.PID)
+	}
 
 	app.touch(t, changedPath, "<?php\n")
 	requireRestartFor(t, live, changedPath)
+	app.awaitLog(t, fakeFrankenPHPRun, 2)
 
 	app.touch(t, laravel.DotEnv, "OCTANE_SERVER=frankenphp\nAPP_DEBUG=true\n")
 	requireRestartFor(t, live, laravel.DotEnv)
+	app.awaitLog(t, fakeFrankenPHPRun, 3)
 
-	if exit := live.stop(); exit != exitOK {
+	sendSignal(t, process, syscall.SIGTERM)
+
+	if exit := live.wait(); exit != exitOK {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 
+	testwait.Gone(t, started.PID)
+
 	if got := app.count(t, fakeReloaded); got != 0 {
 		t.Fatalf("%d reloads, want none", got)
+	}
+}
+
+func TestServeOctaneFrankenPHPHasNoReload(t *testing.T) {
+	t.Parallel()
+
+	app := newFakeApp(t, "frankenphp")
+	process := testHost(t, false, app.environ, new(fakeServer).serve)
+
+	got := runWith(t, process, "-C", app.root, serveName, "--"+onChangeFlag, string(devconfig.OnChangeReload))
+	if got.exit != exitUsage || !strings.Contains(got.stderr, "the server has no reload") {
+		t.Fatalf("exit = %d, stderr = %q; want %d naming the missing reload", got.exit, got.stderr, exitUsage)
 	}
 }
 

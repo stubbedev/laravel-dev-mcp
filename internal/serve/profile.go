@@ -143,6 +143,10 @@ type Profile struct {
 	// Reload is the command that reloads the running server; nil when the
 	// server has no reload.
 	Reload func(o Options) []string
+	// FrankenPHPManager reports whether Argv is Octane's FrankenPHP manager,
+	// which serve replaces with the frankenphp run it starts, as
+	// OctaneFrankenPHP does.
+	FrankenPHPManager bool
 }
 
 // ListenKeys are where a server's port and host come from: the keys looked
@@ -193,8 +197,9 @@ func (k ListenKeys) Host(env func(string) string) string {
 
 // octaneProfile serves the app with `php artisan octane:start` on server. Swoole
 // and RoadRunner reload their workers on a code change with
-// `php artisan octane:reload`; FrankenPHP restarts, since an in-process
-// worker reload can hang behind a long streamed response. octane:start
+// `php artisan octane:reload`; FrankenPHP restarts and has no reload, since
+// serve runs the frankenphp run Octane starts in place of Octane's manager,
+// whose octane:stop removes the state file octane:reload needs. octane:start
 // --server --host --port --workers and octane:reload --server exist since
 // laravel/octane 1.0, and octane:reload exits 1 when no server runs; Octane
 // takes its port from config('octane.port'), else OCTANE_PORT, since 1.3.6,
@@ -204,9 +209,10 @@ func (k ListenKeys) Host(env func(string) string) string {
 func octaneProfile(server octaneServer) Profile {
 	serverFlag := "--server=" + string(server)
 	codeReaction := Reload
+	reload := func(o Options) []string { return laravel.ArtisanCommand(o.PHP, "octane:reload", serverFlag) }
 
 	if server == frankenPHP {
-		codeReaction = Restart
+		codeReaction, reload = Restart, nil
 	}
 
 	return Profile{
@@ -221,7 +227,9 @@ func octaneProfile(server octaneServer) Profile {
 		config:   nil,
 		Workers:  true,
 		OnChange: codeOr(codeReaction, Restart),
-		Reload:   func(o Options) []string { return laravel.ArtisanCommand(o.PHP, "octane:reload", serverFlag) },
+		Reload:   reload,
+
+		FrankenPHPManager: server == frankenPHP,
 	}
 }
 
@@ -241,6 +249,8 @@ func frankenPHPProfile() Profile {
 		Workers:  false,
 		OnChange: codeOr(Nothing, Restart),
 		Reload:   nil,
+
+		FrankenPHPManager: false,
 	}
 }
 
@@ -259,6 +269,8 @@ func artisanProfile() Profile {
 		Workers:  false,
 		OnChange: codeOr(Nothing, Nothing),
 		Reload:   nil,
+
+		FrankenPHPManager: false,
 	}
 }
 
@@ -277,6 +289,8 @@ func commandProfile(run, reload devconfig.Command) Profile {
 		Workers:  false,
 		OnChange: codeOr(Restart, Restart),
 		Reload:   fixedReload(reload),
+
+		FrankenPHPManager: false,
 	}.startedWith(run)
 }
 
@@ -297,6 +311,8 @@ func externalReloadProfile(reload devconfig.Command) Profile {
 		Workers:  false,
 		OnChange: codeOr(Reload, Reload),
 		Reload:   fixedReload(reload),
+
+		FrankenPHPManager: false,
 	}
 }
 

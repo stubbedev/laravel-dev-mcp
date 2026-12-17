@@ -61,11 +61,25 @@ serve:
   run: [php, artisan, octane:start, --server=frankenphp, "--host={host}", "--port={port}", --workers=2, --caddyfile=resources/frankenphp/Caddyfile, --max-requests=1000000]
 ```
 
-**Octane on FrankenPHP restarts instead of reloading.** An in-process worker
-reload can hang behind a long streamed response, so a code change restarts the
-whole server by default, which takes longer but never hangs. To reload instead,
-run `laraveld serve --on-change reload`, or set `"serve": {"on_change": "reload"}`
-in `laraveld.yaml`.
+**Octane on FrankenPHP runs without Octane's manager.** `octane:start` keeps a
+booted PHP process (around 180 MB) running only to supervise `frankenphp run`
+and reformat its logs. laraveld runs the start command (the one it builds, or
+`serve.run`) with a `frankenphp` shim first on `PATH`: Octane still works out
+the exact `frankenphp run` command and environment (Caddyfile, `MAX_REQUESTS`,
+`CADDY_*`, Mercure, `octane.caddy.env`, the worker script and its binary
+checks), the shim writes it down instead of running it, and once Octane's
+process has exited laraveld runs that `frankenphp run` itself, with
+`CADDY_SERVER_LOGGER=console` for readable logs. The real `frankenphp` is the
+first on `PATH`, else the one in the app root, as Octane looks it up. The part's
+pid in `status` is the `frankenphp` process group. When the start command exits
+without starting `frankenphp run`, such as on an error while the app boots, its
+output and exit code are the part's stderr and the part counts as crashed.
+
+**Octane on FrankenPHP restarts on every change and has no reload.** An
+in-process worker reload can hang behind a long streamed response, and
+`octane:reload` needs the state file of the Octane process laraveld does not
+keep running, so a code change restarts the whole server, and
+`--on-change reload` (or `serve.on_change: reload`) is an error.
 
 ## ws
 
@@ -223,7 +237,7 @@ source at the tagged releases (not by running them):
 | Component | Minimum | Why |
 |---|---|---|
 | laravel/octane on Swoole or RoadRunner | 1.0 | `octane:start --server --host --port --workers` and `octane:reload --server`; `OCTANE_PORT` is read since 1.3.6 |
-| laravel/octane on FrankenPHP | 2.2 | Octane's FrankenPHP server |
+| laravel/octane on FrankenPHP | 2.2 | Octane's FrankenPHP server, which looks `frankenphp` up on `PATH` first and starts it as `frankenphp run` |
 | FrankenPHP (`frankenphp` server) | 1.0 | `frankenphp php-server --listen --root` |
 | RoadRunner | 2023.1 (Octane 2), 2.1.1 (Octane 1) | Octane's own requirement; started by Octane, not by laraveld |
 | Swoole | none enforced | started by Octane, not by laraveld |

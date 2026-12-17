@@ -78,6 +78,7 @@ type supervisedCommand struct {
 	onChange func(context.Context, watch.Batch, *procgroup.Group) supervise.Action
 	grace    time.Duration
 	clock    clock.Clock
+	starter  func(context.Context, procgroup.Spec) (*procgroup.Group, error)
 }
 
 func newRunCmd(env *Env) *cobra.Command {
@@ -133,6 +134,7 @@ func (f *runFlags) run(cmd *cobra.Command, env *Env, argv []string) error {
 		clock:    env.process.clock,
 		onChange: nil,
 		grace:    f.grace,
+		starter:  nil,
 	}
 	envFile := laravel.SelectEnvFile(root, env.EnvName(), env.processEnv())
 	watching := watchSet{include: f.include(envFile), exclude: watch.LaravelDefaults.Exclude}
@@ -215,6 +217,7 @@ func processCommand(env *Env, root, name string, process devconfig.Process, list
 		clock:    env.process.clock,
 		onChange: nil,
 		grace:    defaultGrace,
+		starter:  nil,
 	}
 }
 
@@ -350,9 +353,13 @@ func (c supervisedCommand) runEmitting(ctx context.Context, out Output, feed sta
 
 	runErr := supervise.Run(ctx, supervise.Process{
 		Name: c.name,
-		Start: func(_ context.Context, stderr io.Writer) (*procgroup.Group, error) {
+		Start: func(ctx context.Context, stderr io.Writer) (*procgroup.Group, error) {
 			started := spec
 			started.Stderr = stderr
+
+			if c.starter != nil {
+				return c.starter(ctx, started)
+			}
 
 			return c.groups.start(started)
 		},

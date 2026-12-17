@@ -167,6 +167,7 @@ func planWS(env *Env, app loadedApp, choice ws.Choice, req wsRequest) (wsPlan, e
 			clock:    env.process.clock,
 			onChange: nil,
 			grace:    defaultGrace,
+			starter:  nil,
 		},
 		specAt: specAt,
 		listen: func(state rundir.Part) listening { return env.listening(app, state, app.cfg.WS.Lazy) },

@@ -245,10 +245,41 @@ func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
 			clock:    env.process.clock,
 			onChange: nil,
 			grace:    defaultGrace,
+			starter:  managerStarter(env, app.root, profile),
 		},
 		specAt: specAt,
 		listen: func(state rundir.Part) listening { return env.listening(app, state, req.settings.Lazy) },
 	}, nil
+}
+
+// managerStarter starts Octane's FrankenPHP manager as serve.OctaneFrankenPHP
+// does, with its shim directories in the app's runtime directory; nil for
+// every other server.
+func managerStarter(
+	env *Env, root string, profile serve.Profile,
+) func(context.Context, procgroup.Spec) (*procgroup.Group, error) {
+	if !profile.FrankenPHPManager {
+		return nil
+	}
+
+	return func(ctx context.Context, spec procgroup.Spec) (*procgroup.Group, error) {
+		executable, err := ownExecutable()
+		if err != nil {
+			return nil, err
+		}
+
+		scratch, err := runtimeDir(env, root)
+		if err != nil {
+			return nil, err
+		}
+
+		return serve.OctaneFrankenPHP{
+			Start:      env.process.groups.start,
+			Executable: executable,
+			Scratch:    scratch,
+			Grace:      defaultGrace,
+		}.Run(ctx, spec)
+	}
 }
 
 func serveSpec(env *Env, root string, profile serve.Profile, extra []string) func(serve.Options) procgroup.Spec {
