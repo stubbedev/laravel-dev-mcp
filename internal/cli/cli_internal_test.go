@@ -478,7 +478,7 @@ func TestExitCodes(t *testing.T) {
 		{err: &TimeoutError{Advice: noAdvice(), Err: errTestCause}, code: "timeout", exit: 5},
 		{err: context.DeadlineExceeded, code: "timeout", exit: 5},
 		{err: context.Canceled, code: "interrupted", exit: 130},
-		{err: errors.Join(errTestCause, notFound(errTestCause)), code: "not_found", exit: 4},
+		{err: errors.Join(errTestCause, notFound(errTestCause)), code: "failed", exit: 1},
 	}
 
 	for _, tc := range cases {

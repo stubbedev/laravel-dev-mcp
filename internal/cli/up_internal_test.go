@@ -260,6 +260,20 @@ func TestUpUnknownPartIsNotFoundWithTheList(t *testing.T) {
 	}
 }
 
+func TestUpUnknownPartWithAnotherPlanningErrorFails(t *testing.T) {
+	t.Parallel()
+
+	app := withUnmappableHorizon(t, stackApp(t, horizonLockJSON))
+
+	got := runWith(t, testHost(t, false, app.environ, new(fakeServer).serve), "-C", app.root, upName,
+		"--"+exceptFlag, "nope")
+	if got.exit != exitFailure || !strings.Contains(got.stderr, stack.ErrUnknownPart.Error()) {
+		t.Fatalf("exit = %d, stderr = %q; want %d and the unknown part", got.exit, got.stderr, exitFailure)
+	}
+
+	assertHorizonError(t, upName, got)
+}
+
 func TestEscalateStopsThenKills(t *testing.T) {
 	t.Parallel()
 

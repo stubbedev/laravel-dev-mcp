@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/stack"
 )
 
 const (
@@ -156,14 +158,16 @@ func errorKinds() []errorKind {
 			exit: exitNotFound,
 			meaning: "No Laravel app, nothing running for `" + statusName + "`, `" + logsName + "`, `" +
 				restartName + "` or `" + stopName + "`, an unknown part or queue group.",
-			is: isType[*NotFoundError],
+			is: func(err error) bool {
+				return isType[*NotFoundError](err) || isError(err, stack.ErrUnknownPart)
+			},
 		},
 		{
 			code:    codeTimeout,
 			exit:    exitTimeout,
 			meaning: "Did not finish in time, such as `" + statusName + " --" + waitFlag + "`.",
 			is: func(err error) bool {
-				return isType[*TimeoutError](err) || errors.Is(err, context.DeadlineExceeded)
+				return isType[*TimeoutError](err) || isError(err, context.DeadlineExceeded)
 			},
 		},
 		{
@@ -176,7 +180,7 @@ func errorKinds() []errorKind {
 			code:    codeInterrupted,
 			exit:    exitInterrupted,
 			meaning: "Interrupted, or a second SIGINT or SIGTERM killed what was left.",
-			is:      func(err error) bool { return errors.Is(err, context.Canceled) },
+			is:      func(err error) bool { return isError(err, context.Canceled) },
 		},
 	}
 }
@@ -198,19 +202,81 @@ func exitCodes() []exitCode {
 }
 
 func isType[E error](err error) bool {
-	_, ok := errors.AsType[E](err)
+	_, ok := err.(E) //nolint:errorlint // err's own type: outcomesIn visits each wrapped error itself
 
 	return ok
 }
 
+func isError(err, target error) bool {
+	matcher, ok := err.(interface{ Is(target error) bool })
+
+	return err == target || ok && matcher.Is(target) //nolint:errorlint,err113 // err itself, as errors.Is checks each
+}
+
 func classify(err error) outcome {
+	found := outcomesIn(err)
+
 	for _, kind := range errorKinds() {
-		if kind.is(err) {
+		if slices.Contains(found, kind.outcome) {
 			return kind.outcome
 		}
 	}
 
 	return exitFailed().outcome
+}
+
+func outcomesIn(err error) []outcome {
+	if members, ok := joinedErrors(err); ok {
+		return []outcome{agreedOutcome(members)}
+	}
+
+	var found []outcome
+
+	for _, kind := range errorKinds() {
+		if kind.is(err) {
+			found = append(found, kind.outcome)
+		}
+	}
+
+	for _, inner := range wrappedErrors(err) {
+		found = append(found, outcomesIn(inner)...)
+	}
+
+	return found
+}
+
+func agreedOutcome(members []error) outcome {
+	agreed := classify(members[0])
+
+	for _, member := range members[1:] {
+		if classify(member) != agreed {
+			return exitFailed().outcome
+		}
+	}
+
+	return agreed
+}
+
+func joinedErrors(err error) ([]error, bool) {
+	if reflect.TypeOf(err) != reflect.TypeOf(errors.Join(err)) {
+		return nil, false
+	}
+
+	return wrappedErrors(err), true
+}
+
+func wrappedErrors(err error) []error {
+	inner := errors.Unwrap(err)
+	if inner != nil {
+		return []error{inner}
+	}
+
+	multi, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return nil
+	}
+
+	return multi.Unwrap()
 }
 
 func adviceOf(err error) Advice {

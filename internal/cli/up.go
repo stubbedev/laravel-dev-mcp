@@ -88,10 +88,6 @@ func (f *upFlags) run(ctx context.Context, env *Env) error {
 	}
 
 	parts, err := stack.Plan(app.project, app.cfg, app.groups, f.only, f.except)
-	if errors.Is(err, stack.ErrUnknownPart) {
-		return notFound(err)
-	}
-
 	if err != nil {
 		return fmt.Errorf("plan the stack: %w", err)
 	}
