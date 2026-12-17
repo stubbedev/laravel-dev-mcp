@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -32,6 +33,7 @@ const (
 	doctorCheckConfigFile  = "config_file"
 	doctorCheckMigrations  = "migrations"
 	doctorCheckAudit       = "composer_audit"
+	doctorArgAudit         = "audit"
 	doctorCacheTimeLayout  = "2006-01-02 15:04"
 	doctorSlowChecksNumber = 4
 )
@@ -65,10 +67,15 @@ func doctor(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) 
 		return toolResult{}, err
 	}
 
+	probes := doctorProbesWithoutPHP()
+	if cfgErr == nil {
+		probes = newDoctorProbes(proj, cfg.Queue)
+	}
+
 	checks := doctorEnvChecks(proj)
 	checks = append(checks, configFileCheck(files, cfgErr))
 	checks = append(checks, doctorCacheChecks(proj)...)
-	checks = append(checks, doctorSlowChecks(ctx, proj, newDoctorProbes(proj, cfg.Queue, cfgErr), args)...)
+	checks = append(checks, doctorSlowChecks(ctx, proj, probes, args)...)
 
 	return jsonResult(ctx, struct {
 		Root   string        `json:"root"`
@@ -76,25 +83,33 @@ func doctor(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) 
 	}{proj.Root(), checks}), nil
 }
 
+var errDoctorNoPHP = errors.New(
+	"needs the PHP command of a valid " + devconfig.FileName + " (see the " + doctorCheckConfigFile + " check)",
+)
+
 type doctorProbes struct {
+	database   func(context.Context) doctorCheck
+	migrations func(context.Context) doctorCheck
 	backlog    backlogReader
-	migrations func(context.Context, *laravel.Project) doctorCheck
 }
 
-func newDoctorProbes(proj *laravel.Project, queue devconfig.Queue, cfgErr error) doctorProbes {
-	if cfgErr == nil {
-		return doctorProbes{backlog: probeBacklog(proj, queue), migrations: migrationsCheck}
+func newDoctorProbes(proj *laravel.Project, queue devconfig.Queue) doctorProbes {
+	return doctorProbes{
+		database:   func(ctx context.Context) doctorCheck { return databaseCheck(ctx, proj) },
+		migrations: func(ctx context.Context) doctorCheck { return migrationsCheck(ctx, proj) },
+		backlog:    probeBacklog(proj, queue),
+	}
+}
+
+func doctorProbesWithoutPHP() doctorProbes {
+	skip := func(name string) func(context.Context) doctorCheck {
+		return func(context.Context) doctorCheck { return doctorCheck{name, statusSkip, errDoctorNoPHP.Error()} }
 	}
 
 	return doctorProbes{
-		backlog: func(context.Context) (queueBacklog, error) {
-			return queueBacklog{}, fmt.Errorf("load the queue config: %w", cfgErr)
-		},
-		migrations: func(context.Context, *laravel.Project) doctorCheck {
-			return doctorCheck{
-				doctorCheckMigrations, statusSkip, "needs the PHP command of a valid " + devconfig.FileName,
-			}
-		},
+		database:   skip(keyDatabase),
+		migrations: skip(doctorCheckMigrations),
+		backlog:    func(context.Context) (queueBacklog, error) { return queueBacklog{}, errDoctorNoPHP },
 	}
 }
 
@@ -197,15 +212,15 @@ func doctorSlowChecks(
 	probes doctorProbes,
 	args map[string]any,
 ) []doctorCheck {
-	runAudit := !has(args, "audit") || argBool(args, "audit")
+	runAudit := !has(args, doctorArgAudit) || argBool(args, doctorArgAudit)
 
 	var (
 		slow  [doctorSlowChecksNumber]doctorCheck
 		group sync.WaitGroup
 	)
 
-	group.Go(func() { slow[0] = databaseCheck(ctx, proj) })
-	group.Go(func() { slow[1] = probes.migrations(ctx, proj) })
+	group.Go(func() { slow[0] = probes.database(ctx) })
+	group.Go(func() { slow[1] = probes.migrations(ctx) })
 	group.Go(func() {
 		if !runAudit {
 			slow[2] = doctorCheck{doctorCheckAudit, statusSkip, "disabled (audit=false)"}
