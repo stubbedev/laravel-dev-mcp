@@ -18,7 +18,6 @@ const (
 	failedJobsTable = "failed_jobs"
 	failedTableKey  = "queue.failed.table"
 	syncQueue       = "sync"
-	bootstrapApp    = "bootstrap/app.php"
 	createApp       = "<?php $app = Application::configure(basePath: dirname(__DIR__))->create()"
 )
 
@@ -147,8 +146,8 @@ func TestConfigHonoursDontMergeFrameworkConfiguration(t *testing.T) {
 			t.Parallel()
 
 			proj := skeleton(t, laraveltest.Files{
-				bootstrapApp:     src,
-				"config/app.php": `<?php return ['name' => 'Acme'];`,
+				laravel.BootstrapAppFile: src,
+				"config/app.php":         `<?php return ['name' => 'Acme'];`,
 			})
 
 			_, err := proj.Config(queueDefault)
@@ -168,7 +167,7 @@ func TestConfigDontMergeKeepsOnlyTheAppFile(t *testing.T) {
 	t.Parallel()
 
 	proj := skeleton(t, laraveltest.Files{
-		bootstrapApp: `<?php return Application::configure(basePath: dirname(__DIR__))
+		laravel.BootstrapAppFile: `<?php return Application::configure(basePath: dirname(__DIR__))
     ->create()
     ->dontMergeFrameworkConfiguration();`,
 		queueConfigFile: `<?php return ['default' => 'sync', 'connections' => ['sync' => ['driver' => 'sync']]];`,
@@ -188,7 +187,7 @@ func TestConfigDontMergeKeepsOnlyTheAppFile(t *testing.T) {
 func TestConfigBootstrapWithoutDontMergeMerges(t *testing.T) {
 	t.Parallel()
 
-	proj := skeleton(t, laraveltest.Files{bootstrapApp: `<?php
+	proj := skeleton(t, laraveltest.Files{laravel.BootstrapAppFile: `<?php
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(web: __DIR__.'/../routes/web.php')
     ->create();
@@ -201,8 +200,8 @@ func TestConfigPartlyParsedBootstrapMakesFrameworkValuesLossy(t *testing.T) {
 	t.Parallel()
 
 	proj := skeleton(t, laraveltest.Files{
-		bootstrapApp:    createApp + " |> keep(...); return $app;",
-		queueConfigFile: `<?php return ['default' => 'sync'];`,
+		laravel.BootstrapAppFile: createApp + " |> keep(...); return $app;",
+		queueConfigFile:          `<?php return ['default' => 'sync'];`,
 	})
 
 	got, err := proj.Config(queueDefault)
@@ -288,5 +287,32 @@ func TestConfigIntegerKeysInMergedArraysAreLossy(t *testing.T) {
 	if err != nil || !got.Found || !got.Lossy {
 		t.Errorf("queue.connections found=%v lossy=%v err=%v; want lossy, array_merge renumbers integer keys",
 			got.Found, got.Lossy, err)
+	}
+}
+
+func TestConfigLookupPathsFollowTheFrameworkMerge(t *testing.T) {
+	t.Parallel()
+
+	both := laravel.ConfigFilePaths("queue")
+	cases := map[string]struct {
+		files laraveltest.Files
+		want  laravel.ConfigPaths
+	}{
+		"merged": {files: laraveltest.Files{}, want: both},
+		"opted out": {
+			files: laraveltest.Files{laravel.BootstrapAppFile: createApp + "->dontMergeFrameworkConfiguration();"},
+			want:  laravel.ConfigPaths{App: both.App, Framework: ""},
+		},
+	}
+
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := skeleton(t, testCase.files).ConfigLookupPaths("queue")
+			if err != nil || got != testCase.want {
+				t.Errorf("ConfigLookupPaths(queue) = %+v, %v; want %+v", got, err, testCase.want)
+			}
+		})
 	}
 }

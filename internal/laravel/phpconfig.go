@@ -167,12 +167,13 @@ func (p *Project) parseFileAST(path string) (parsedFile, error) {
 type ConfigPaths struct {
 	// App is the app's config/<name>.php.
 	App string
-	// Framework is laravel/framework's config/<name>.php below vendor.
+	// Framework is laravel/framework's config/<name>.php below vendor, empty
+	// when the app turns off the framework merge.
 	Framework string
 }
 
 // ConfigFilePaths are the app's and laravel/framework's files for the config
-// file name.
+// file name, whether or not the app merges the framework's.
 func ConfigFilePaths(name string) ConfigPaths {
 	file := name + PHPExt
 
@@ -355,11 +356,16 @@ func (p *Project) appConfigFilesOf(name string) ([]configFile, error) {
 // was only partly parsed, since the dropped part may turn the merge off.
 func (p *Project) frameworkConfig(name string) (ConfigValue, bool, error) {
 	merge, err := p.frameworkConfigMerge()
-	if err != nil || !merge.enabled {
+	if err != nil {
 		return notFoundConfig(false), false, err
 	}
 
-	base, err := p.evalConfigFile(ConfigFilePaths(name).Framework)
+	framework := merge.paths(name).Framework
+	if framework == "" {
+		return notFoundConfig(false), false, nil
+	}
+
+	base, err := p.evalConfigFile(framework)
 	if errors.Is(err, fs.ErrNotExist) {
 		return notFoundConfig(false), false, nil
 	}
@@ -373,9 +379,9 @@ func (p *Project) frameworkConfig(name string) (ConfigValue, bool, error) {
 	return base, true, nil
 }
 
-// bootstrapAppFile is the app's bootstrap script, relative to the app root,
+// BootstrapAppFile is the app's bootstrap script, relative to the app root,
 // that builds the Application (Laravel 11+).
-const bootstrapAppFile = "bootstrap/app.php"
+const BootstrapAppFile = "bootstrap/app.php"
 
 // dontMergeFrameworkConfigMethod is the Application method that turns off
 // LoadConfiguration's merge of the framework's config files.
@@ -390,11 +396,34 @@ type frameworkConfigMerge struct {
 	lossy   bool
 }
 
+// paths are the files LoadConfiguration consults for the config file name
+// under this merge setting.
+func (m frameworkConfigMerge) paths(name string) ConfigPaths {
+	paths := ConfigFilePaths(name)
+	if !m.enabled {
+		paths.Framework = ""
+	}
+
+	return paths
+}
+
+// ConfigLookupPaths are the top-level files Config consults for the config
+// file name: the app's, and the framework's unless bootstrap/app.php turns
+// that merge off.
+func (p *Project) ConfigLookupPaths(name string) (ConfigPaths, error) {
+	merge, err := p.frameworkConfigMerge()
+	if err != nil {
+		return ConfigPaths{}, err
+	}
+
+	return merge.paths(name), nil
+}
+
 // frameworkConfigMerge reads bootstrap/app.php for a
 // dontMergeFrameworkConfiguration call; an app without that file (Laravel 10
 // and older) keeps the merge on, as Application does by default.
 func (p *Project) frameworkConfigMerge() (frameworkConfigMerge, error) {
-	file, err := p.parseFileAST(p.Path(bootstrapAppFile))
+	file, err := p.parseFileAST(p.Path(BootstrapAppFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return frameworkConfigMerge{enabled: true, lossy: false}, nil
 	}

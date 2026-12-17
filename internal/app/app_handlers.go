@@ -247,10 +247,12 @@ func projectConfigValue(ctx context.Context, proj *laravel.Project, key string) 
 
 	static, err := proj.Config(key)
 	if errors.Is(err, fs.ErrNotExist) {
-		paths := laravel.ConfigFilePaths(configFileOf(key))
+		paths, pathsErr := proj.ConfigLookupPaths(configFileOf(key))
+		if pathsErr != nil {
+			return toolResult{}, fmt.Errorf("config files for %q: %w", key, pathsErr)
+		}
 
-		return configListing(ctx, proj,
-			fmt.Sprintf("config(%q) is not set: neither %s nor %s exists.", key, paths.App, paths.Framework)), nil
+		return configListing(ctx, proj, fmt.Sprintf("config(%q) is not set: %s.", key, missingConfigFiles(paths))), nil
 	}
 
 	if err != nil {
@@ -268,6 +270,16 @@ func projectConfigValue(ctx context.Context, proj *laravel.Project, key string) 
 	}
 
 	return res, nil
+}
+
+// missingConfigFiles says that none of the files a config lookup consulted
+// exists.
+func missingConfigFiles(paths laravel.ConfigPaths) string {
+	if paths.Framework == "" {
+		return paths.App + " does not exist"
+	}
+
+	return fmt.Sprintf("neither %s nor %s exists", paths.App, paths.Framework)
 }
 
 // configListing answers with the app's config files and a note.

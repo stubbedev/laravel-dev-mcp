@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 )
 
-func TestConfigValueOfAMissingFileNamesTheAppAndFrameworkPaths(t *testing.T) {
-	t.Parallel()
+func missingConfigNote(t *testing.T, proj *laravel.Project, key string) string {
+	t.Helper()
 
-	const file = "missing"
-
-	res, err := projectConfigValue(ctxWithFormat(t.Context(), formatJSON), testProject(t.TempDir()), file+".key")
+	res, err := projectConfigValue(ctxWithFormat(t.Context(), formatJSON), proj, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,10 +29,41 @@ func TestConfigValueOfAMissingFileNamesTheAppAndFrameworkPaths(t *testing.T) {
 		t.Fatalf("no %s in %s", keyNote, res.Content[0].Text)
 	}
 
-	paths := laravel.ConfigFilePaths(file)
+	return note
+}
+
+const missingConfigName = "missing"
+
+func TestConfigValueOfAMissingFileNamesTheAppAndFrameworkPaths(t *testing.T) {
+	t.Parallel()
+
+	note := missingConfigNote(t, testProject(t.TempDir()), missingConfigName+".key")
+
+	paths := laravel.ConfigFilePaths(missingConfigName)
 	for _, path := range []string{paths.App, paths.Framework} {
 		if !strings.Contains(note, path) {
 			t.Errorf("note = %q, want it to name %s", note, path)
 		}
+	}
+}
+
+func TestConfigValueOfAMissingFileWithoutFrameworkMergeNamesOnlyTheAppPath(t *testing.T) {
+	t.Parallel()
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		laravel.BootstrapAppFile: `<?php return Application::configure(basePath: dirname(__DIR__))
+    ->create()
+    ->dontMergeFrameworkConfiguration();`,
+	})
+
+	note := missingConfigNote(t, proj, missingConfigName+".key")
+
+	paths := laravel.ConfigFilePaths(missingConfigName)
+	if !strings.Contains(note, paths.App) {
+		t.Errorf("note = %q, want it to name %s", note, paths.App)
+	}
+
+	if strings.Contains(note, paths.Framework) {
+		t.Errorf("note = %q names %s, which an app without the framework merge never reads", note, paths.Framework)
 	}
 }
