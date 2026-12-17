@@ -36,7 +36,9 @@ const (
 	jsonTypeArray     = "array"
 	jsonTypeNull      = "null"
 	jsonTag           = "json"
-	minimumTag        = "minimum"
+	minimumTag        = keywordMinimum
+	keywordMinimum    = "minimum"
+	keywordType       = "type"
 	descriptionTag    = "jsonschema"
 	commandMinItems   = 1
 	schemaTitle       = FileName

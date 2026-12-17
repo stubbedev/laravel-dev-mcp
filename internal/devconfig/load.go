@@ -30,8 +30,10 @@ var (
 	// ErrInvalidEnv is an environment name that cannot name an overlay file.
 	ErrInvalidEnv = errors.New("environment name must not contain a path separator")
 
-	errUnknownKey = errors.New("unknown key")
-	errMisnamed   = errors.New("misnamed configuration file")
+	errUnknownKey   = errors.New("unknown key")
+	errWrongType    = errors.New("wrong type")
+	errBelowMinimum = errors.New("is less than the minimum")
+	errMisnamed     = errors.New("misnamed configuration file")
 )
 
 // Error is a configuration file that is not valid laraveld.yaml.
@@ -281,10 +283,52 @@ func (v validation) check(schema *jsonschema.Schema, value any, pointer string) 
 
 	err = v.schema.resolved[schema].Validate(value)
 	if err != nil {
-		return v.fail(pointer, innermost(err))
+		return v.fail(pointer, reword(schema, value, innermost(err)))
 	}
 
 	return nil
+}
+
+func reword(schema *jsonschema.Schema, value any, err error) error {
+	keyword, _, _ := strings.Cut(err.Error(), ":")
+
+	switch keyword {
+	case keywordType:
+		return fmt.Errorf("%w: got %s, want %s", errWrongType, describeValue(value), wantedTypes(schema))
+	case keywordMinimum:
+		return fmt.Errorf("%v %w %s", value, errBelowMinimum, strconv.FormatFloat(*schema.Minimum, 'f', -1, 64))
+	default:
+		return err
+	}
+}
+
+func describeValue(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return jsonTypeNull
+	case string:
+		return "the string " + strconv.Quote(typed)
+	case map[string]any:
+		return "an object"
+	case []any:
+		return "an array"
+	default:
+		return fmt.Sprint(typed)
+	}
+}
+
+func wantedTypes(schema *jsonschema.Schema) string {
+	types := schema.Types
+	if schema.Type != "" {
+		types = []string{schema.Type}
+	}
+
+	quoted := make([]string, len(types))
+	for i, name := range types {
+		quoted[i] = strconv.Quote(name)
+	}
+
+	return strings.Join(quoted, " or ")
 }
 
 func (v validation) checkFormat(schema *jsonschema.Schema, value any) error {

@@ -377,14 +377,14 @@ func invalidKeys() []invalidFile {
 			"/processes/a~1b/restart", `unknown key "restart"`, "valid keys: cwd, env, run, watch"),
 		invalid("missing required key", "processes:\n  vite:\n    watch: true\n", "/processes/vite", "run"),
 		invalid("not an object", "[]\n", "", `want "object"`),
-		invalid("a null document", "---\n", "", `want "object"`),
+		invalid("a null document", "---\n", "", `got null, want "object"`),
 		invalid("syntax error", "serve:\n  workers: [2\n", "", "yaml: line"),
 	}
 }
 
 func invalidValues() []invalidFile {
 	return []invalidFile{
-		invalid("wrong type", "serve:\n  workers: two\n", "/serve/workers", `want "integer"`),
+		invalid("wrong type", "serve:\n  workers: two\n", "/serve/workers", `got the string "two", want "integer"`),
 		invalid("on is a string", "queue:\n  wake: on\n", "/queue/wake", `want "boolean"`),
 		invalid("wrong type of an object", "queue:\n  groups:\n    default: []\n", "/queue/groups/default",
 			`want "object"`),
@@ -393,9 +393,11 @@ func invalidValues() []invalidFile {
 		invalid("unterminated quote in a command", "processes:\n  vite:\n    run: npm run 'dev\n",
 			"/processes/vite/run", errUnterminatedQuote.Error()),
 		invalid("empty command array", "ws:\n  run: []\n", "/ws/run", "minItems"),
-		invalid("null list", "watch:\n  include: null\n", "/watch/include", `want "array"`),
-		invalid("empty value is null", "watch:\n  include:\n", "/watch/include", `want "array"`),
-		invalid("serve workers below 1", "serve:\n  workers: 0\n", "/serve/workers", minimumTag),
+		invalid("null list", "watch:\n  include: null\n", "/watch/include", `got null, want "array"`),
+		invalid("null command", "ws:\n  run: null\n", "/ws/run", `got null, want "string" or "array"`),
+		invalid("empty value is null", "watch:\n  include:\n", "/watch/include", `got null, want "array"`),
+		invalid("serve workers below 1", "serve:\n  workers: 0\n", "/serve/workers",
+			"0 "+errBelowMinimum.Error()+" 1"),
 		invalid("an infinite number", "serve:\n  workers: .inf\n", "/serve/workers", errNotFinite.Error()),
 	}
 }
@@ -404,10 +406,10 @@ func invalidGroups() []invalidFile {
 	return []invalidFile{
 		invalidGroup("bad duration", "poll", "5 seconds", "duration"),
 		invalidGroup("negative duration", "sleep", "-1s", errNegativeDuration.Error()),
-		invalidGroup("null queue list", "queues", "~", `want "array"`),
-		invalidGroup("null max_time", "max_time", "null", `want "string"`),
-		invalidGroup("group max below 1", "max", "0", minimumTag),
-		invalidGroup("negative tries", "tries", "-1", minimumTag),
+		invalidGroup("null queue list", "queues", "~", `got null, want "array"`),
+		invalidGroup("null max_time", "max_time", "null", `got null, want "string"`),
+		invalidGroup("group max below 1", "max", "0", "0 "+errBelowMinimum.Error()+" 1"),
+		invalidGroup("negative tries", "tries", "-1", "-1 "+errBelowMinimum.Error()+" 0"),
 		invalidGroup("min above the default max", "min", "2", errMinAboveMax.Error()),
 		invalidGroup("zero poll", "poll", "0s", errNotPositive.Error()),
 		invalidGroup("fractional timeout", "timeout", "1500ms", errFractionalSeconds.Error()),
