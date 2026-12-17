@@ -14,7 +14,14 @@ func groupLive(pgid int) (bool, error) {
 		return false, fmt.Errorf("list the members of process group %d: %w", pgid, err)
 	}
 
-	return anyLive(procs), nil
+	if anyLive(procs) {
+		desc := ""
+		for _, proc := range procs {
+			desc += fmt.Sprintf(" pid=%d stat=%d flag=%#x ppid=%d pgid=%d comm=%s;", proc.Proc.P_pid, proc.Proc.P_stat, proc.Proc.P_flag, proc.Eproc.Ppid, proc.Eproc.Pgid, unix.ByteSliceToString(proc.Proc.P_comm[:]))
+		}
+		return true, fmt.Errorf("DEBUG members:%s", desc)
+	}
+	return false, nil
 }
 
 func processLive(pid int) (bool, error) {
