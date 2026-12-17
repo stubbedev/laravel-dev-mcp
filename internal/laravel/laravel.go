@@ -156,11 +156,9 @@ func (p *Project) Env(key, def string) string {
 }
 
 // EnvFile parses one dotenv file of the app (cached, read-only). A missing
-// file is an empty map.
+// file is an empty map, and so is one phpdotenv rejects.
 func (p *Project) EnvFile(name string) map[string]string {
-	env, err := loadCached(p.cache, p.Path(name), func(raw []byte) (map[string]string, error) {
-		return parseDotEnv(raw), nil
-	})
+	env, err := loadCached(p.cache, p.Path(name), parseDotEnv)
 	if err != nil {
 		return map[string]string{}
 	}
@@ -218,37 +216,6 @@ func parsePhpunitEnv(raw []byte) (map[string]string, error) {
 	}
 
 	return out, nil
-}
-
-func parseDotEnv(raw []byte) map[string]string {
-	out := map[string]string{}
-
-	for rawLine := range strings.Lines(string(raw)) {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		rawKey, rawVal, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-
-		out[strings.TrimSpace(rawKey)] = unquoteEnv(strings.TrimSpace(rawVal))
-	}
-
-	return out
-}
-
-// unquoteEnv strips the double or single quotes around a dotenv value.
-func unquoteEnv(val string) string {
-	for _, quote := range []string{`"`, "'"} {
-		if len(val) >= len(quote)*2 && strings.HasPrefix(val, quote) && strings.HasSuffix(val, quote) {
-			return val[len(quote) : len(val)-len(quote)]
-		}
-	}
-
-	return val
 }
 
 // ComposerPackage is one installed package as composer.lock records it.

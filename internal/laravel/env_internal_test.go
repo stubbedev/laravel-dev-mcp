@@ -1,6 +1,8 @@
 package laravel
 
 import (
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,7 +104,11 @@ func TestParseDotEnv(t *testing.T) {
 		"DB_DATABASE='mydb'\n" +
 		"EMPTY=\n" +
 		"NOEQ\n"
-	env := parseDotEnv([]byte(content))
+
+	env, err := parseDotEnv([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	checks := map[string]string{
 		"APP_NAME":    "Laravel",
@@ -126,13 +132,170 @@ func TestParseDotEnvReadsPastALineOverOneMebibyte(t *testing.T) {
 
 	long := strings.Repeat("x", 2<<20)
 
-	env := parseDotEnv([]byte("FIRST=1\nCERT=\"" + long + "\"\nLAST='after'\n"))
-	if env["FIRST"] != "1" || env["CERT"] != long || env["LAST"] != "after" {
+	env, err := parseDotEnv([]byte("FIRST=1\nCERT=\"" + long + "\"\nLAST='after'\n"))
+	if err != nil || env["FIRST"] != "1" || env["CERT"] != long || env["LAST"] != "after" {
 		t.Fatalf(
-			"parsed FIRST=%q, CERT of %d bytes, LAST=%q; want every key",
+			"parsed FIRST=%q, CERT of %d bytes, LAST=%q (%v); want every key",
 			env["FIRST"],
 			len(env["CERT"]),
 			env["LAST"],
+			err,
 		)
+	}
+}
+
+// wantParsedDotEnv fails t unless content parses to want.
+func wantParsedDotEnv(t *testing.T, content string, want map[string]string) {
+	t.Helper()
+
+	got, err := parseDotEnv([]byte(content))
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("parseDotEnv(%q) = %q, %v; want %q", content, got, err, want)
+	}
+}
+
+func TestParseDotEnvAsPhpdotenvComments(t *testing.T) {
+	t.Parallel()
+
+	content := "# This is a comment\nCFOO=cbar\n#CBAR=baz\n#CZOO=goo # a comment on a commented row\n" +
+		"CSPACED=\"with spaces\" # this is a comment\n" +
+		"CQUOTES=\"a value with a # character\" # this is a comment\n" +
+		`CQUOTESWITHQUOTE="a # & a quote \" inside quotes" # " this is a comment` + "\n" +
+		"CEMPTY= # comment with empty variable\nCEMPTY2=# comment with empty variable\n" +
+		"FOOO=foo# comment with no space\nBOOLEAN=yes # (yes, no)\n\nCNULL=\n\n## comment ##\n" +
+		"SINGLE='a # b' # c\n   # indented\nAFTER=1 # example=\"unterminated\n"
+
+	wantParsedDotEnv(t, content, map[string]string{
+		"CFOO": "cbar", "CSPACED": "with spaces", "CQUOTES": "a value with a # character",
+		"CQUOTESWITHQUOTE": `a # & a quote " inside quotes`, "CEMPTY": "", "CEMPTY2": "", "FOOO": "foo",
+		"BOOLEAN": "yes", "CNULL": "", "SINGLE": "a # b", "AFTER": "1",
+	})
+}
+
+func TestParseDotEnvAsPhpdotenvQuotesAndEscapes(t *testing.T) {
+	t.Parallel()
+
+	content := "QEQUALS=\"pgsql:host=localhost;dbname=test\"\nQNULL=\"\"\nQWHITESPACE = \"no space\"\n" +
+		`QESCAPED="a quote (\") or a backslash (\\)"` + "\n" +
+		`QSLASH="iiii\\n"` + "\n" + `SQSLASH='iiii\\n'` + "\n" +
+		`ND="a\nb\tc\fd\re\vf"` + "\n" + `NS='a\nb'` + "\n" + `UNQUOTED=\n\q` + "\n" +
+		`DOLLAR="\$5"` + "\n" + "SPVAR6=secret!@#\nSPVAR7='secret!@#'\nSPVAR8=\"secret!@#\"\n"
+
+	wantParsedDotEnv(t, content, map[string]string{
+		"QEQUALS": "pgsql:host=localhost;dbname=test", "QNULL": "", "QWHITESPACE": "no space",
+		"QESCAPED": `a quote (") or a backslash (\)`, "QSLASH": `iiii\n`, "SQSLASH": `iiii\\n`,
+		"ND": "a\nb\tc\fd\re\vf", "NS": `a\nb`, "UNQUOTED": `\n\q`, "DOLLAR": "$5",
+		"SPVAR6": "secret!@", "SPVAR7": "secret!@#", "SPVAR8": "secret!@#",
+	})
+}
+
+func TestParseDotEnvAsPhpdotenvExport(t *testing.T) {
+	t.Parallel()
+
+	content := "export\tEFOO=\"ebar\"\nexport EBAR = \"baz\"\nexport \"EDQUOTED\" = 123\n" +
+		"export 'ESQUOTED' = 456\nexport E=789\nexport    ENULL=\"\"\nexportFOO=xbar\n"
+
+	wantParsedDotEnv(t, content, map[string]string{
+		"EFOO": "ebar", "EBAR": "baz", "EDQUOTED": "123", "ESQUOTED": "456", "E": "789", "ENULL": "",
+		"exportFOO": "xbar",
+	})
+}
+
+func TestParseDotEnvAsPhpdotenvMultiline(t *testing.T) {
+	t.Parallel()
+
+	content := "TEST=\"test\n     test\\\"test\\\"\n     test\"\nHASH=\"one # data\ntwo\"\n" +
+		"CLOSED=\"one\n\" # close\nSPACED=\"one\r\n\"  \nB=2\n"
+
+	wantParsedDotEnv(t, content, map[string]string{
+		"TEST": "test\n     test\"test\"\n     test", "HASH": "one # data\ntwo",
+		"CLOSED": "one\n", "SPACED": "one\n", "B": "2",
+	})
+}
+
+func TestParseDotEnvAsPhpdotenvInterpolation(t *testing.T) {
+	t.Parallel()
+
+	content := "NVAR1=\"Hellō\"\nNVAR2=\"World!\"\nNVAR3=\"{$NVAR1} {$NVAR2}\"\n" +
+		"NVAR4=\"${NVAR1} ${NVAR2}\"\nNVAR5=\"$NVAR1 {NVAR2}\"\nN.VAR6=\"Special Value\"\n" +
+		"NVAR7=\"${N.VAR6}\"\nNVAR8=\"\"\nNVAR9=\"${NVAR8}\"\nNVAR10=\"${NVAR888}\"\n" +
+		"NVAR11=\"NVAR1\"\nNVAR12=\"${${NVAR11}}\"\nNVAR13='${${NVAR11}}'\n" +
+		"NVAR14='${NVAR1} ${NVAR2}'\nNVAR15=\"\\${NVAR1} \\${NVAR2}\"\nUNQUOTED=${NVAR2}x\n" +
+		"LATER=${DEFINED_BELOW}\nDEFINED_BELOW=1\n"
+
+	wantParsedDotEnv(t, content, map[string]string{
+		"NVAR1": "Hellō", "NVAR2": "World!", "NVAR3": "{$NVAR1} {$NVAR2}", "NVAR4": "Hellō World!",
+		"NVAR5": "$NVAR1 {NVAR2}", "N.VAR6": "Special Value", "NVAR7": "Special Value",
+		"NVAR8": "", "NVAR9": "", "NVAR10": "${NVAR888}", "NVAR11": "NVAR1", "NVAR12": "Hellō",
+		"NVAR13": "${${NVAR11}}", "NVAR14": "${NVAR1} ${NVAR2}", "NVAR15": "${NVAR1} ${NVAR2}",
+		"UNQUOTED": "World!x", "LATER": "${DEFINED_BELOW}", "DEFINED_BELOW": "1",
+	})
+}
+
+func TestParseDotEnvAsPhpdotenvBareNameUnsets(t *testing.T) {
+	t.Parallel()
+
+	content := "FOO=1\nFOO\nBAR=2\nBAR=3\n"
+
+	wantParsedDotEnv(t, content, map[string]string{"BAR": "3"})
+}
+
+func TestParseDotEnvAsPhpdotenvByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	content := "\xEF\xBB\xBF# c\nKEY=1\n"
+
+	wantParsedDotEnv(t, content, map[string]string{"KEY": "1"})
+	wantParsedDotEnv(t, "", map[string]string{})
+}
+
+func TestParseDotEnvRejectsWhatPhpdotenvRejects(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		content string
+		want    error
+	}{
+		{content: "FOO=bar baz\n", want: errDotEnvWhitespace},
+		{content: `FOO="a"b`, want: errDotEnvWhitespace},
+		{content: "A=1\n=\n", want: errDotEnvEquals},
+		{content: "FOO_ASD!=BAZ\n", want: errDotEnvName},
+		{content: "\xC3=1\n", want: errDotEnvName},
+		{content: `export "FOO="bar baz"`, want: errDotEnvName},
+		{content: "  NOEQ\n", want: errDotEnvName},
+		{content: `FOO="\q"`, want: errDotEnvEscape},
+		{content: "TEST='erert\n", want: errDotEnvQuote},
+		{content: "A=\"oops\nB=keep\n", want: errDotEnvQuote},
+		{content: `TEST="\`, want: errDotEnvQuote},
+	}
+
+	for _, testCase := range cases {
+		got, err := parseDotEnv([]byte(testCase.content))
+		if !errors.Is(err, testCase.want) {
+			t.Errorf("parseDotEnv(%q) = %q, %v; want %v", testCase.content, got, err, testCase.want)
+		}
+	}
+}
+
+func TestEnvStripsAnInlineComment(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	content := "CACHE_PREFIX= # none\nAPP_NAME=\"Acme # Shop\" # name\n"
+
+	err := os.WriteFile(filepath.Join(dir, DotEnv), []byte(content), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil})
+
+	if got, set := proj.LookupEnv("CACHE_PREFIX"); got != "" || !set {
+		t.Errorf("LookupEnv(CACHE_PREFIX) = %q, %v; want empty and set", got, set)
+	}
+
+	if got := proj.EnvOr("APP_NAME", ""); got != "Acme # Shop" {
+		t.Errorf("EnvOr(APP_NAME) = %q, want %q", got, "Acme # Shop")
 	}
 }

@@ -1444,10 +1444,13 @@ func (e *evaluator) unresolvedCall(name string) any {
 	return fmt.Sprintf("<%s(...)>", name)
 }
 
+// phpTrimChars are the characters trim strips by default.
+const phpTrimChars = " \t\n\r\x00\x0B"
+
 // phpTrim implements trim/rtrim/ltrim with PHP's default character set or an
 // explicit one (ranges like "a..z" aren't supported and are taken literally).
 func phpTrim(trimFn, str string, chars []any) string {
-	cut := " \t\n\r\x00\x0B"
+	cut := phpTrimChars
 	if len(chars) == 1 {
 		cut = phpString(chars[0])
 	}
@@ -1563,7 +1566,7 @@ func castEnv(raw string) any {
 	default:
 	}
 
-	if len(raw) >= phpQuotedMinLen && (raw[0] == '"' || raw[0] == '\'') && raw[len(raw)-1] == raw[0] {
+	if phpQuoted(raw, phpQuotedMinLen) {
 		return raw[1 : len(raw)-1]
 	}
 
@@ -1572,6 +1575,12 @@ func castEnv(raw string) any {
 
 // phpQuotedMinLen is the shortest quoted string: just the two quotes.
 const phpQuotedMinLen = 2
+
+// phpQuoted reports whether s is at least minLen bytes and opens and closes
+// with the same single or double quote.
+func phpQuoted(s string, minLen int) bool {
+	return len(s) >= minLen && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0]
+}
 
 // identString returns the value of an *ast.Identifier node.
 func identString(node ast.Vertex) string {
@@ -1605,17 +1614,12 @@ func nameString(node ast.Vertex) string {
 // unquotePHP strips quotes from a PHP string literal token and unescapes the
 // minimal set of escapes that appear in config files.
 func unquotePHP(lit string) string {
-	if len(lit) < phpQuotedMinLen {
-		return lit
-	}
-
-	quote := lit[0]
-	if (quote != '\'' && quote != '"') || lit[len(lit)-1] != quote {
+	if !phpQuoted(lit, phpQuotedMinLen) {
 		return lit
 	}
 
 	inner := lit[1 : len(lit)-1]
-	if quote == '\'' {
+	if lit[0] == '\'' {
 		inner = strings.ReplaceAll(inner, `\'`, `'`)
 		inner = strings.ReplaceAll(inner, `\\`, `\`)
 
