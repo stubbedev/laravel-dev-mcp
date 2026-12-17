@@ -38,31 +38,46 @@ var (
 	dotEnvVariable  = regexp.MustCompile(`\A\$\{([a-zA-Z0-9_.]+)\}`)
 )
 
-// parseDotEnv reads a dotenv file as Laravel loads it with phpdotenv 5: an
+// parseDotEnv reads a dotenv file's entries as phpdotenv 5 parses them: an
 // unquoted value ends at whitespace or #, a single-quoted one is literal, a
 // double-quoted one may span lines and takes \" \\ \$ \f \n \r \t \v escapes,
-// a name may be prefixed with export, a bare name unsets the variable, and
-// ${NAME} in an unquoted or double-quoted value is NAME's value set above it.
-// An entry phpdotenv rejects fails the whole file, as it fails Laravel's boot.
-func parseDotEnv(raw []byte) (map[string]string, error) {
-	out := map[string]string{}
+// and a name may be prefixed with export. An entry phpdotenv rejects fails
+// the whole file, as it fails Laravel's boot.
+func parseDotEnv(raw []byte) ([]dotEnvEntry, error) {
+	lines := dotEnvLines(strings.TrimPrefix(string(raw), utf8BOM))
+	entries := make([]dotEnvEntry, 0, len(lines))
 
-	for _, line := range dotEnvLines(strings.TrimPrefix(string(raw), utf8BOM)) {
+	for _, line := range lines {
 		entry, err := parseDotEnvEntry(line.text)
 		if err != nil {
 			return nil, fmt.Errorf("parse dotenv line %d: %w", line.number, err)
 		}
 
+		entries = append(entries, entry)
+	}
+
+	return entries, nil
+}
+
+// loadDotEnv is phpdotenv's Loader writing entries to Laravel's immutable
+// repository over the process environment: each entry sets or, as a bare
+// name, unsets its variable in order, and ${NAME} in an unquoted or
+// double-quoted value is NAME's process value, else its value set above.
+func loadDotEnv(entries []dotEnvEntry, process func(string) (string, bool)) map[string]string {
+	out := make(map[string]string, len(entries))
+	repository := environment{process: process, files: out}
+
+	for _, entry := range entries {
 		if entry.value == nil {
 			delete(out, entry.name)
 
 			continue
 		}
 
-		out[entry.name] = entry.value.resolve(out)
+		out[entry.name] = entry.value.resolve(repository)
 	}
 
-	return out, nil
+	return out
 }
 
 // dotEnvLine is the text of one entry and the line number it starts on.
@@ -218,10 +233,10 @@ type dotEnvValue struct {
 	vars  []int
 }
 
-// resolve is phpdotenv's Resolver over the variables set so far, env: from
-// the last variable to the first, a ${NAME} at its offset becomes NAME's
-// value, and stays as written when NAME is not set.
-func (value dotEnvValue) resolve(env map[string]string) string {
+// resolve is phpdotenv's Resolver over env: from the last variable to the
+// first, a ${NAME} at its offset becomes NAME's value, and stays as written
+// when NAME is not set.
+func (value dotEnvValue) resolve(env environment) string {
 	resolved := value.chars
 
 	for _, offset := range slices.Backward(value.vars) {
@@ -233,13 +248,13 @@ func (value dotEnvValue) resolve(env map[string]string) string {
 
 // resolveDotEnvVariable replaces the ${NAME} that text starts with by NAME's
 // value in env.
-func resolveDotEnvVariable(text string, env map[string]string) string {
+func resolveDotEnvVariable(text string, env environment) string {
 	match := dotEnvVariable.FindStringSubmatchIndex(text)
 	if match == nil {
 		return text
 	}
 
-	set, found := env[text[match[2]:match[3]]]
+	set, found := env.lookup(text[match[2]:match[3]])
 	if !found {
 		return text
 	}

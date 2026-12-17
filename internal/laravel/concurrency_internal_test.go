@@ -53,7 +53,7 @@ func TestNoCrossContamination(t *testing.T) {
 func checkOwnProject(t *testing.T, cache *Cache, root, wantName, wantPkg string) {
 	t.Helper()
 
-	proj := New(root, Options{EnvName: "", PHP: nil, Cache: cache})
+	proj := New(root, Options{EnvName: "", PHP: nil, Cache: cache, ProcessEnv: nil})
 
 	cv, err := proj.Config("app.name")
 	if err != nil || !cv.Found || cv.Value != wantName {

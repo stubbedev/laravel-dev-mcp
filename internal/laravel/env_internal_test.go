@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
-func TestEnvMapOverlay(t *testing.T) {
+func TestEnvFilesOverlay(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -25,12 +27,12 @@ func TestEnvMapOverlay(t *testing.T) {
 
 	cache := NewCache()
 
-	live := New(dir, Options{EnvName: "", PHP: nil, Cache: cache})
-	if got := live.EnvMap()["DB_DATABASE"]; got != "app" {
+	live := New(dir, Options{EnvName: "", PHP: nil, Cache: cache, ProcessEnv: nil})
+	if got := live.envFiles()["DB_DATABASE"]; got != "app" {
 		t.Fatalf("default DB_DATABASE = %q, want app", got)
 	}
 
-	env := New(dir, Options{EnvName: "testing", PHP: nil, Cache: cache}).EnvMap()
+	env := New(dir, Options{EnvName: "testing", PHP: nil, Cache: cache, ProcessEnv: nil}).envFiles()
 	if env["DB_DATABASE"] != "app_testing" {
 		t.Fatalf(".env.testing overlay: DB_DATABASE = %q", env["DB_DATABASE"])
 	}
@@ -60,7 +62,7 @@ func TestEnvAccessorsResolveAsEnvDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil})
+	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
 	cases := []struct {
 		key   string
@@ -105,7 +107,7 @@ func TestParseDotEnv(t *testing.T) {
 		"EMPTY=\n" +
 		"NOEQ\n"
 
-	env, err := parseDotEnv([]byte(content))
+	env, err := readDotEnv(content)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +134,7 @@ func TestParseDotEnvReadsPastALineOverOneMebibyte(t *testing.T) {
 
 	long := strings.Repeat("x", 2<<20)
 
-	env, err := parseDotEnv([]byte("FIRST=1\nCERT=\"" + long + "\"\nLAST='after'\n"))
+	env, err := readDotEnv("FIRST=1\nCERT=\"" + long + "\"\nLAST='after'\n")
 	if err != nil || env["FIRST"] != "1" || env["CERT"] != long || env["LAST"] != "after" {
 		t.Fatalf(
 			"parsed FIRST=%q, CERT of %d bytes, LAST=%q (%v); want every key",
@@ -144,11 +146,21 @@ func TestParseDotEnvReadsPastALineOverOneMebibyte(t *testing.T) {
 	}
 }
 
+// readDotEnv parses and loads content without a process environment.
+func readDotEnv(content string) (map[string]string, error) {
+	entries, err := parseDotEnv([]byte(content))
+	if err != nil {
+		return nil, err
+	}
+
+	return loadDotEnv(entries, noProcessEnv), nil
+}
+
 // wantParsedDotEnv fails t unless content parses to want.
 func wantParsedDotEnv(t *testing.T, content string, want map[string]string) {
 	t.Helper()
 
-	got, err := parseDotEnv([]byte(content))
+	got, err := readDotEnv(content)
 	if err != nil || !maps.Equal(got, want) {
 		t.Errorf("parseDotEnv(%q) = %q, %v; want %q", content, got, err, want)
 	}
@@ -270,7 +282,7 @@ func TestParseDotEnvRejectsWhatPhpdotenvRejects(t *testing.T) {
 	}
 
 	for _, testCase := range cases {
-		got, err := parseDotEnv([]byte(testCase.content))
+		got, err := readDotEnv(testCase.content)
 		if !errors.Is(err, testCase.want) {
 			t.Errorf("parseDotEnv(%q) = %q, %v; want %v", testCase.content, got, err, testCase.want)
 		}
@@ -289,7 +301,7 @@ func TestEnvStripsAnInlineComment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil})
+	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
 	if got, set := proj.LookupEnv("CACHE_PREFIX"); got != "" || !set {
 		t.Errorf("LookupEnv(CACHE_PREFIX) = %q, %v; want empty and set", got, set)
@@ -297,5 +309,56 @@ func TestEnvStripsAnInlineComment(t *testing.T) {
 
 	if got := proj.EnvOr("APP_NAME", ""); got != "Acme # Shop" {
 		t.Errorf("EnvOr(APP_NAME) = %q, want %q", got, "Acme # Shop")
+	}
+}
+
+func TestProcessEnvWinsOverTheEnvFilesEvenWhenEmpty(t *testing.T) {
+	t.Parallel()
+
+	const def = "default"
+
+	dir := t.TempDir()
+	testfs.Write(t, filepath.Join(dir, DotEnv),
+		"SERVER_PORT=8000\nBLANKED=file\nHOST=${PROC_HOST}:${SERVER_PORT}\nPROC_HOST=file\nFILE_ONLY=kept\n")
+	testfs.Mkdir(t, filepath.Join(dir, "config"))
+	testfs.Write(t, filepath.Join(dir, "config", "reverb.php"),
+		"<?php return ['port' => env('SERVER_PORT', 8080), 'blanked' => env('BLANKED', 'd')];\n")
+
+	process := map[string]string{"SERVER_PORT": "9000", "BLANKED": "", "PROC_HOST": "proc"}
+	proj := New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: func(key string) (string, bool) {
+		value, set := process[key]
+
+		return value, set
+	}})
+
+	cases := []struct {
+		key   string
+		value string
+		env   string
+	}{
+		{key: "SERVER_PORT", value: "9000", env: "9000"},
+		{key: "BLANKED", value: "", env: def},
+		{key: "HOST", value: "proc:9000", env: "proc:9000"},
+		{key: "FILE_ONLY", value: "kept", env: "kept"},
+	}
+
+	for _, want := range cases {
+		if got, set := proj.LookupEnv(want.key); got != want.value || !set {
+			t.Errorf("LookupEnv(%s) = %q, %v; want %q, set", want.key, got, set, want.value)
+		}
+
+		if got := proj.EnvOr(want.key, def); got != want.value {
+			t.Errorf("EnvOr(%s) = %q, want %q", want.key, got, want.value)
+		}
+
+		if got := proj.Env(want.key, def); got != want.env {
+			t.Errorf("Env(%s) = %q, want %q", want.key, got, want.env)
+		}
+	}
+
+	for key, want := range map[string]string{"reverb.port": "9000", "reverb.blanked": ""} {
+		if got, found := proj.LookupConfigString(key); got != want || !found {
+			t.Errorf("LookupConfigString(%s) = %q, %v; want %q, found", key, got, found, want)
+		}
 	}
 }

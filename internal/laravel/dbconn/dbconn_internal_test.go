@@ -19,7 +19,9 @@ func TestRedisTargetTakesEnvNullAsNoPassword(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 
-	target := RedisTarget(laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil}), "default")
+	proj := laravel.New(root, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
+
+	target := RedisTarget(proj, "default")
 	if target.Password != "" || target.Username != "" {
 		t.Errorf("credentials = %q, %q; want none, as env() gives null and ''", target.Username, target.Password)
 	}
@@ -72,7 +74,7 @@ func TestOpenCreatesMissingSQLiteFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	proj := laravel.New(dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil})
+	proj := laravel.New(dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
 	sqlDB, err := OpenPinged(t.Context(), proj, "")
 	if err != nil {

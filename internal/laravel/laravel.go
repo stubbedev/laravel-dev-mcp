@@ -54,6 +54,10 @@ type Options struct {
 	// Cache holds parsed project files across Projects; nil gives the
 	// Project a cache of its own.
 	Cache *Cache
+	// ProcessEnv reads the process environment, with the shape of
+	// os.LookupEnv. A variable it sets wins over the dotenv files, even when
+	// empty, as in Laravel's env(); nil reads no process environment.
+	ProcessEnv func(string) (string, bool)
 }
 
 // Project is a Laravel application root. It holds no parsed state itself:
@@ -62,10 +66,11 @@ type Options struct {
 // edited file is always re-read. A Project is immutable and safe for
 // concurrent use.
 type Project struct {
-	root    string
-	envName string
-	php     []string
-	cache   *Cache
+	root       string
+	envName    string
+	php        []string
+	cache      *Cache
+	processEnv func(string) (string, bool)
 }
 
 // New returns the Project for the app rooted at root.
@@ -80,8 +85,16 @@ func New(root string, opts Options) *Project {
 		cache = NewCache()
 	}
 
-	return &Project{root: root, envName: opts.EnvName, php: php, cache: cache}
+	processEnv := opts.ProcessEnv
+	if processEnv == nil {
+		processEnv = noProcessEnv
+	}
+
+	return &Project{root: root, envName: opts.EnvName, php: php, cache: cache, processEnv: processEnv}
 }
+
+// noProcessEnv is a process environment that sets nothing.
+func noProcessEnv(string) (string, bool) { return "", false }
 
 // ErrNoRoot reports that no directory up to the filesystem root holds an
 // artisan file.
@@ -128,12 +141,12 @@ func (p *Project) Path(rel ...string) string {
 	return filepath.Join(slices.Concat([]string{p.root}, rel)...)
 }
 
-// LookupEnv returns the variable key as Laravel's env() resolves it from the
-// project's environment, rendered by ScalarString, and whether it is set. An
-// empty value is set, and so is null, which renders empty, since env()
-// returns null rather than its default.
+// LookupEnv returns the variable key as Laravel's env() resolves it, the
+// process environment first, then the project's env files, rendered by
+// ScalarString, and whether it is set. An empty value is set, and so is null,
+// which renders empty, since env() returns null rather than its default.
 func (p *Project) LookupEnv(key string) (string, bool) {
-	value, found := lookupEnv(p.EnvMap(), key)
+	value, found := lookupEnv(p.environment(), key)
 
 	return ScalarString(value), found
 }
@@ -155,37 +168,16 @@ func (p *Project) Env(key, def string) string {
 	return cmp.Or(p.EnvOr(key, ""), def)
 }
 
-// EnvFile parses one dotenv file of the app (cached, read-only). A missing
+// EnvFile reads one dotenv file of the app as Laravel loads it, its ${NAME}
+// references resolved against the process environment first. A missing
 // file is an empty map, and so is one phpdotenv rejects.
 func (p *Project) EnvFile(name string) map[string]string {
-	env, err := loadCached(p.cache, p.Path(name), parseDotEnv)
+	entries, err := loadCached(p.cache, p.Path(name), parseDotEnv)
 	if err != nil {
 		return map[string]string{}
 	}
 
-	return env
-}
-
-// EnvMap returns the project's effective environment (cached, read-only). For
-// the live environment that is just .env. With an EnvName, .env.<name>
-// overlays .env and, for "testing", phpunit.xml's <env> entries overlay both,
-// mirroring how Laravel resolves config under tests. Only the project's own
-// files are consulted, never the process environment, so resolution stays
-// isolated per root.
-func (p *Project) EnvMap() map[string]string {
-	base := p.EnvFile(DotEnv)
-	if p.envName == "" {
-		return base
-	}
-
-	merged := maps.Clone(base)
-	maps.Copy(merged, p.EnvFile(EnvOverlay(p.envName)))
-
-	if p.envName == "testing" {
-		maps.Copy(merged, p.phpunitEnv())
-	}
-
-	return merged
+	return loadDotEnv(entries, p.processEnv)
 }
 
 // phpunitDoc is the slice of phpunit.xml that carries env overrides.
@@ -304,6 +296,49 @@ func (p *Project) PHPVersion(ctx context.Context) string {
 	}
 
 	return strings.TrimSpace(string(out))
+}
+
+// envFiles are the variables the project's own files set. For the live
+// environment that is just .env. With an EnvName, .env.<name> overlays .env
+// and, for "testing", phpunit.xml's <env> entries overlay both, mirroring how
+// Laravel resolves config under tests.
+func (p *Project) envFiles() map[string]string {
+	base := p.EnvFile(DotEnv)
+	if p.envName == "" {
+		return base
+	}
+
+	maps.Copy(base, p.EnvFile(EnvOverlay(p.envName)))
+
+	if p.envName == "testing" {
+		maps.Copy(base, p.phpunitEnv())
+	}
+
+	return base
+}
+
+// environment is what env() reads for the project: the process environment,
+// then its files.
+func (p *Project) environment() environment {
+	return environment{process: p.processEnv, files: p.envFiles()}
+}
+
+// environment is the variables Laravel's env() sees: a variable the process
+// sets wins over the dotenv files, even when empty.
+type environment struct {
+	process func(string) (string, bool)
+	files   map[string]string
+}
+
+// lookup is the variable key's raw value and whether it is set.
+func (env environment) lookup(key string) (string, bool) {
+	if value, set := env.process(key); set {
+		return value, true
+	}
+
+	value, set := env.files[key]
+
+	return value, set
 }
 
 // phpunitEnv reads the <php><env name=… value=…> overrides from phpunit.xml (or

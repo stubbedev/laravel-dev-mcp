@@ -75,7 +75,7 @@ func TestEvalLossyDetection(t *testing.T) {
 
 // testProject is a Project on dir's live environment with a fresh cache.
 func testProject(dir string) *Project {
-	return New(dir, Options{EnvName: "", PHP: nil, Cache: nil})
+	return New(dir, Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 }
 
 // Syntax past the parser's 8.1 grammar must mark the eval lossy so the config

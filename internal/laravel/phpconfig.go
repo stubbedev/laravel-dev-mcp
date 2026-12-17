@@ -148,15 +148,14 @@ type parsedFile struct {
 // unresolved call) was skipped, so the result is incomplete.
 type evaluator struct {
 	root  string
-	env   map[string]string
+	env   environment
 	lossy bool
 }
 
-// newEvaluator returns an evaluator over the project's current environment.
-// Only the project's own env files are consulted, never the process
-// environment, so env() calls can't leak another root's variables.
+// newEvaluator returns an evaluator over the project's current environment:
+// its process environment, then its own env files, never another root's.
 func (p *Project) newEvaluator() *evaluator {
-	return &evaluator{root: p.root, env: p.EnvMap(), lossy: false}
+	return &evaluator{root: p.root, env: p.environment(), lossy: false}
 }
 
 // parseFileAST parses any PHP file to its AST, cached by mtime/size (the lexing
@@ -1543,8 +1542,8 @@ func urlStringComponent(parsed *url.URL, component string) (string, bool) {
 
 // lookupEnv is env($key) over env: the variable cast as Laravel's Env::get
 // casts it, and whether it is set.
-func lookupEnv(env map[string]string, key string) (any, bool) {
-	raw, found := env[key]
+func lookupEnv(env environment, key string) (any, bool) {
+	raw, found := env.lookup(key)
 	if !found {
 		return nil, false
 	}

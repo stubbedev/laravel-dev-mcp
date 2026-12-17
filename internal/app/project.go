@@ -17,14 +17,17 @@ import (
 // the parsed-file caches, built once per process, and the server's
 // environment.
 type toolEnv struct {
-	cfg     Config
-	cache   *laravel.Cache
-	configs *devconfig.Cache
-	getenv  func(string) string
+	cfg        Config
+	cache      *laravel.Cache
+	configs    *devconfig.Cache
+	getenv     func(string) string
+	processEnv func(string) (string, bool)
 }
 
 func newToolEnv(cfg Config) toolEnv {
-	return toolEnv{cfg: cfg, cache: laravel.NewCache(), configs: devconfig.NewCache(), getenv: os.Getenv}
+	return toolEnv{
+		cfg: cfg, cache: laravel.NewCache(), configs: devconfig.NewCache(), getenv: os.Getenv, processEnv: os.LookupEnv,
+	}
 }
 
 type toolEnvKey struct{}
@@ -79,7 +82,9 @@ func (env toolEnv) project(root, envName string, configured devconfig.Command) (
 		return nil, fmt.Errorf("choose the PHP command: %w", err)
 	}
 
-	return laravel.New(root, laravel.Options{EnvName: envName, PHP: php, Cache: env.cache}), nil
+	return laravel.New(root, laravel.Options{
+		EnvName: envName, PHP: php, Cache: env.cache, ProcessEnv: env.processEnv,
+	}), nil
 }
 
 // resolveRoot picks the Laravel app root for the in-flight call from the MCP
