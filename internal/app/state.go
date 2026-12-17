@@ -68,6 +68,12 @@ const (
 	stateKeySample = "sample"
 	// stateKeySampleError is the result key for a failed job sample.
 	stateKeySampleError = "sample_error"
+	// stateKeyConnectionError is the result key for a queue connection that
+	// does not resolve.
+	stateKeyConnectionError = "connection_error"
+	// stateKeyScaling is the result key for how laraveld runs a queue
+	// connection's workers.
+	stateKeyScaling = "scaling"
 	// fileCacheExpiryLen is the length of the expiry timestamp that prefixes
 	// every FileStore entry.
 	fileCacheExpiryLen = 10
@@ -102,6 +108,7 @@ var (
 	errStateUnsafeName     = errors.New("unsafe")
 	errFailedNotInDatabase = errors.New("failed jobs are not stored in a database")
 	errFailedNoTable       = errors.New("names no failed jobs table")
+	errNoQueueSample       = errors.New("cannot list the waiting jobs of queue driver")
 )
 
 func state(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (toolResult, error) {
@@ -325,23 +332,42 @@ func fileCachePath(dir, key string) string {
 // ── queue ────────────────────────────────────────────────────────────────────
 
 func stateQueue(ctx context.Context, proj *laravel.Project, args map[string]any) (toolResult, error) {
-	conn := queue.ConnectionName(proj, argString(args, laravel.ConnectionKey))
-	driver := cmp.Or(queue.DriverOf(proj, conn), queue.Driver(conn))
-	out := map[string]any{laravel.ConnectionKey: conn, laravel.DriverKey: driver}
+	name := queue.ConnectionName(proj, argString(args, laravel.ConnectionKey))
+	out := map[string]any{laravel.ConnectionKey: name}
 
-	switch driver {
-	case queue.DriverDatabase, queue.DriverRedis:
-		maps.Copy(out, stateQueueJobs(ctx, proj, conn, argString(args, stateArgQueue)))
-	case queue.DriverSync:
-		out[keyNote] = "sync driver runs jobs inline; nothing is queued"
-	default:
-		// Other drivers (sqs, beanstalkd, …) have no live inspection; the
-		// failed jobs below still apply.
+	resolved, err := queue.Resolve(proj, name)
+	if err != nil {
+		out[stateKeyConnectionError] = err.Error()
+	} else {
+		for _, route := range resolved.Routes() {
+			maps.Copy(out, stateQueueRoute(ctx, proj, route, argString(args, stateArgQueue)))
+		}
 	}
 
 	maps.Copy(out, stateFailedJobs(ctx, proj))
 
 	return jsonResult(ctx, out), nil
+}
+
+// stateQueueRoute is the driver of route, how laraveld runs its workers and,
+// when laraveld reads its backlog, the depths and first waiting jobs of the
+// queues named in arg.
+func stateQueueRoute(ctx context.Context, proj *laravel.Project, route queue.Route, arg string) map[string]any {
+	out := map[string]any{
+		laravel.ConnectionKey: route.Connection,
+		laravel.DriverKey:     route.Driver,
+		stateKeyScaling:       route.Scaling,
+	}
+
+	switch route.Scaling {
+	case queue.ScalingNone:
+		out[keyNote] = "the " + string(route.Driver) + " driver " + route.Why() + "; nothing waits for a worker"
+	case queue.ScalingAuto:
+		maps.Copy(out, stateQueueJobs(ctx, proj, route.Connection, arg))
+	default:
+	}
+
+	return out
 }
 
 // stateFailedJobs is the count, up to stateFailedCountLimit, and the latest of
@@ -493,6 +519,23 @@ func queueDepths(
 	return probeDepths(ctx, probe, names)
 }
 
+// queueSampler reads the first waiting jobs of a connection's queues.
+type queueSampler func(
+	ctx context.Context,
+	proj *laravel.Project,
+	conn queue.Connection,
+	names []string,
+) ([]map[string]any, error)
+
+// queueSamplers is the sampler of every queue driver the state tool lists
+// waiting jobs of.
+//
+//nolint:gochecknoglobals // the driver table queueSample looks up
+var queueSamplers = map[queue.Driver]queueSampler{
+	queue.DriverRedis:    queueSampleRedis,
+	queue.DriverDatabase: queueSampleDatabase,
+}
+
 // queueSample is the first waiting jobs of the queues.
 func queueSample(
 	ctx context.Context,
@@ -500,11 +543,12 @@ func queueSample(
 	conn queue.Connection,
 	names []string,
 ) ([]map[string]any, error) {
-	if conn.Driver() == queue.DriverRedis {
-		return queueSampleRedis(ctx, proj, conn, names)
+	sample, ok := queueSamplers[conn.Driver()]
+	if !ok {
+		return nil, fmt.Errorf("%w %q", errNoQueueSample, conn.Driver())
 	}
 
-	return queueSampleDatabase(ctx, proj, conn, names)
+	return sample(ctx, proj, conn, names)
 }
 
 // queueSampleDatabase is the first jobs of a database queue's table.

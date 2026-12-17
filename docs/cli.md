@@ -164,7 +164,7 @@ Flags:
 
 Run queue:work workers per queue group, as many as the backlog needs and none while idle.
 
-With group names, run those groups of laraveld.yaml; without, all of its groups. With none configured, an app with laravel/horizon gets one group per supervisor of config/horizon.php merged over vendor/laravel/horizon/config/horizon.php (alone when the config is not published) for its environment, any other one group "default" on the connection's default queue.
+With group names, run those groups of laraveld.yaml; without, all of its groups. With none configured, an app with laravel/horizon gets one group per supervisor of config/horizon.php merged over vendor/laravel/horizon/config/horizon.php (alone when the config is not published) for its environment, any other one group "default" on the connection's default queue. A connection whose driver runs no worker (background, deferred, null, sync) has nothing to run: the command says why and exits 1.
 Every group setting is a flag too (--queues, --min, --max, --jobs-per-worker, --poll, --cooldown, --memory, --timeout, --tries, --sleep, --max-time); any of them defines one ad-hoc group "default" instead, the settings it does not give at their defaults.
 
 With the redis driver, a push to a watched queue starts the first worker at once and idle groups read their backlog every 30s, unless --no-wake or queue.wake is false.
@@ -339,7 +339,7 @@ laraveld -C ../shop stop
 
 ## laraveld up
 
-Run every part of the app's local stack at once, each as its own command would: serve; queue:\<group\> per queue group unless the queue connection is sync; ws when the app has a websocket server; each of processes in laraveld.yaml; and vite, the package.json dev script with the package manager of the lockfile, unless processes.vite replaces it.
+Run every part of the app's local stack at once, each as its own command would: serve; queue:\<group\> per queue group unless the queue connection's driver runs no worker (background, deferred, null, sync); ws when the app has a websocket server; each of processes in laraveld.yaml; and vite, the package.json dev script with the package manager of the lockfile, unless processes.vite replaces it.
 
 --only and --except take part names; queue selects every group. Every port is resolved before anything starts, and two parts on one port is an error. $PORT is the app's public port and sets serve's port only; ws listens on REVERB\_SERVER\_PORT, else 8080. Every part but serve runs without $PORT, so a process that reads it cannot bind serve's port. A part that gives up stays down until the next change while the others run.
 Output is prefixed with the part's name; with --json, lifecycle events are JSON lines on stdout and the parts' output goes to stderr.

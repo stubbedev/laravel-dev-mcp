@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/testfs"
@@ -23,7 +25,7 @@ const (
 	devTestRoot  = "/app"
 )
 
-var errDevTestSyncDriver = errors.New("sync driver")
+var errDevTestProbe = errors.New("probe down")
 
 func openDevSession(t *testing.T, dir string, parts ...rundir.Part) *rundir.Session {
 	t.Helper()
@@ -165,12 +167,15 @@ func TestQueueWorkersCheck(t *testing.T) {
 	unread := func(context.Context) (queueBacklog, error) {
 		t.Error("the backlog was read while a worker group runs")
 
-		return queueBacklog{connection: "", pending: 0}, nil
+		return queueBacklog{connection: "", pending: 0, idle: ""}, nil
 	}
 	backlog := func(pending int64, err error) backlogReader {
 		return func(context.Context) (queueBacklog, error) {
-			return queueBacklog{connection: "redis", pending: pending}, err
+			return queueBacklog{connection: "redis", pending: pending, idle: ""}, err
 		}
+	}
+	idle := func(context.Context) (queueBacklog, error) {
+		return queueBacklog{connection: "sync", pending: 0, idle: "the sync driver runs each job as it is pushed"}, nil
 	}
 
 	cases := []struct {
@@ -182,10 +187,11 @@ func TestQueueWorkersCheck(t *testing.T) {
 		{name: "a group runs", status: running, read: unread, want: statusOK},
 		{name: "jobs wait for no worker", status: stopped, read: backlog(3, nil), want: statusWarn},
 		{name: "nothing waits", status: stopped, read: backlog(0, nil), want: statusOK},
+		{name: "the driver needs no worker", status: stopped, read: idle, want: statusOK},
 		{
 			name:   "the queue is unreadable",
 			status: stopped,
-			read:   backlog(0, errDevTestSyncDriver),
+			read:   backlog(0, errDevTestProbe),
 			want:   statusSkip,
 		},
 	}
@@ -198,5 +204,18 @@ func TestQueueWorkersCheck(t *testing.T) {
 				t.Fatalf("check %+v, want status %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestProbeBacklogSaysWhyADriverNeedsNoWorker(t *testing.T) {
+	t.Parallel()
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		"config/queue.php": `<?php return ['default' => 'later', 'connections' => ['later' => ['driver' => 'deferred']]];`,
+	})
+
+	read, err := probeBacklog(proj, devconfig.Defaults().Queue)(t.Context())
+	if err != nil || !strings.Contains(read.idle, `"later" uses the deferred driver`) {
+		t.Fatalf("backlog %+v, %v; want why the deferred driver needs no worker", read, err)
 	}
 }

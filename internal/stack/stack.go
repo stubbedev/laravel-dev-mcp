@@ -71,7 +71,8 @@ type Part struct {
 }
 
 // Plan decides what runs for the app: serve always; one queue:<group> part
-// per queue group unless the queue connection is sync or unset; ws when the
+// per queue group unless the queue connection is unset or its driver runs
+// no worker, as queue.Resolve tells; ws when the
 // app has a websocket server; each of cfg.Processes; and vite, the
 // package.json dev script run with the package manager of the lockfile, unless
 // processes.vite replaces it. serve, queue and ws are reserved whatever the
@@ -80,8 +81,9 @@ type Part struct {
 // only keeps the parts it names, except drops
 // them; a name also selects the parts named <name>:<anything>, so queue
 // selects every group. A name that selects nothing wraps ErrUnknownPart.
-// When groups holds an error, Plan fails with it if the plan would run the
-// queue or only or except names a queue group. Plan reports every error it
+// When groups holds an error, or the queue connection does not resolve, Plan
+// fails with it if the plan would run the queue or only or except names a
+// queue group. Plan reports every error it
 // finds together, an unknown name also when detection failed, unless the
 // name could select the part detection failed on.
 func Plan(
@@ -173,7 +175,17 @@ func queueParts(project *laravel.Project, groups queue.DetectedGroups) ([]Part, 
 		return []Part{builtIn(QueueName, Queue)}, fmt.Errorf("%s: %w", QueueName, err)
 	}
 
-	if !queue.Queued(project, queue.ConnectionName(project, cfg.Connection)) {
+	name := queue.ConnectionName(project, cfg.Connection)
+	if name == "" {
+		return nil, nil
+	}
+
+	resolved, err := queue.Resolve(project, name)
+	if err != nil {
+		return []Part{builtIn(QueueName, Queue)}, fmt.Errorf("%s: %w", QueueName, err)
+	}
+
+	if len(resolved.Workers()) == 0 {
 		return nil, nil
 	}
 

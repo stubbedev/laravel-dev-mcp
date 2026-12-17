@@ -44,7 +44,7 @@ const (
 
 var (
 	errGroupsAndAdHoc = errors.New("group names and the ad-hoc group flags cannot be combined")
-	errNoConnection   = errors.New("no queue connection: " + queue.DefaultConnectionKey + " is empty")
+	errNothingToRun   = errors.New("nothing to run")
 )
 
 type queueFlags struct {
@@ -102,7 +102,8 @@ func newQueueCmd(env *Env) *cobra.Command {
 		"configured, an app with " + laravel.HorizonPackage + " gets one group per supervisor of " +
 		queue.HorizonConfigFile() + " merged over " + queue.HorizonPackageConfigFile() +
 		" (alone when the config is not published) for its environment, any other one group " + strconv.Quote(adHocGroup) +
-		" on the connection's default queue.\n" +
+		" on the connection's default queue. A connection whose driver runs no worker (" + noWorkerDrivers() +
+		") has nothing to run: the command says why and exits 1.\n" +
 		"Every group setting is a flag too (" + flagList(flags.adHoc) + "); any of them defines one ad-hoc group " +
 		strconv.Quote(adHocGroup) + " instead, the settings it does not give at their defaults.\n\n" +
 		"With the redis driver, a push to a watched queue starts the first worker at once and idle groups read " +
@@ -119,6 +120,17 @@ func newQueueCmd(env *Env) *cobra.Command {
 	flags.register(cmd.Flags())
 
 	return cmd
+}
+
+func noWorkerDrivers() string {
+	drivers := queue.NoWorkerDrivers()
+
+	names := make([]string, len(drivers))
+	for i, driver := range drivers {
+		names[i] = string(driver)
+	}
+
+	return strings.Join(names, ", ")
 }
 
 func newQueueFlags() *queueFlags {
@@ -261,15 +273,19 @@ func (f *queueFlags) adHocPointers() map[string]string {
 }
 
 func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (queuePlan, error) {
-	connName := queue.ConnectionName(app.project, cmp.Or(req.connection, cfg.Connection))
-	if connName == "" {
-		return queuePlan{}, errNoConnection
-	}
-
-	conn, err := queue.LoadConnection(app.project, connName)
+	resolved, err := queue.Resolve(
+		app.project,
+		queue.ConnectionName(app.project, cmp.Or(req.connection, cfg.Connection)),
+	)
 	if err != nil {
 		return queuePlan{}, fmt.Errorf("choose the queue connection: %w", err)
 	}
+
+	if idle := resolved.Idle(); idle != "" {
+		return queuePlan{}, fmt.Errorf("%w: %s", errNothingToRun, idle)
+	}
+
+	conn := resolved.Workers()[0]
 
 	groups := make([]queue.Group, len(req.groups))
 	for i, group := range req.groups {

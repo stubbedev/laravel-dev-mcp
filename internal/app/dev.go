@@ -35,9 +35,12 @@ type stoppedStack struct {
 	Start   string `json:"start"`
 }
 
+// queueBacklog is the jobs pending on an app's queue connection, or why no
+// job on it waits for a worker.
 type queueBacklog struct {
 	connection string
 	pending    int64
+	idle       string
 }
 
 type backlogReader func(ctx context.Context) (queueBacklog, error)
@@ -185,6 +188,10 @@ func queueWorkersCheck(ctx context.Context, status rundir.Status, backlog backlo
 		return doctorCheck{doctorCheckWorkers, statusSkip, err.Error()}
 	}
 
+	if read.idle != "" {
+		return doctorCheck{doctorCheckWorkers, statusOK, "no worker needed: " + read.idle}
+	}
+
 	if read.pending == 0 {
 		return doctorCheck{doctorCheckWorkers, statusOK, "no jobs pending on " + read.connection}
 	}
@@ -217,33 +224,46 @@ func queueGroups(cfg devconfig.Queue, conn queue.Connection) ([]queue.Group, err
 
 func probeBacklog(proj *laravel.Project, cfg devconfig.Queue) backlogReader {
 	return func(ctx context.Context) (queueBacklog, error) {
-		conn, err := queue.LoadConnection(proj, queue.ConnectionName(proj, cfg.Connection))
+		name := queue.ConnectionName(proj, cfg.Connection)
+
+		resolved, err := queue.Resolve(proj, name)
 		if err != nil {
-			return queueBacklog{}, fmt.Errorf("load the queue connection: %w", err)
+			return queueBacklog{}, fmt.Errorf("resolve the queue connection: %w", err)
 		}
 
-		groups, err := queueGroups(cfg, conn)
-		if err != nil {
-			return queueBacklog{}, err
-		}
+		backlog := queueBacklog{connection: name, pending: 0, idle: resolved.Idle()}
 
-		probe, err := queue.NewProbe(ctx, proj, conn)
-		if err != nil {
-			return queueBacklog{}, fmt.Errorf("open the queue probe: %w", err)
-		}
+		for _, conn := range resolved.Workers() {
+			pending, err := pendingOn(ctx, proj, cfg, conn)
+			if err != nil {
+				return queueBacklog{}, err
+			}
 
-		depths, err := probeDepths(ctx, probe, queue.QueuesOf(groups))
-
-		err = errors.Join(err, probe.Close())
-		if err != nil {
-			return queueBacklog{}, err
-		}
-
-		backlog := queueBacklog{connection: conn.Name(), pending: 0}
-		for _, depth := range depths {
-			backlog.pending += depth.Pending
+			backlog.pending += pending
 		}
 
 		return backlog, nil
 	}
+}
+
+// pendingOn is the jobs pending on the queues of cfg's groups on conn.
+func pendingOn(ctx context.Context, proj *laravel.Project, cfg devconfig.Queue, conn queue.Connection) (int64, error) {
+	groups, err := queueGroups(cfg, conn)
+	if err != nil {
+		return 0, err
+	}
+
+	probe, err := queue.NewProbe(ctx, proj, conn)
+	if err != nil {
+		return 0, fmt.Errorf("open the queue probe: %w", err)
+	}
+
+	depths, err := probeDepths(ctx, probe, queue.QueuesOf(groups))
+
+	err = errors.Join(err, probe.Close())
+	if err != nil {
+		return 0, err
+	}
+
+	return queue.TotalsOf(depths).Pending, nil
 }

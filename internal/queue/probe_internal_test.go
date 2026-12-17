@@ -245,20 +245,96 @@ func TestConnectionNameKeepsAnEmptyQueueDefault(t *testing.T) {
 	}
 }
 
-func TestLoadConnectionRejectsUnsupportedDriver(t *testing.T) {
+func TestResolveClassifiesTheFrameworkDrivers(t *testing.T) {
+	t.Parallel()
+
+	cases := map[Driver]Scaling{
+		DriverSync:       ScalingNone,
+		DriverNull:       ScalingNone,
+		DriverDeferred:   ScalingNone,
+		DriverBackground: ScalingNone,
+		DriverRedis:      ScalingAuto,
+		DriverDatabase:   ScalingAuto,
+	}
+
+	for driver, want := range cases {
+		wantResolved(t, driver, want)
+	}
+}
+
+func wantResolved(t *testing.T, driver Driver, want Scaling) {
+	t.Helper()
+
+	name := "app-" + string(driver)
+	p := newProject(t, `['connections' => ['`+name+`' => ['driver' => '`+string(driver)+`']]]`, `[]`)
+
+	resolved, err := Resolve(p, name)
+	if err != nil {
+		t.Fatalf("Resolve(%s): %v", name, err)
+	}
+
+	if got := resolved.Routes(); len(got) != 1 || got[0].Connection != name || got[0].Driver != driver ||
+		got[0].Scaling != want {
+		t.Errorf("Resolve(%s).Routes() = %+v, want one %s route", name, got, want)
+	}
+
+	wantIdle(t, resolved, driver, want != ScalingNone)
+}
+
+func wantIdle(t *testing.T, resolved Resolved, driver Driver, runs bool) {
+	t.Helper()
+
+	if got := len(resolved.Workers()) == 1; got != runs {
+		t.Errorf("%s runs workers = %v, want %v", driver, got, runs)
+	}
+
+	idle := resolved.Idle()
+	if runs && idle != "" || !runs && !strings.Contains(idle, string(driver)) {
+		t.Errorf("%s: Idle() = %q, want the driver named exactly when no worker runs", driver, idle)
+	}
+}
+
+func TestResolveReadsTheNullConnectionWithoutConfig(t *testing.T) {
+	t.Parallel()
+
+	resolved, err := Resolve(newProject(t, `[]`, `[]`), nullConnection)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if routes := resolved.Routes(); len(routes) != 1 || routes[0].Driver != DriverNull || len(resolved.Workers()) != 0 {
+		t.Fatalf("Resolve(null) = %+v, want the null driver and no workers", resolved)
+	}
+}
+
+func TestResolveRejectsAnUnconfiguredConnection(t *testing.T) {
+	t.Parallel()
+
+	_, err := Resolve(newProject(t, `['connections' => []]`, `[]`), testRedisConn)
+	if !errors.Is(err, errNotConfigured) || !strings.Contains(err.Error(), connectionsKey+testRedisConn) {
+		t.Fatalf("Resolve(unconfigured) = %v, want errNotConfigured naming the missing key", err)
+	}
+}
+
+func TestLoadConnectionRejectsAConnectionWithoutWorkers(t *testing.T) {
+	t.Parallel()
+
+	p := newProject(t, `['connections' => ['inline' => ['driver' => 'sync']]]`, `[]`)
+
+	_, err := LoadConnection(p, "inline")
+	if !errors.Is(err, errNoWorkers) || !strings.Contains(err.Error(), string(DriverSync)) {
+		t.Fatalf("LoadConnection(inline) = %v, want errNoWorkers naming the sync driver", err)
+	}
+}
+
+func TestResolveRejectsAnUnprobedDriver(t *testing.T) {
 	t.Parallel()
 
 	p := newProject(t, `['connections' => ['sqs' => ['driver' => 'sqs']]]`, `[]`)
 
-	_, err := LoadConnection(p, "sqs")
-	if !errors.Is(err, errUnsupportedDriver) {
-		t.Fatalf("LoadConnection(sqs) = %v, want errUnsupportedDriver", err)
-	}
-
-	for _, name := range []string{`"sqs"`, string(DriverRedis), string(DriverDatabase)} {
-		if !strings.Contains(err.Error(), name) {
-			t.Errorf("error %q does not name %s", err, name)
-		}
+	_, err := Resolve(p, "sqs")
+	if !errors.Is(err, errNoProbe) || !strings.Contains(err.Error(), `"sqs"`) {
+		t.Fatalf("Resolve(sqs) = %v, want errNoProbe naming the driver", err)
 	}
 }
 

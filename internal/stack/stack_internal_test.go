@@ -22,6 +22,10 @@ const (
 	reverbLock    = `{"packages": [{"name": "laravel/reverb", "version": "v1.4.0"}], "packages-dev": []}`
 	redisQueue    = `<?php return ['default' => 'redis', 'connections' => ['redis' => ['driver' => 'redis']]];`
 	syncQueue     = `<?php return ['default' => 'sync', 'connections' => ['sync' => ['driver' => 'sync']]];`
+	nullQueue     = `<?php return ['default' => 'null', 'connections' => []];`
+	deferredQueue = `<?php return ['default' => 'later', 'connections' => ['later' => ['driver' => 'deferred']]];`
+	forkedQueue   = `<?php return ['default' => 'forked', 'connections' => ['forked' => ['driver' => 'background']]];`
+	missingQueue  = `<?php return ['default' => 'redis', 'connections' => []];`
 	devPackage    = `{"scripts": {"dev": "vite", "build": "vite build"}}`
 	buildPackage  = `{"scripts": {"build": "vite build"}}`
 	testPartsList = "serve, queue:bulk, queue:mail, ws, horizon, vite"
@@ -94,6 +98,9 @@ func planCases() []planCase {
 		detected("redis queue without groups", laraveltest.Files{queueConfig: redisQueue}, defaults,
 			ServeName, QueuePartName(devconfig.DefaultGroupName)),
 		detected("sync queue", laraveltest.Files{queueConfig: syncQueue}, withGroups(mailGroup), ServeName),
+		detected("null queue", laraveltest.Files{queueConfig: nullQueue}, withGroups(mailGroup), ServeName),
+		detected("deferred queue", laraveltest.Files{queueConfig: deferredQueue}, withGroups(mailGroup), ServeName),
+		detected("background queue", laraveltest.Files{queueConfig: forkedQueue}, withGroups(mailGroup), ServeName),
 		detected("dev script", laraveltest.Files{packageJSON: devPackage}, defaults, ServeName, ViteName),
 		detected("no dev script", laraveltest.Files{packageJSON: buildPackage}, defaults, ServeName),
 		detected("processes.vite replaces the dev script", laraveltest.Files{packageJSON: devPackage},
@@ -335,6 +342,22 @@ func TestPlanReportsEveryIndependentError(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPlanFailsOnAnUnconfiguredQueueConnectionOnlyWhenItRunsTheQueue(t *testing.T) {
+	t.Parallel()
+
+	files := laraveltest.Files{queueConfig: missingQueue}
+
+	_, err := planApp(t, files, devconfig.Defaults(), nil, nil)
+	if err == nil || !strings.Contains(err.Error(), `queue connection "redis" is not configured`) {
+		t.Fatalf("Plan = %v, want the unconfigured connection reported", err)
+	}
+
+	parts, err := planApp(t, files, devconfig.Defaults(), nil, []string{QueueName})
+	if err != nil || !slices.Equal(Names(parts), []string{ServeName}) {
+		t.Fatalf("Plan except queue = %q, %v; want serve alone", Names(parts), err)
 	}
 }
 

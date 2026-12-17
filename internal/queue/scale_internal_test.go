@@ -25,9 +25,9 @@ const (
 var errProbeDown = errors.New("probe down")
 
 func testConnection(driver Driver) Connection {
-	spec, ok := specOf(driver)
+	spec, ok := kindOf(driver).(driverSpec)
 	if !ok {
-		panic("unsupported test driver " + driver)
+		panic("no workers run on test driver " + driver)
 	}
 
 	return Connection{

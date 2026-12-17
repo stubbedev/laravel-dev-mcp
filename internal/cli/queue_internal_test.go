@@ -167,6 +167,22 @@ func TestQueueReportsAProbeErrorOnce(t *testing.T) {
 	}
 }
 
+func TestQueueSaysWhyItHasNothingToRun(t *testing.T) {
+	t.Parallel()
+
+	root := watchedApp(t)
+	testfs.Mkdir(t, filepath.Join(root, "config"))
+	testfs.Write(t, filepath.Join(root, "config", "queue.php"),
+		`<?php return ['default' => 'later', 'connections' => ['later' => ['driver' => 'deferred']]];`)
+
+	got := runFake(t, "-C", root, queueName)
+	if got.exit != exitFailure ||
+		!strings.Contains(got.stderr, errNothingToRun.Error()+`: queue connection "later" uses `+
+			`the deferred driver, which runs each job after the response is sent`) {
+		t.Fatalf("exit = %d, stderr = %s; want %d and why nothing runs", got.exit, got.stderr, exitFailure)
+	}
+}
+
 func TestQueueUnknownGroupIsNotFound(t *testing.T) {
 	t.Parallel()
 

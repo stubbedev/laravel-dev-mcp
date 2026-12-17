@@ -150,6 +150,13 @@ and `max`, scaled down only after `cooldown` polls below the current size. The
 backlog is read from the queue's store directly; the `redis` and `database`
 drivers are supported.
 
+**Some drivers need no worker.** `sync` runs each job as it is pushed, `null`
+discards it, `deferred` runs it after the response is sent and `background` in
+a PHP process started after the response. On such a connection (or one named
+`null`, which Laravel resolves to the `null` driver without config) `up` plans
+no queue part, `queue` exits 1 saying why, and doctor's backlog check reports
+that no worker is needed.
+
 Without group names it runs every group of `laraveld.yaml`, or one group
 `default` on the connection's default queue. Every group setting is a flag
 too, its key with `-` for `_` (`--queues`, `--jobs-per-worker`, `--max-time`,
@@ -255,7 +262,8 @@ laraveld run --watch app --watch config -- php artisan app:consume-events
 Runs every part of the stack at once, each as its own command would:
 
 - `serve`;
-- `queue:<group>` per queue group, unless the queue connection is `sync`;
+- `queue:<group>` per queue group, unless the queue connection is unset or its
+  driver runs no worker (`sync`, `null`, `deferred`, `background`);
 - `ws` when the app has a websocket server;
 - each entry of `processes` in `laraveld.yaml`;
 - `vite`: the `package.json` `dev` script with the package manager of the

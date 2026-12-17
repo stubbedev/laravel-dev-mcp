@@ -158,11 +158,16 @@ func insertFailedJobs(t *testing.T, sqlDB *sql.DB, table string, uuids ...string
 }
 
 type stateQueueResult struct {
-	Failed       int              `json:"failed"`
-	FailedCapped bool             `json:"failed_capped"`
-	FailedSample []map[string]any `json:"failed_sample"`
-	FailedError  string           `json:"failed_error"`
-	Sample       []map[string]any `json:"sample"`
+	Driver          queue.Driver     `json:"driver"`
+	Scaling         queue.Scaling    `json:"scaling"`
+	Note            string           `json:"note"`
+	ConnectionError string           `json:"connection_error"`
+	Queues          []queue.Depth    `json:"queues"`
+	Failed          int              `json:"failed"`
+	FailedCapped    bool             `json:"failed_capped"`
+	FailedSample    []map[string]any `json:"failed_sample"`
+	FailedError     string           `json:"failed_error"`
+	Sample          []map[string]any `json:"sample"`
 }
 
 func runStateQueue(t *testing.T, proj *laravel.Project, connection string) stateQueueResult {
@@ -184,6 +189,39 @@ func runStateQueue(t *testing.T, proj *laravel.Project, connection string) state
 	}
 
 	return out
+}
+
+func TestStateQueueSaysWhyNoWorkerRuns(t *testing.T) {
+	t.Parallel()
+
+	proj := laraveltest.Project(t, laraveltest.Files{
+		testConfigFile("queue"): `<?php return ['connections' => ['forked' => ['driver' => 'background']]];`,
+	})
+
+	cases := map[string]queue.Driver{"forked": queue.DriverBackground, "null": queue.DriverNull}
+	for connection, driver := range cases {
+		out := runStateQueue(t, proj, connection)
+		if out.Driver != driver || out.Scaling != queue.ScalingNone || !strings.Contains(out.Note, string(driver)) ||
+			out.Queues != nil {
+			t.Errorf(
+				"state queue %s = %+v, want the %s driver, no workers, a note and no depths",
+				connection,
+				out,
+				driver,
+			)
+		}
+	}
+}
+
+func TestStateQueueReportsAnUnconfiguredConnection(t *testing.T) {
+	t.Parallel()
+
+	proj := laraveltest.Project(t, laraveltest.Files{testConfigFile("queue"): `<?php return ['connections' => []];`})
+
+	out := runStateQueue(t, proj, "redis")
+	if !strings.Contains(out.ConnectionError, "not configured") || out.Driver != "" {
+		t.Fatalf("state queue = %+v, want the unconfigured connection reported", out)
+	}
 }
 
 func sampleColumn(rows []map[string]any, col string) []any {
