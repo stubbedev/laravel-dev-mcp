@@ -2,7 +2,9 @@ package resp
 
 // The Redis commands the project sends.
 const (
+	CommandAsking        = "ASKING"
 	CommandAuth          = "AUTH"
+	CommandCluster       = "CLUSTER"
 	CommandConfig        = "CONFIG"
 	CommandDBSize        = "DBSIZE"
 	CommandExec          = "EXEC"
@@ -25,6 +27,18 @@ const (
 const (
 	ConfigGet = "GET"
 	ConfigSet = "SET"
+)
+
+// ClusterSlots is the subcommand of CommandCluster that maps each range of
+// hash slots to the nodes that serve it.
+const ClusterSlots = "SLOTS"
+
+// The kinds of the error replies with which a cluster node sends a command
+// to another node: RedirectMoved for a slot that node now owns, RedirectAsk
+// for a key of a slot being migrated to it, to be sent after CommandAsking.
+const (
+	RedirectMoved = "MOVED"
+	RedirectAsk   = "ASK"
 )
 
 // The option words of the commands the project sends: ArgMatch and ArgCount

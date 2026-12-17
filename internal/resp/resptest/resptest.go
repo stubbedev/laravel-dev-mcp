@@ -37,6 +37,8 @@ type Server struct {
 	config     map[string]string
 	refuseSet  bool
 	roundTrips int
+	cluster    *clusterState
+	node       int
 }
 
 // database is one numbered keyspace of the server.
@@ -60,6 +62,7 @@ type command struct {
 	handle  handler
 	minArgs int
 	maxArgs int
+	keyed   bool
 }
 
 const (
@@ -70,15 +73,16 @@ const (
 	replyWrongType = "-WRONGTYPE Operation against a key holding the wrong kind of value" + crlf
 	// databases is how many databases the server has, numbered from 0, as
 	// Redis's default databases setting.
-	databases    = 16
-	keyArg       = 1
-	keyValueArgs = 2
-	keyRangeArgs = 3
-	limitArgs    = 3
-	replyNoPerm  = "-NOPERM this user has no permissions to run the 'config|set' command" + crlf
-	exclusivePre = "("
-	syntaxError  = "syntax error"
-	dbOutOfRange = "DB index is out of range"
+	databases      = 16
+	keyArg         = 1
+	keyValueArgs   = 2
+	keyRangeArgs   = 3
+	limitArgs      = 3
+	replyExecAbort = "-EXECABORT Transaction discarded because of previous errors." + crlf
+	replyNoPerm    = "-NOPERM this user has no permissions to run the 'config|set' command" + crlf
+	exclusivePre   = "("
+	syntaxError    = "syntax error"
+	dbOutOfRange   = "DB index is out of range"
 	// allClasses are the classes resp.EventsAllClasses stands for, and
 	// classOrder and keyOrder every flag of resp.NotifyKeyspaceEvents, in
 	// the order Redis spells them.
@@ -99,28 +103,41 @@ func commands() map[string]command {
 		resp.CommandPing:          exactly(0, func(*database, []string) string { return "+PONG" + crlf }),
 		resp.CommandAuth:          atLeast(keyArg, ok),
 		resp.CommandSelect:        exactly(keyArg, ok),
-		resp.CommandSet:           exactly(keyValueArgs, (*database).setCmd),
-		resp.CommandGet:           exactly(keyArg, (*database).getCmd),
+		resp.CommandSet:           keyed(exactly(keyValueArgs, (*database).setCmd)),
+		resp.CommandGet:           keyed(exactly(keyArg, (*database).getCmd)),
 		resp.CommandDBSize:        exactly(0, (*database).dbsize),
-		resp.CommandLLen:          exactly(keyArg, (*database).llen),
-		resp.CommandLRange:        exactly(keyRangeArgs, (*database).lrange),
-		resp.CommandZCard:         exactly(keyArg, (*database).zcard),
-		resp.CommandZCount:        exactly(keyRangeArgs, (*database).zcount),
+		resp.CommandLLen:          keyed(exactly(keyArg, (*database).llen)),
+		resp.CommandLRange:        keyed(exactly(keyRangeArgs, (*database).lrange)),
+		resp.CommandZCard:         keyed(exactly(keyArg, (*database).zcard)),
+		resp.CommandZCount:        keyed(exactly(keyRangeArgs, (*database).zcount)),
 		resp.CommandConfig:        atLeast(1, (*database).configCmd),
-		resp.CommandZRangeByScore: atLeast(keyRangeArgs, (*database).zrangebyscore),
+		resp.CommandZRangeByScore: keyed(atLeast(keyRangeArgs, (*database).zrangebyscore)),
+		resp.CommandCluster:       exactly(1, (*database).clusterCmd),
 	}
 }
 
 func exactly(args int, handle handler) command {
-	return command{handle: handle, minArgs: args, maxArgs: args}
+	return command{handle: handle, minArgs: args, maxArgs: args, keyed: false}
 }
 
 func atLeast(args int, handle handler) command {
-	return command{handle: handle, minArgs: args, maxArgs: math.MaxInt}
+	return command{handle: handle, minArgs: args, maxArgs: math.MaxInt, keyed: false}
+}
+
+func keyed(cmd command) command {
+	cmd.keyed = true
+
+	return cmd
 }
 
 // Start runs a server until the test ends.
 func Start(tb testing.TB) *Server {
+	tb.Helper()
+
+	return startNode(tb, nil, 0)
+}
+
+func startNode(tb testing.TB, cluster *clusterState, node int) *Server {
 	tb.Helper()
 
 	listener := testnet.ListenEphemeral(tb)
@@ -135,6 +152,8 @@ func Start(tb testing.TB) *Server {
 		config:     map[string]string{resp.NotifyKeyspaceEvents: ""},
 		refuseSet:  false,
 		roundTrips: 0,
+		cluster:    cluster,
+		node:       node,
 	}
 
 	for index := range srv.dbs {
@@ -407,7 +426,7 @@ func (s *Server) serve(conn net.Conn) {
 
 	reader := bufio.NewReader(conn)
 	writer := bufio.NewWriter(conn)
-	client := &client{conn: conn, writer: writer, db: 0, multi: false, queued: nil}
+	client := &client{conn: conn, writer: writer, db: 0, multi: false, queued: nil, aborted: false, asking: false}
 
 	for {
 		args, err := readCommand(reader)
@@ -431,36 +450,60 @@ func (s *Server) serve(conn net.Conn) {
 }
 
 // client is one connection's state between its commands.
+// client is one connection's state between its commands: aborted is a
+// transaction a command of which was redirected, and asking a command that
+// follows ASKING.
 type client struct {
-	conn   net.Conn
-	writer *bufio.Writer
-	db     int
-	multi  bool
-	queued [][]string
+	conn    net.Conn
+	writer  *bufio.Writer
+	db      int
+	multi   bool
+	queued  [][]string
+	aborted bool
+	asking  bool
 }
 
 // answer writes the reply to args, and reports whether the reply waits for
 // the end of the round trip to be flushed.
 func (s *Server) answer(client *client, args []string) bool {
-	switch name := strings.ToUpper(args[0]); {
-	case name == resp.CommandMulti:
-		client.multi, client.queued = true, nil
+	name := strings.ToUpper(args[0])
+	asking := client.asking
+	client.asking = name == resp.CommandAsking
+
+	switch name {
+	case resp.CommandMulti:
+		client.multi, client.queued, client.aborted = true, nil, false
 		_, _ = client.writer.WriteString(replyOK)
-	case name == resp.CommandExec:
+	case resp.CommandExec:
 		_, _ = client.writer.WriteString(s.exec(client))
-		client.multi, client.queued = false, nil
-	case name == resp.CommandPSubscribe:
+		client.multi, client.queued, client.aborted = false, nil, false
+	case resp.CommandAsking:
+		_, _ = client.writer.WriteString(replyOK)
+	case resp.CommandPSubscribe:
 		s.psubscribe(client, args[1:])
 
 		return false
-	case client.multi:
-		client.queued = append(client.queued, args)
-		_, _ = client.writer.WriteString(replyQueued)
 	default:
-		_, _ = client.writer.WriteString(s.run(client, args))
+		_, _ = client.writer.WriteString(s.command(client, args, asking))
 	}
 
 	return true
+}
+
+func (s *Server) command(client *client, args []string, asking bool) string {
+	if moved := s.redirect(args, asking); moved != "" {
+		client.aborted = client.aborted || client.multi
+
+		return moved
+	}
+
+	if client.multi {
+		client.queued = append(client.queued, args)
+
+		return replyQueued
+	}
+
+	return s.run(client, args)
 }
 
 func (s *Server) psubscribe(client *client, patterns []string) {
@@ -477,6 +520,10 @@ func (s *Server) psubscribe(client *client, patterns []string) {
 }
 
 func (s *Server) exec(client *client) string {
+	if client.aborted {
+		return replyExecAbort
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
