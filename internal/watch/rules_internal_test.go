@@ -53,7 +53,7 @@ func TestLaravelDefaultsRules(t *testing.T) {
 		appDir:            true,
 		"app/Models":      true,
 		"resources":       true,
-		"resources/views": true,
+		viewsDir:          true,
 		"resources/js":    false,
 		"bootstrap/cache": false,
 		"vendor":          false,
@@ -72,24 +72,31 @@ func TestStartRejectsInvalidOptions(t *testing.T) {
 
 	root := t.TempDir()
 	file := writeFile(t, root, "file")
-	include := func(paths ...string) Options { return Options{Root: root, Include: paths, Exclude: nil, Debounce: 0} }
+	include := func(paths ...string) Options {
+		return Options{Root: root, Include: paths, Exclude: nil, Debounce: 0, Notify: unexpectedNotice(t)}
+	}
 
 	cases := []struct {
 		name string
 		opts Options
 		want error
 	}{
-		{name: "no root", opts: appOptions("", 0), want: errNoRoot},
-		{name: "missing root", opts: appOptions(filepath.Join(root, "missing"), 0), want: fs.ErrNotExist},
-		{name: "root is a file", opts: appOptions(file, 0), want: errRootNotDir},
+		{name: "no root", opts: appOptions(t, "", 0), want: errNoRoot},
+		{name: "missing root", opts: appOptions(t, filepath.Join(root, "missing"), 0), want: fs.ErrNotExist},
+		{name: "root is a file", opts: appOptions(t, file, 0), want: errRootNotDir},
 		{name: "no include", opts: include(), want: errNoInclude},
 		{name: "empty include", opts: include(""), want: errEmptyPath},
 		{name: "absolute include", opts: include("/app"), want: errAbsolutePath},
 		{name: "root include", opts: include("."), want: errOutsideRoot},
 		{name: "escaping include", opts: include("../app"), want: errOutsideRoot},
-		{name: "bare star", opts: appOptions(root, 0, "*"), want: errSuffixPattern},
-		{name: "star path", opts: appOptions(root, 0, "*a/b"), want: errSuffixPattern},
-		{name: "negative debounce", opts: appOptions(root, -time.Second), want: errNegativeDebounce},
+		{name: "bare star", opts: appOptions(t, root, 0, "*"), want: errSuffixPattern},
+		{name: "star path", opts: appOptions(t, root, 0, "*a/b"), want: errSuffixPattern},
+		{name: "negative debounce", opts: appOptions(t, root, -time.Second), want: errNegativeDebounce},
+		{
+			name: "no notify",
+			opts: Options{Root: root, Include: []string{appDir}, Exclude: nil, Debounce: 0, Notify: nil},
+			want: errNoNotify,
+		},
 	}
 
 	for _, test := range cases {

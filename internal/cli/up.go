@@ -252,7 +252,7 @@ func runStack(ctx context.Context, env *Env, app loadedApp, dev *devSession, pla
 	if slices.ContainsFunc(parts, func(part stack.Part) bool { return part.Watch }) {
 		var err error
 
-		changes, err = app.watching().start(ctx, app.root)
+		changes, err = app.watching().start(ctx, app.root, lifecycle)
 		if err != nil {
 			return errors.Join(err, outputs.close())
 		}

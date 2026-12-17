@@ -199,12 +199,13 @@ func runPart(ctx context.Context, env *Env, run partRun) error {
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
 
-			changes, err := run.watching.start(ctx, run.root)
+			base := env.Output()
+
+			changes, err := run.watching.start(ctx, run.root, base)
 			if err != nil {
 				return err
 			}
 
-			base := env.Output()
 			outputs := dev.partOutputs(func(string) Output { return base })
 
 			return run.part.run(ctx, outputs, stack.Feed{Changes: changes, Restarts: dev.restarts})
@@ -238,7 +239,7 @@ func (w *watchSwitch) of(app loadedApp) watchSet {
 	return app.watching()
 }
 
-func (w watchSet) start(ctx context.Context, root string) (<-chan watch.Batch, error) {
+func (w watchSet) start(ctx context.Context, root string, out Output) (<-chan watch.Batch, error) {
 	if w.include == nil {
 		return nil, nil //nolint:nilnil // a nil channel is the feed of a part that does not watch, as stack.Feed documents
 	}
@@ -248,6 +249,7 @@ func (w watchSet) start(ctx context.Context, root string) (<-chan watch.Batch, e
 		Include:  w.include,
 		Exclude:  w.exclude,
 		Debounce: watch.LaravelDefaults.Debounce,
+		Notify:   func(notice watch.Notice) { out.Statusf("%s", notice) },
 	})
 	if err != nil {
 		return nil, fmt.Errorf("watch %s: %w", root, err)

@@ -18,6 +18,7 @@ const (
 	testDebounce = 50 * time.Millisecond
 	burstSize    = 500
 	appDir       = "app"
+	viewsDir     = "resources/views"
 	firstFile    = "app/a.php"
 )
 
@@ -49,8 +50,22 @@ func startWatcher(t *testing.T, opts Options) *watcher {
 	return started
 }
 
-func appOptions(root string, debounce time.Duration, exclude ...string) Options {
-	return Options{Root: root, Include: []string{appDir}, Exclude: exclude, Debounce: debounce}
+func unexpectedNotice(t *testing.T) func(Notice) {
+	t.Helper()
+
+	return func(notice Notice) { t.Errorf("unexpected notice: %s", notice) }
+}
+
+func appOptions(t *testing.T, root string, debounce time.Duration, exclude ...string) Options {
+	t.Helper()
+
+	return Options{
+		Root:     root,
+		Include:  []string{appDir},
+		Exclude:  exclude,
+		Debounce: debounce,
+		Notify:   unexpectedNotice(t),
+	}
 }
 
 func receive(t *testing.T, batches <-chan Batch) Batch {
@@ -105,7 +120,7 @@ func TestFileLifecycleIsReported(t *testing.T) {
 
 	root := t.TempDir()
 	mkdir(t, root, appDir)
-	watched := startWatcher(t, appOptions(root, testDebounce))
+	watched := startWatcher(t, appOptions(t, root, testDebounce))
 
 	original := filepath.Join(root, filepath.FromSlash(firstFile))
 	renamed := filepath.Join(root, appDir, "b.php")
@@ -150,7 +165,7 @@ func TestBurstIsOneBatch(t *testing.T) {
 
 	root := t.TempDir()
 	mkdir(t, root, appDir)
-	watched := startWatcher(t, appOptions(root, debounce))
+	watched := startWatcher(t, appOptions(t, root, debounce))
 
 	want := make([]string, 0, burstSize)
 	for i := range burstSize {
@@ -173,7 +188,7 @@ func TestNewDirectoriesAreWatchedAndExcludesAreNot(t *testing.T) {
 	root := t.TempDir()
 	mkdir(t, root, "app/cache/sub")
 	excluded := filepath.Join(root, appDir, "cache")
-	watched := startWatcher(t, appOptions(root, testDebounce, "app/cache", "*.log"))
+	watched := startWatcher(t, appOptions(t, root, testDebounce, "app/cache", "*.log"))
 
 	if got := watchesUnder(watched, excluded); len(got) != 0 {
 		t.Fatalf("excluded directory holds watches at start: %q", got)
@@ -208,7 +223,7 @@ func TestRemovedDirectoriesDropTheirWatches(t *testing.T) {
 	root := t.TempDir()
 	deleted := mkdir(t, root, "app/deleted/sub")
 	moved := mkdir(t, root, "app/moved/sub")
-	watched := startWatcher(t, appOptions(root, testDebounce))
+	watched := startWatcher(t, appOptions(t, root, testDebounce))
 
 	for _, dir := range []string{deleted, moved} {
 		if !slices.Contains(watched.fs.WatchList(), dir) {
@@ -241,9 +256,10 @@ func TestMissingIncludesArePickedUp(t *testing.T) {
 	root := t.TempDir()
 	watched := startWatcher(t, Options{
 		Root:     root,
-		Include:  []string{"lang", "resources/views", laravel.DotEnv},
+		Include:  []string{"lang", viewsDir, laravel.DotEnv},
 		Exclude:  nil,
 		Debounce: testDebounce,
+		Notify:   unexpectedNotice(t),
 	})
 
 	writeFile(t, root, "README.md")
@@ -267,7 +283,7 @@ func TestBusyConsumerGetsOneMergedBatch(t *testing.T) {
 
 	root := t.TempDir()
 	mkdir(t, root, appDir)
-	watched := startWatcher(t, appOptions(root, testDebounce))
+	watched := startWatcher(t, appOptions(t, root, testDebounce))
 
 	want := make([]string, 0, bursts)
 	for i := range bursts {
@@ -292,7 +308,7 @@ func TestStartPublicChannel(t *testing.T) {
 	root := t.TempDir()
 	mkdir(t, root, appDir)
 
-	batches, err := Start(t.Context(), appOptions(root, testDebounce))
+	batches, err := Start(t.Context(), appOptions(t, root, testDebounce))
 	if err != nil {
 		t.Fatalf("Start = %v", err)
 	}

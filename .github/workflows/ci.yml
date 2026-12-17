@@ -69,6 +69,7 @@ jobs:
         env:
           LARAVELD_MEASURE_WATCH: "1"
       - run: go test ./internal/watch/ -count=1 -v
+      - run: go test ./...
 
   nix:
     name: nix flake check + golangci-lint

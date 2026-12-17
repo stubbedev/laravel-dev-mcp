@@ -25,6 +25,7 @@ const defaultDebounce = 150 * time.Millisecond
 var (
 	errEventsClosed     = errors.New("watch: event stream closed")
 	errNegativeDebounce = errors.New("watch: negative debounce")
+	errNoNotify         = errors.New("watch: no notice receiver")
 	errNoRoot           = errors.New("watch: no root")
 	errRootNotDir       = errors.New("watch: root is not a directory")
 )
@@ -41,10 +42,13 @@ type Options struct {
 	Exclude []string
 	// Debounce is the quiet period that ends a batch; zero means 150ms.
 	Debounce time.Duration
+	// Notify receives a Notice once when watching goes over its descriptor
+	// budget and falls back to rescanning directories. It is required.
+	Notify func(Notice)
 }
 
 // LaravelDefaults holds the include and exclude lists for a Laravel app; set
-// Root before passing it to Start.
+// Root and Notify before passing it to Start.
 //
 //nolint:gochecknoglobals // the one shared definition of the Laravel watch set, shown in help
 var LaravelDefaults = Options{
@@ -64,6 +68,7 @@ var LaravelDefaults = Options{
 		"bootstrap/cache", "storage", "vendor", "node_modules", "public", ".git", "*.log", "*.swp", "*~",
 	},
 	Debounce: defaultDebounce,
+	Notify:   nil,
 }
 
 // Batch is the set of paths that changed until Debounce passed without
@@ -84,7 +89,7 @@ func (batch Batch) merge(next Batch) Batch {
 }
 
 type watcher struct {
-	fs       *fsnotify.Watcher
+	fs       notifier
 	root     string
 	rules    rules
 	debounce time.Duration
@@ -130,7 +135,11 @@ func newWatcher(ctx context.Context, opts Options) (*watcher, error) {
 		return nil, err
 	}
 
-	notifier, err := fsnotify.NewWatcher()
+	if opts.Notify == nil {
+		return nil, errNoNotify
+	}
+
+	notifier, err := newNotifier(opts.Notify)
 	if err != nil {
 		return nil, watchError("start watching", root, err)
 	}
@@ -206,7 +215,7 @@ func (w *watcher) watchEvents(ctx context.Context) ([]string, error) {
 		select {
 		case <-ctx.Done():
 			return nil, nil
-		case event, ok := <-w.fs.Events:
+		case event, ok := <-w.fs.Events():
 			if !ok {
 				return changed.sorted(), errEventsClosed
 			}
@@ -217,7 +226,7 @@ func (w *watcher) watchEvents(ctx context.Context) ([]string, error) {
 			}
 
 			changed.add(paths)
-		case err, ok := <-w.fs.Errors:
+		case err, ok := <-w.fs.Errors():
 			if !ok {
 				return changed.sorted(), errEventsClosed
 			}
