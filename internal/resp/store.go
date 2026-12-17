@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/stubbedev/laraveld/internal/netconn"
 )
 
 // Store is a Redis deployment that keys are read from: a Standalone server
@@ -24,7 +26,7 @@ type Store interface {
 // on first use and made again once when it breaks.
 type Standalone struct {
 	target Target
-	conn   *Conn
+	conn   *netconn.Lazy[*Conn]
 }
 
 // transactionCmds is MULTI and EXEC around the commands of a transaction.
@@ -34,7 +36,9 @@ var errExecReply = errors.New("unexpected reply to EXEC")
 
 // NewStandalone returns the server at target, not connected yet.
 func NewStandalone(target Target) *Standalone {
-	return &Standalone{target: target, conn: nil}
+	dial := func(ctx context.Context) (*Conn, error) { return Dial(ctx, target) }
+
+	return &Standalone{target: target, conn: netconn.NewLazy(dial)}
 }
 
 // Transact runs every command in one transaction, pipelined in a single
@@ -44,7 +48,9 @@ func (s *Standalone) Transact(ctx context.Context, cmds [][]string) ([]any, erro
 		return []any{}, nil
 	}
 
-	replies, err := s.do(ctx, transaction(cmds))
+	wire := transaction(cmds)
+
+	replies, err := netconn.Do(ctx, s.conn, func(conn *Conn) ([]Reply, error) { return conn.Do(ctx, wire...) })
 	if err != nil {
 		return nil, fmt.Errorf("redis transaction (%s): %w", s.target.Addr, err)
 	}
@@ -59,41 +65,7 @@ func (s *Standalone) Primaries(context.Context) ([]Target, error) {
 
 // Close closes the connection, if one is open.
 func (s *Standalone) Close() error {
-	if s.conn == nil {
-		return nil
-	}
-
-	err := s.conn.Close()
-	s.conn = nil
-
-	return err
-}
-
-func (s *Standalone) do(ctx context.Context, cmds [][]string) ([]Reply, error) {
-	var stale error
-
-	if s.conn != nil {
-		replies, err := s.conn.Do(ctx, cmds...)
-		if err == nil {
-			return replies, nil
-		}
-
-		stale = errors.Join(err, s.Close())
-	}
-
-	conn, err := Dial(ctx, s.target)
-	if err != nil {
-		return nil, errors.Join(stale, err)
-	}
-
-	replies, err := conn.Do(ctx, cmds...)
-	if err != nil {
-		return nil, errors.Join(stale, err, conn.Close())
-	}
-
-	s.conn = conn
-
-	return replies, nil
+	return s.conn.Close() //nolint:wrapcheck // Conn.Close names the redis connection
 }
 
 func transaction(cmds [][]string) [][]string {

@@ -12,9 +12,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/stubbedev/laraveld/internal/netconn"
 )
 
 // DefaultPort is the port beanstalkd listens on unless told otherwise.
@@ -65,11 +66,6 @@ type ReplyError struct {
 func (e *ReplyError) Error() string { return "beanstalkd: " + e.Command + ": " + e.Reply }
 
 const (
-	// ioTimeout bounds one call's reads and writes when its context carries
-	// no deadline of its own.
-	ioTimeout = 30 * time.Second
-	// dialTimeout bounds connecting, so a firewalled port fails fast.
-	dialTimeout = 5 * time.Second
 	// CRLF ends every command and reply line, and the data after one.
 	CRLF = "\r\n"
 
@@ -94,11 +90,7 @@ var (
 // Dial connects to the beanstalkd server at addr. Every failure names the
 // address, since that is what a user needs to fix.
 func Dial(ctx context.Context, addr string) (*Conn, error) {
-	var dialer net.Dialer
-
-	dialer.Timeout = dialTimeout
-
-	netConn, err := dialer.DialContext(ctx, "tcp", addr)
+	netConn, err := netconn.Dial(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("beanstalkd connect (%s): %w", addr, err)
 	}
@@ -174,8 +166,7 @@ func (c *Conn) PeekReady(ctx context.Context, tubes []string) ([]Job, error) {
 }
 
 // pipeline writes cmds, one per tube, then reads each tube's replies with
-// read, in order. The round trip ends at ctx's deadline, or ioTimeout from
-// now without one, and as soon as ctx is cancelled.
+// read, in order. The round trip is bounded as netconn.Call bounds it.
 func (c *Conn) pipeline(ctx context.Context, tubes, cmds []string, read func(tube string) error) error {
 	for _, tube := range tubes {
 		err := validateTube(tube)
@@ -184,9 +175,9 @@ func (c *Conn) pipeline(ctx context.Context, tubes, cmds []string, read func(tub
 		}
 	}
 
-	release, err := c.bind(ctx)
+	release, err := netconn.Call(ctx, c.conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("beanstalkd call: %w", err)
 	}
 	defer release()
 
@@ -210,25 +201,6 @@ func (c *Conn) pipeline(ctx context.Context, tubes, cmds []string, read func(tub
 	}
 
 	return nil
-}
-
-func (c *Conn) bind(ctx context.Context) (func() bool, error) {
-	err := ctx.Err()
-	if err != nil {
-		return nil, fmt.Errorf("beanstalkd call: %w", err)
-	}
-
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(ioTimeout)
-	}
-
-	err = c.conn.SetDeadline(deadline)
-	if err != nil {
-		return nil, fmt.Errorf("set beanstalkd deadline: %w", err)
-	}
-
-	return context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Unix(1, 0)) }), nil
 }
 
 func validateTube(tube string) error {

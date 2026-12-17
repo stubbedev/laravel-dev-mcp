@@ -10,6 +10,7 @@ import (
 
 	"github.com/stubbedev/laraveld/internal/beanstalk"
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/netconn"
 )
 
 // Settings of a beanstalkd queue connection, as Laravel's
@@ -39,10 +40,11 @@ func (c Connection) BeanstalkdAddr() (string, error) {
 
 // beanstalkdProbe reads stats-tube of each queue's tube. beanstalkd moves a
 // delayed job to ready once it is due and a reserved one whose time-to-run
-// (retry_after) has passed back to ready, so its counts need no cutoffs.
+// (retry_after) has passed back to ready, so its counts need no cutoffs. It
+// keeps one connection, as netconn.Lazy keeps it.
 type beanstalkdProbe struct {
 	addr string
-	conn *beanstalk.Conn
+	conn *netconn.Lazy[*beanstalk.Conn]
 }
 
 func openBeanstalkdProbe(conn Connection) (*beanstalkdProbe, error) {
@@ -51,7 +53,9 @@ func openBeanstalkdProbe(conn Connection) (*beanstalkdProbe, error) {
 		return nil, err
 	}
 
-	return &beanstalkdProbe{addr: addr, conn: nil}, nil
+	dial := func(ctx context.Context) (*beanstalk.Conn, error) { return beanstalk.Dial(ctx, addr) }
+
+	return &beanstalkdProbe{addr: addr, conn: netconn.NewLazy(dial)}, nil
 }
 
 // Depths reads every queue's tube stats in one pipelined round trip: ready
@@ -62,7 +66,9 @@ func (b *beanstalkdProbe) Depths(ctx context.Context, queues []string, _ time.Ti
 		return []Depth{}, nil
 	}
 
-	stats, err := b.stats(ctx, queues)
+	stats, err := netconn.Do(ctx, b.conn, func(conn *beanstalk.Conn) (map[string]beanstalk.TubeStats, error) {
+		return conn.StatsTubes(ctx, queues)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read beanstalkd queue depths (%s): %w", b.addr, err)
 	}
@@ -83,45 +89,10 @@ func (b *beanstalkdProbe) Depths(ctx context.Context, queues []string, _ time.Ti
 
 // Close closes the connection, if one is open.
 func (b *beanstalkdProbe) Close() error {
-	if b.conn == nil {
-		return nil
-	}
-
 	err := b.conn.Close()
-	b.conn = nil
-
 	if err != nil {
 		return fmt.Errorf("close the beanstalkd queue connection (%s): %w", b.addr, err)
 	}
 
 	return nil
-}
-
-// stats reads the tubes' stats on the open connection, dialing when there is
-// none. A broken connection is replaced once.
-func (b *beanstalkdProbe) stats(ctx context.Context, tubes []string) (map[string]beanstalk.TubeStats, error) {
-	var stale error
-
-	if b.conn != nil {
-		stats, err := b.conn.StatsTubes(ctx, tubes)
-		if err == nil {
-			return stats, nil
-		}
-
-		stale = errors.Join(err, b.Close())
-	}
-
-	conn, err := beanstalk.Dial(ctx, b.addr)
-	if err != nil {
-		return nil, errors.Join(stale, err)
-	}
-
-	stats, err := conn.StatsTubes(ctx, tubes)
-	if err != nil {
-		return nil, errors.Join(stale, err, conn.Close())
-	}
-
-	b.conn = conn
-
-	return stats, nil
 }

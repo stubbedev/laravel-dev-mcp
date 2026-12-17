@@ -12,7 +12,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"time"
+
+	"github.com/stubbedev/laraveld/internal/netconn"
 )
 
 // Conn is one connection to a Redis server. Each call bounds its own I/O by
@@ -60,11 +61,6 @@ type ReplyError struct {
 func (e *ReplyError) Error() string { return "redis: " + e.Message }
 
 const (
-	// ioTimeout bounds one call's reads and writes when its context carries
-	// no deadline of its own.
-	ioTimeout = 30 * time.Second
-	// dialTimeout bounds connecting, so a firewalled port fails fast.
-	dialTimeout = 5 * time.Second
 	// crlfLen is the length of the CRLF that terminates every RESP line.
 	crlfLen = 2
 	// minLineLen is the shortest valid RESP line: a type byte plus CRLF.
@@ -86,11 +82,7 @@ var (
 // Dial connects, authenticates and selects the target database. Every failure
 // names the address, since that is what a user needs to fix.
 func Dial(ctx context.Context, target Target) (*Conn, error) {
-	var dialer net.Dialer
-
-	dialer.Timeout = dialTimeout
-
-	netConn, err := dialer.DialContext(ctx, string(target.Network), target.Addr)
+	netConn, err := netconn.Dial(ctx, string(target.Network), target.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("redis connect (%s): %w", target.Addr, err)
 	}
@@ -131,17 +123,11 @@ func (c *Conn) Cmd(ctx context.Context, args ...string) (any, error) {
 // Do pipelines cmds: it writes them all, then reads one reply per command, in
 // order. An error reply lands in its command's Reply and leaves the others
 // intact; the returned error is for a failure that breaks the connection.
-// The round trip ends at ctx's deadline, or ioTimeout from now without one,
-// and as soon as ctx is cancelled.
+// The round trip is bounded as netconn.Call bounds it.
 func (c *Conn) Do(ctx context.Context, cmds ...[]string) ([]Reply, error) {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(ioTimeout)
-	}
-
-	release, err := c.bind(ctx, deadline)
+	release, err := netconn.Call(ctx, c.conn)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("redis call: %w", err)
 	}
 	defer release()
 
@@ -389,23 +375,6 @@ func (c *Conn) handshake(ctx context.Context, target Target) error {
 	}
 
 	return nil
-}
-
-// bind sets the socket deadline for one call, where the zero time means
-// none, and interrupts blocked I/O when ctx is cancelled. The returned func
-// undoes the interruption hook.
-func (c *Conn) bind(ctx context.Context, deadline time.Time) (func() bool, error) {
-	err := ctx.Err()
-	if err != nil {
-		return nil, fmt.Errorf("redis call: %w", err)
-	}
-
-	err = c.conn.SetDeadline(deadline)
-	if err != nil {
-		return nil, fmt.Errorf("set redis deadline: %w", err)
-	}
-
-	return context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Unix(1, 0)) }), nil
 }
 
 func parseScanReply(reply any) (string, []string, error) {

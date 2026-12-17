@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/stubbedev/laraveld/internal/netconn"
 )
 
 // Message is one message delivered to a pattern subscription.
@@ -57,11 +59,9 @@ func PSubscribe(ctx context.Context, target Target, pattern string) (*Subscripti
 // Receive waits for the next message until ctx ends. A subscription has no
 // idle timeout of its own: only a deadline carried by ctx bounds the wait.
 func (s *Subscription) Receive(ctx context.Context) (Message, error) {
-	deadline, _ := ctx.Deadline()
-
-	release, err := s.conn.bind(ctx, deadline)
+	release, err := netconn.Wait(ctx, s.conn.conn)
 	if err != nil {
-		return Message{}, err
+		return Message{}, fmt.Errorf("receive redis message: %w", err)
 	}
 	defer release()
 
