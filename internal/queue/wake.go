@@ -18,13 +18,10 @@ const (
 	// WakeIdlePoll is how often an idle group reads its backlog while a Wake
 	// watches its queues. The poll stays as a safety net for pushes made
 	// while the subscription was down.
-	WakeIdlePoll          = 30 * time.Second
-	wakeCoalesce          = 200 * time.Millisecond
-	keyspaceFlag          = "K"
-	classFlags            = "lz"
-	allClassesFlag        = "A"
-	configPairLen         = 2
-	keyspaceChannelFormat = "__keyspace@%d__:"
+	WakeIdlePoll  = 30 * time.Second
+	wakeCoalesce  = 200 * time.Millisecond
+	classFlags    = resp.EventsList + resp.EventsZSet
+	configPairLen = 2
 	// channelsPerQueue are a queue's list and its delayed set.
 	channelsPerQueue = 2
 )
@@ -73,7 +70,7 @@ func openRedisWake(p *laravel.Project, conn Connection, queues []string, deps Wa
 }
 
 func wakeOn(target resp.Target, keys RedisKeys, queues []string, deps WakeDeps) *Wake {
-	channel := fmt.Sprintf(keyspaceChannelFormat, target.DB)
+	channel := resp.KeyspaceChannel(target.DB)
 	unique := make([]string, 0, len(queues))
 	byChannel := make(map[string]int, channelsPerQueue*len(queues))
 
@@ -324,7 +321,7 @@ func (w *Wake) configFailed(subcommand string, err error) error {
 
 	return fmt.Errorf("%w: %s %s refused (%w); set %s to include %q on %s to start workers as jobs are pushed",
 		ErrWakeUnavailable, resp.CommandConfig, subcommand, err,
-		resp.NotifyKeyspaceEvents, keyspaceFlag+classFlags, w.target.Addr)
+		resp.NotifyKeyspaceEvents, resp.EventsKeyspace+classFlags, w.target.Addr)
 }
 
 func configValue(reply any) (string, error) {
@@ -344,11 +341,11 @@ func configValue(reply any) (string, error) {
 func missingFlags(current string) string {
 	var missing strings.Builder
 
-	if !strings.Contains(current, keyspaceFlag) {
-		missing.WriteString(keyspaceFlag)
+	if !strings.Contains(current, resp.EventsKeyspace) {
+		missing.WriteString(resp.EventsKeyspace)
 	}
 
-	if strings.Contains(current, allClassesFlag) {
+	if strings.Contains(current, resp.EventsAllClasses) {
 		return missing.String()
 	}
 

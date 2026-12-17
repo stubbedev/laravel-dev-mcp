@@ -214,7 +214,7 @@ func TestRedisServerWakeTurnsNotificationsOnAndSeesLaravelPushes(t *testing.T) {
 	run.wantWake(t, watchedQueues())
 
 	if got := server.keyspaceEvents(t); missingFlags(got) != "" {
-		t.Errorf("%s = %q, want it to hold %s and %s", resp.NotifyKeyspaceEvents, got, keyspaceFlag, classFlags)
+		t.Errorf("%s = %q, want it to hold %s and %s", resp.NotifyKeyspaceEvents, got, resp.EventsKeyspace, classFlags)
 	}
 
 	server.push(t, testQueue)

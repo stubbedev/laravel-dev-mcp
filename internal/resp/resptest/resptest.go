@@ -69,22 +69,15 @@ const (
 	replyWrongType = "-WRONGTYPE Operation against a key holding the wrong kind of value" + crlf
 	// databases is how many databases the server has, numbered from 0, as
 	// Redis's default databases setting.
-	databases       = 16
-	keyArg          = 1
-	keyValueArgs    = 2
-	keyRangeArgs    = 3
-	limitArgs       = 3
-	keyspaceChannel = "__keyspace@%d__:"
-	flagKeyspace    = 'K'
-	flagAllClasses  = 'A'
-	classGeneric    = 'g'
-	classString     = '$'
-	classList       = 'l'
-	classZSet       = 'z'
-	replyNoPerm     = "-NOPERM this user has no permissions to run the 'config|set' command" + crlf
-	exclusivePre    = "("
-	syntaxError     = "syntax error"
-	dbOutOfRange    = "DB index is out of range"
+	databases    = 16
+	keyArg       = 1
+	keyValueArgs = 2
+	keyRangeArgs = 3
+	limitArgs    = 3
+	replyNoPerm  = "-NOPERM this user has no permissions to run the 'config|set' command" + crlf
+	exclusivePre = "("
+	syntaxError  = "syntax error"
+	dbOutOfRange = "DB index is out of range"
 )
 
 var (
@@ -243,7 +236,7 @@ func (d DB) Set(key, value string) {
 	defer d.srv.mu.Unlock()
 
 	d.db.strs[key] = value
-	d.db.notify(classString, "set", key)
+	d.db.notify(resp.EventsString, "set", key)
 }
 
 // RPush appends values to a list.
@@ -252,7 +245,7 @@ func (d DB) RPush(key string, values ...string) {
 	defer d.srv.mu.Unlock()
 
 	d.db.lists[key] = append(d.db.lists[key], values...)
-	d.db.notify(classList, "rpush", key)
+	d.db.notify(resp.EventsList, "rpush", key)
 }
 
 // Del removes key, whatever it holds.
@@ -267,7 +260,7 @@ func (d DB) Del(key string) {
 	delete(d.db.strs, key)
 	delete(d.db.lists, key)
 	delete(d.db.zsets, key)
-	d.db.notify(classGeneric, "del", key)
+	d.db.notify(resp.EventsGeneric, "del", key)
 }
 
 // ZAdd adds member to a sorted set with score.
@@ -280,20 +273,20 @@ func (d DB) ZAdd(key string, score float64, member string) {
 	}
 
 	d.db.zsets[key][member] = score
-	d.db.notify(classZSet, "zadd", key)
+	d.db.notify(resp.EventsZSet, "zadd", key)
 }
 
-func (d *database) notify(class rune, event, key string) {
+func (d *database) notify(class, event, key string) {
 	flags := d.srv.config[resp.NotifyKeyspaceEvents]
-	if !strings.ContainsRune(flags, flagKeyspace) {
+	if !strings.Contains(flags, resp.EventsKeyspace) {
 		return
 	}
 
-	if !strings.ContainsRune(flags, class) && !strings.ContainsRune(flags, flagAllClasses) {
+	if !strings.Contains(flags, class) && !strings.Contains(flags, resp.EventsAllClasses) {
 		return
 	}
 
-	channel := fmt.Sprintf(keyspaceChannel, d.index) + key
+	channel := resp.KeyspaceChannel(d.index) + key
 
 	for conn, patterns := range d.srv.subs {
 		for _, pattern := range patterns {

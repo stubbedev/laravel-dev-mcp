@@ -104,7 +104,7 @@ func TestWakeTurnsKeyspaceNotificationsOn(t *testing.T) {
 	srv := resptest.Start(t)
 	subscribed(t, srv, clock.System{})
 
-	if got, want := srv.Config(resp.NotifyKeyspaceEvents), wakeFlags+keyspaceFlag+classFlags; got != want {
+	if got, want := srv.Config(resp.NotifyKeyspaceEvents), wakeFlags+resp.EventsKeyspace+classFlags; got != want {
 		t.Errorf("%s = %q, want %q", resp.NotifyKeyspaceEvents, got, want)
 	}
 }
@@ -202,8 +202,13 @@ func (r wakeRun) wantUnavailable(t *testing.T) {
 
 	msg := err.Error()
 	if strings.Contains(msg, "\n") || !strings.Contains(msg, resp.NotifyKeyspaceEvents) ||
-		!strings.Contains(msg, keyspaceFlag+classFlags) {
-		t.Errorf("message %q is not one line naming %s and %s", msg, resp.NotifyKeyspaceEvents, keyspaceFlag+classFlags)
+		!strings.Contains(msg, resp.EventsKeyspace+classFlags) {
+		t.Errorf(
+			"message %q is not one line naming %s and %s",
+			msg,
+			resp.NotifyKeyspaceEvents,
+			resp.EventsKeyspace+classFlags,
+		)
 	}
 
 	if len(r.lost) != 0 || len(r.wake.Wakes()) != 0 {

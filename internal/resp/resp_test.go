@@ -128,10 +128,10 @@ func TestConfigGetAndSetThroughCmd(t *testing.T) {
 func TestPSubscribeReceivesMatchingMessages(t *testing.T) {
 	t.Parallel()
 
-	const pattern = "__keyspace@0__:queues:*"
+	pattern := resp.KeyspaceChannel(0) + "queues:*"
 
 	srv := resptest.Start(t)
-	srv.SetConfig(resp.NotifyKeyspaceEvents, "Kl")
+	srv.SetConfig(resp.NotifyKeyspaceEvents, resp.EventsKeyspace+resp.EventsList)
 
 	sub, err := resp.PSubscribe(t.Context(), testTarget(srv), pattern)
 	if err != nil {
@@ -148,7 +148,7 @@ func TestPSubscribeReceivesMatchingMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := resp.Message{Pattern: pattern, Channel: "__keyspace@0__:queues:default", Payload: "rpush"}
+	want := resp.Message{Pattern: pattern, Channel: resp.KeyspaceChannel(0) + "queues:default", Payload: "rpush"}
 	if got != want {
 		t.Fatalf("Receive = %+v, want %+v", got, want)
 	}
