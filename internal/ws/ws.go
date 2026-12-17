@@ -21,18 +21,17 @@ const (
 	// DefaultPort is the port when nothing sets one.
 	DefaultPort = 8080
 
-	reverb        = "reverb"
-	reverbPackage = "laravel/" + reverb
-	runKey        = "ws.run"
-	debugFlag     = "--debug"
-	reverbStart   = "reverb:start"
+	reverb      = "reverb"
+	runKey      = "ws.run"
+	debugFlag   = "--debug"
+	reverbStart = "reverb:start"
 )
 
 var (
 	// ErrNotFound is an app with neither Laravel Reverb nor ws.run.
-	ErrNotFound = errors.New("no websocket server found: install " + reverbPackage + " or set " + runKey)
+	ErrNotFound = errors.New("no websocket server found: install " + laravel.ReverbPackage + " or set " + runKey)
 	// ErrNoDebug is Options.Debug for a server other than Reverb.
-	ErrNoDebug = errors.New("debug output applies only to " + reverbPackage + ", not to " + runKey)
+	ErrNoDebug = errors.New("debug output applies only to " + laravel.ReverbPackage + ", not to " + runKey)
 )
 
 // Options is how the server is asked to run.
@@ -70,7 +69,7 @@ func Detect(project *laravel.Project, cfg devconfig.WS, options Options) (Server
 		}, serve.InConfig(runKey), nil
 	}
 
-	if !project.HasPackage(reverbPackage) {
+	if !project.HasPackage(laravel.ReverbPackage) {
 		return Server{}, "", ErrNotFound
 	}
 
@@ -79,5 +78,5 @@ func Detect(project *laravel.Project, cfg devconfig.WS, options Options) (Server
 		argv = append(argv, debugFlag)
 	}
 
-	return Server{Name: reverb, Argv: argv, Env: nil}, serve.InComposerLock(reverbPackage), nil
+	return Server{Name: reverb, Argv: argv, Env: nil}, serve.InComposerLock(laravel.ReverbPackage), nil
 }

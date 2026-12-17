@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	horizonLock    = `{"packages": [{"name": "` + HorizonPackage + `", "version": "v5.30.0"}], "packages-dev": []}`
+	horizonLock    = `{"packages": [{"name": "` + laravel.HorizonPackage + `", "version": "v5.30.0"}], "packages-dev": []}`
 	horizonAppPHP  = `<?php return ['env' => env('APP_ENV', 'production')];`
 	horizonStubPHP = `<?php return [
     'defaults' => [

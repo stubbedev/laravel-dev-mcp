@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/supervise"
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
 const (
-	horizonLockJSON = `{"packages": [{"name": "` + queue.HorizonPackage + `", "version": "v5.30.0"}], ` +
+	horizonLockJSON = `{"packages": [{"name": "` + laravel.HorizonPackage + `", "version": "v5.30.0"}], ` +
 		`"packages-dev": []}`
 	twoConnectionHorizon = `<?php return ['defaults' => [
 		'a' => ['connection' => 'redis', 'maxProcesses' => 1],

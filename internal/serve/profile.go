@@ -44,7 +44,6 @@ const (
 const DefaultPort = 8000
 
 const (
-	octanePackage   = "laravel/octane"
 	octaneServerKey = "octane.server"
 	octaneServerEnv = "OCTANE_SERVER"
 	octanePortKey   = "octane.port"
@@ -75,7 +74,7 @@ const PortVar = "PORT"
 
 var (
 	// errOctaneMissing is serve.server octane in an app without laravel/octane.
-	errOctaneMissing = errors.New(octanePackage + " is not" + inPhrase + laravel.ComposerLockFile)
+	errOctaneMissing = errors.New(laravel.OctanePackage + " is not" + inPhrase + laravel.ComposerLockFile)
 	// errUnknownOctaneServer is an octane.server that Octane does not support.
 	errUnknownOctaneServer = errors.New("unknown Octane server")
 	// errNoCommand is serve.server command without serve.run or serve.reload.
@@ -332,7 +331,7 @@ func Detect(
 	case devconfig.ServerAuto:
 		return detectAuto(project, cfg, lookPath)
 	case devconfig.ServerOctane:
-		if !project.HasPackage(octanePackage) {
+		if !project.HasPackage(laravel.OctanePackage) {
 			return Profile{}, "", errOctaneMissing
 		}
 
@@ -360,16 +359,16 @@ func detectAuto(
 		return profile, reason, nil
 	}
 
-	if project.HasPackage(octanePackage) {
+	if project.HasPackage(laravel.OctanePackage) {
 		profile, reason, err := detectOctane(project)
 		if err != nil {
 			return Profile{}, "", err
 		}
 
-		return profile, InComposerLock(octanePackage) + ", " + reason, nil
+		return profile, InComposerLock(laravel.OctanePackage) + ", " + reason, nil
 	}
 
-	noOctane := "no " + InComposerLock(octanePackage)
+	noOctane := "no " + InComposerLock(laravel.OctanePackage)
 
 	_, err := os.Stat(project.Path(caddyfile))
 	if err == nil {

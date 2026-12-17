@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
 func appInfo(ctx context.Context, req *mcp.CallToolRequest) (toolResult, error) {
@@ -35,14 +37,14 @@ func appInfo(ctx context.Context, req *mcp.CallToolRequest) (toolResult, error) 
 		AppName:        proj.EnvOr("APP_NAME", ""),
 		AppEnv:         proj.EnvOr("APP_ENV", ""),
 		AppDebug:       proj.EnvOr("APP_DEBUG", ""),
-		Telescope:      proj.HasPackage(telescopePackage),
+		Telescope:      proj.HasPackage(laravel.TelescopePackage),
 		Packages:       nil,
 	}
 
 	lock, lockErr := proj.ComposerLock()
 	if lockErr == nil {
 		for _, lockPkg := range lock.All() {
-			if lockPkg.Name == "laravel/framework" {
+			if lockPkg.Name == laravel.FrameworkPackage {
 				info.LaravelVersion = lockPkg.Version
 			}
 

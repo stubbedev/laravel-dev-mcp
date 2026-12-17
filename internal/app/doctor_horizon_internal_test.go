@@ -10,7 +10,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/queue"
 )
 
-const horizonTestLock = `{"packages": [{"name": "` + queue.HorizonPackage + `", "version": "v5.30.0"}], ` +
+const horizonTestLock = `{"packages": [{"name": "` + laravel.HorizonPackage + `", "version": "v5.30.0"}], ` +
 	`"packages-dev": []}`
 
 func horizonTestProject(t *testing.T, horizonPHP string) *laravel.Project {

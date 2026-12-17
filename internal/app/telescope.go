@@ -31,9 +31,6 @@ const (
 	telescopeTypeRedis      = "redis"
 )
 
-// telescopePackage is Telescope's composer package.
-const telescopePackage = "laravel/telescope"
-
 var (
 	errTelescopeUnknownType = errors.New("unknown telescope type")
 	errTelescopeUnavailable = errors.New("telescope_entries table not found")
@@ -224,12 +221,12 @@ func openTelescope(ctx context.Context, proj *laravel.Project, args map[string]a
 
 func telescopeUnavailable(p *laravel.Project) toolResult {
 	msg := "Telescope is not available: the telescope_entries table was not found. "
-	if p.HasPackage(telescopePackage) {
-		msg += telescopePackage + " is installed — run `php artisan migrate` and ensure TELESCOPE_ENABLED is on " +
+	if p.HasPackage(laravel.TelescopePackage) {
+		msg += laravel.TelescopePackage + " is installed — run `php artisan migrate` and ensure TELESCOPE_ENABLED is on " +
 			"and the storage driver is 'database'."
 	} else {
-		msg += telescopePackage + " is not installed. Install it (composer require " + telescopePackage + ") to use this " +
-			"tool. The other tools (db_query, logs, etc.) work without it."
+		msg += laravel.TelescopePackage + " is not installed. Install it (composer require " +
+			laravel.TelescopePackage + ") to use this tool. The other tools (db_query, logs, etc.) work without it."
 	}
 
 	return textResult(msg)

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/version"
 )
@@ -73,7 +74,7 @@ func newConfigCmd(env *Env) *cobra.Command {
 	cmd.Long = "Print the configuration every command runs with, as JSON: " + devconfig.FileName + ", the --env " +
 		"overlay and the local overlay merged over the defaults, the server serve and ws would pick and what " +
 		"decided it, the queue groups of " + queue.HorizonConfigFile() + " when " + devconfig.FileName +
-		" sets none and the app has " + queue.HorizonPackage + ", and the files read. Nothing is started.\n\n" +
+		" sets none and the app has " + laravel.HorizonPackage + ", and the files read. Nothing is started.\n\n" +
 		"--" + checkFlag + " only validates the files and exits 0, or 2 with the file, line, column and JSON " +
 		"pointer of the first error. --" + schemaFlag + " prints the JSON schema the files are validated against; editors " +
 		"validate " + devconfig.FileName + " against it when its first line is the yaml-language-server " +

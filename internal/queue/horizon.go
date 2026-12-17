@@ -17,10 +17,6 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
-// HorizonPackage is the composer package whose supervisors become queue
-// groups.
-const HorizonPackage = "laravel/horizon"
-
 const (
 	horizonConfigName   = "horizon"
 	horizonDefaultsKey  = "defaults"
@@ -97,7 +93,7 @@ func (d DetectedGroups) Config() (devconfig.Queue, string, error) {
 // cfg's connection when cfg sets none. detectedFrom is HorizonConfigFile when
 // the groups came from Horizon, empty when cfg is returned as it is.
 func withHorizonGroups(project *laravel.Project, cfg devconfig.Queue) (devconfig.Queue, string, error) {
-	if len(cfg.Groups) > 0 || !project.HasPackage(HorizonPackage) {
+	if len(cfg.Groups) > 0 || !project.HasPackage(laravel.HorizonPackage) {
 		return cfg, "", nil
 	}
 

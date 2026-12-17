@@ -118,7 +118,7 @@ func TestConfigShowsTheQueueGroupsOfHorizon(t *testing.T) {
 	t.Parallel()
 
 	horizon := laraveltest.Files{
-		laravel.ComposerLockFile: `{"packages": [{"name": "` + queue.HorizonPackage + `", "version": "v5.30.0"}]}`,
+		laravel.ComposerLockFile: `{"packages": [{"name": "` + laravel.HorizonPackage + `", "version": "v5.30.0"}]}`,
 		queue.HorizonConfigFile(): `<?php return ['defaults' => ['supervisor-1' => ` +
 			`['connection' => 'redis', 'queue' => ['default', 'mail'], 'maxProcesses' => 3]]];`,
 	}
