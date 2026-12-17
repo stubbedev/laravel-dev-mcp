@@ -53,7 +53,7 @@ jobs:
         image: schickling/beanstalkd@sha256:19a928e3563973219e44f6c29df2a71103c7db894692ae94b7d0760837877e73
         ports: ["11300:11300"]
         options: >-
-          --health-cmd "printf 'stats\\r\\n' | nc -w 1 127.0.0.1 11300 | grep -q '^OK '" --health-interval 2s
+          --health-cmd "nc -w 1 127.0.0.1 11300 </dev/null" --health-interval 2s
           --health-timeout 5s --health-retries 30
       elasticmq:
         image: softwaremill/elasticmq-native@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
