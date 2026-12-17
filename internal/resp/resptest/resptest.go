@@ -37,6 +37,7 @@ type Server struct {
 	mu         sync.Mutex
 	dbs        []*database
 	conns      map[net.Conn]struct{}
+	accepted   int
 	subs       map[net.Conn][]string
 	config     map[string]string
 	refuseSet  bool
@@ -194,6 +195,7 @@ func serveOn(tb testing.TB, listener net.Listener, cluster *clusterState, node i
 		mu:         sync.Mutex{},
 		dbs:        make([]*database, databases),
 		conns:      map[net.Conn]struct{}{},
+		accepted:   0,
 		subs:       map[net.Conn][]string{},
 		config:     map[string]string{resp.NotifyKeyspaceEvents: ""},
 		refuseSet:  false,
@@ -274,6 +276,14 @@ func (s *Server) Subscriptions() int {
 	}
 
 	return count
+}
+
+// Accepted counts the client connections accepted so far.
+func (s *Server) Accepted() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.accepted
 }
 
 // DropConnections closes every open client connection, as a restarted server
@@ -484,6 +494,7 @@ func (s *Server) accept() {
 
 		s.mu.Lock()
 		s.conns[conn] = struct{}{}
+		s.accepted++
 		s.mu.Unlock()
 
 		go s.serve(conn)

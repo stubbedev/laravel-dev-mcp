@@ -71,33 +71,42 @@ func bind(ctx context.Context, conn net.Conn, deadline time.Time) (func() bool, 
 	return context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) }), nil
 }
 
+// Conn is a connection Lazy keeps: it reports whether it still serves calls,
+// which a failed call may have left it doing or not.
+type Conn interface {
+	io.Closer
+	Usable() bool
+}
+
 // Lazy is one connection to a server, made with dial on first use and made
-// again once when a call on it fails, as it may have broken while it was
-// idle. It is not safe for concurrent use.
-type Lazy[C io.Closer] struct {
+// again once when a call on it leaves it unusable, as it may have broken
+// while it was idle. It is not safe for concurrent use.
+type Lazy[C Conn] struct {
 	dial func(context.Context) (C, error)
 	conn C
 	open bool
 }
 
 // NewLazy returns the connection dial makes, not made yet.
-func NewLazy[C io.Closer](dial func(context.Context) (C, error)) *Lazy[C] {
+func NewLazy[C Conn](dial func(context.Context) (C, error)) *Lazy[C] {
 	var none C
 
 	return &Lazy[C]{dial: dial, conn: none, open: false}
 }
 
-// Do runs call on the open connection, dialling when there is none. When
-// call fails on a connection that was open already, the connection is closed
-// and call runs once more on a new one. A connection call fails on is
-// closed, so the next Do dials anew.
-func Do[C io.Closer, R any](ctx context.Context, lazy *Lazy[C], call func(C) (R, error)) (R, error) {
+// Do runs call on the open connection, dialling when there is none. A call
+// that fails but leaves the connection usable returns its error and keeps
+// the connection. When call leaves a connection that was open already
+// unusable, the connection is closed and call runs once more on a new one.
+// A new connection call leaves unusable is closed, so the next Do dials
+// anew.
+func Do[C Conn, R any](ctx context.Context, lazy *Lazy[C], call func(C) (R, error)) (R, error) {
 	var stale error
 
 	if lazy.open {
 		result, err := call(lazy.conn)
-		if err == nil {
-			return result, nil
+		if err == nil || lazy.conn.Usable() {
+			return result, err
 		}
 
 		stale = errors.Join(err, lazy.Close())
@@ -111,11 +120,15 @@ func Do[C io.Closer, R any](ctx context.Context, lazy *Lazy[C], call func(C) (R,
 	}
 
 	result, err := call(conn)
-	if err != nil {
+	if err != nil && !conn.Usable() {
 		return none, errors.Join(stale, err, conn.Close())
 	}
 
 	lazy.conn, lazy.open = conn, true
+
+	if err != nil {
+		return result, errors.Join(stale, err)
+	}
 
 	return result, nil
 }

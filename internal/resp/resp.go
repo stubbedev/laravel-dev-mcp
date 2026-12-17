@@ -17,11 +17,15 @@ import (
 )
 
 // Conn is one connection to a Redis server. Each call bounds its own I/O by
-// the context it is given, so a connection can be kept open between calls. It
+// the context it is given, so a connection can be kept open between calls,
+// until a call fails in a way that leaves it unusable, as Usable reports. It
 // is not safe for concurrent use.
 type Conn struct {
 	conn net.Conn
 	r    *bufio.Reader
+	// broken is set once a call failed on I/O or on a reply it could not
+	// read whole: the replies still to come no longer match the commands.
+	broken bool
 }
 
 // Network is how a Target is reached.
@@ -77,6 +81,7 @@ var (
 	errShortReply  = errors.New("short RESP reply")
 	errUnknownType = errors.New("unknown RESP type")
 	errReplyType   = errors.New("unexpected redis reply")
+	errBroken      = errors.New("redis connection broken by an earlier failure")
 )
 
 // Dial connects, authenticates and selects the target database. Every failure
@@ -87,7 +92,7 @@ func Dial(ctx context.Context, target Target) (*Conn, error) {
 		return nil, fmt.Errorf("redis connect (%s): %w", target.Addr, err)
 	}
 
-	client := &Conn{conn: netConn, r: bufio.NewReader(netConn)}
+	client := &Conn{conn: netConn, r: bufio.NewReader(netConn), broken: false}
 
 	err = client.handshake(ctx, target)
 	if err != nil {
@@ -98,6 +103,11 @@ func Dial(ctx context.Context, target Target) (*Conn, error) {
 
 	return client, nil
 }
+
+// Usable reports whether the connection still serves calls. Error replies,
+// and a call whose context ended before it was sent, leave it usable; a call
+// that failed on I/O or on a reply it could not read whole does not.
+func (c *Conn) Usable() bool { return !c.broken }
 
 // Close closes the connection.
 func (c *Conn) Close() error {
@@ -122,11 +132,18 @@ func (c *Conn) Cmd(ctx context.Context, args ...string) (any, error) {
 
 // Do pipelines cmds: it writes them all, then reads one reply per command, in
 // order. An error reply lands in its command's Reply and leaves the others
-// intact; the returned error is for a failure that breaks the connection.
-// The round trip is bounded as netconn.Call bounds it.
+// intact; the returned error is for a call refused, or for a failure that
+// leaves the connection unusable, as Usable reports. The round trip is
+// bounded as netconn.Call bounds it.
 func (c *Conn) Do(ctx context.Context, cmds ...[]string) ([]Reply, error) {
+	if c.broken {
+		return nil, errBroken
+	}
+
 	release, err := netconn.Call(ctx, c.conn)
 	if err != nil {
+		c.broken = ctx.Err() == nil
+
 		return nil, fmt.Errorf("redis call: %w", err)
 	}
 	defer release()
@@ -139,6 +156,8 @@ func (c *Conn) Do(ctx context.Context, cmds ...[]string) ([]Reply, error) {
 
 	_, err = io.WriteString(c.conn, wire.String())
 	if err != nil {
+		c.broken = true
+
 		return nil, fmt.Errorf("send redis commands: %w", err)
 	}
 
@@ -146,6 +165,8 @@ func (c *Conn) Do(ctx context.Context, cmds ...[]string) ([]Reply, error) {
 	for nth := range replies {
 		val, err := readReply(c.r)
 		if _, isReply := errors.AsType[*ReplyError](err); err != nil && !isReply {
+			c.broken = true
+
 			return nil, err
 		}
 

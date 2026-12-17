@@ -11,12 +11,18 @@ import (
 	"github.com/stubbedev/laraveld/internal/testwait"
 )
 
-var errBroken = errors.New("broken")
+var (
+	errBroken  = errors.New("broken")
+	errRefused = errors.New("refused")
+)
 
 type fakeConn struct {
 	id     int
 	closed bool
+	broken bool
 }
+
+func (c *fakeConn) Usable() bool { return !c.broken }
 
 func (c *fakeConn) Close() error {
 	c.closed = true
@@ -29,7 +35,7 @@ type dialer struct {
 }
 
 func (d *dialer) dial(context.Context) (*fakeConn, error) {
-	conn := &fakeConn{id: len(d.dialled), closed: false}
+	conn := &fakeConn{id: len(d.dialled), closed: false, broken: false}
 	d.dialled = append(d.dialled, conn)
 
 	return conn, nil
@@ -37,9 +43,13 @@ func (d *dialer) dial(context.Context) (*fakeConn, error) {
 
 func idOf(conn *fakeConn) (int, error) { return conn.id, nil }
 
-func failOn(id int) func(*fakeConn) (int, error) {
+func refuse(*fakeConn) (int, error) { return 0, errRefused }
+
+func breakOn(id int) func(*fakeConn) (int, error) {
 	return func(conn *fakeConn) (int, error) {
 		if conn.id == id {
+			conn.broken = true
+
 			return 0, errBroken
 		}
 
@@ -70,7 +80,28 @@ func TestLazyDialsOnFirstUseAndKeepsTheConnection(t *testing.T) {
 	}
 }
 
-func TestLazyRedialsOnceWhenAnOpenConnectionFails(t *testing.T) {
+func TestLazyKeepsAConnectionAFailedCallLeavesUsable(t *testing.T) {
+	t.Parallel()
+
+	var conns dialer
+
+	lazy := NewLazy(conns.dial)
+
+	for range 2 {
+		_, err := Do(t.Context(), lazy, refuse)
+		if !errors.Is(err, errRefused) {
+			t.Fatalf("Do refused = %v, want its error", err)
+		}
+	}
+
+	got, err := Do(t.Context(), lazy, idOf)
+	if err != nil || got != 0 || len(conns.dialled) != 1 || conns.dialled[0].closed {
+		t.Errorf("Do after refused calls = %d, %v after %d dials; want the first connection kept open", got, err,
+			len(conns.dialled))
+	}
+}
+
+func TestLazyRedialsOnceWhenAnOpenConnectionBreaks(t *testing.T) {
 	t.Parallel()
 
 	var conns dialer
@@ -82,7 +113,7 @@ func TestLazyRedialsOnceWhenAnOpenConnectionFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := Do(t.Context(), lazy, failOn(0))
+	got, err := Do(t.Context(), lazy, breakOn(0))
 	if err != nil || got != 1 || !conns.dialled[0].closed {
 		t.Fatalf("Do failing on the open connection = %d, %v; want it closed and the call run on a new one", got, err)
 	}
@@ -101,7 +132,7 @@ func TestLazyFailsWhenANewConnectionFails(t *testing.T) {
 
 	lazy := NewLazy(conns.dial)
 
-	_, err := Do(t.Context(), lazy, failOn(0))
+	_, err := Do(t.Context(), lazy, breakOn(0))
 	if !errors.Is(err, errBroken) || len(conns.dialled) != 1 || !conns.dialled[0].closed {
 		t.Fatalf("Do failing on a new connection = %v after %d dials; want its error, one dial and it closed",
 			err, len(conns.dialled))

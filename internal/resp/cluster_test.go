@@ -1,6 +1,7 @@
 package resp_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -197,6 +198,47 @@ func TestStandaloneTransactsEverythingInOneRoundTrip(t *testing.T) {
 
 	if got := srv.RoundTrips(); got != 1 {
 		t.Errorf("round trips = %d, want 1", got)
+	}
+}
+
+func TestStandaloneRedialsOnlyWhenItsConnectionBreaks(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	srv.Set("text", "value")
+	srv.RPush("a", "1")
+
+	store := resp.NewStandalone(testTarget(srv))
+
+	t.Cleanup(func() { _ = store.Close() })
+
+	wantLengths(t, store, []string{"a"}, []any{int64(1)})
+
+	_, err := store.Transact(t.Context(), lengths([]string{"text"}))
+	if _, isReply := errors.AsType[*resp.ReplyError](err); !isReply {
+		t.Fatalf("Transact of LLEN on a string = %v, want the WRONGTYPE reply", err)
+	}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err = store.Transact(cancelled, lengths([]string{"a"}))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Transact with a cancelled context = %v, want context.Canceled", err)
+	}
+
+	wantLengths(t, store, []string{"a"}, []any{int64(1)})
+
+	if accepted := srv.Accepted(); accepted != 1 {
+		t.Errorf("%d connections, want 1: an error reply and a cancelled call leave it usable", accepted)
+	}
+
+	srv.DropConnections()
+
+	wantLengths(t, store, []string{"a"}, []any{int64(1)})
+
+	if accepted := srv.Accepted(); accepted != 2 {
+		t.Errorf("%d connections after the server dropped them, want 2: one redial", accepted)
 	}
 }
 

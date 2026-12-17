@@ -1,7 +1,6 @@
 package queue
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -43,14 +42,6 @@ type beanstalkdProbe struct {
 	conn *netconn.Lazy[*beanstalk.Conn]
 }
 
-// tubeStats is what one stats-tube call read: the stats, or the error of a
-// call that left the connection usable, such as an error reply, which
-// netconn.Do must not take for a broken connection.
-type tubeStats struct {
-	stats map[string]beanstalk.TubeStats
-	err   error
-}
-
 func openBeanstalkdProbe(conn Connection) (*beanstalkdProbe, error) {
 	addr, err := conn.BeanstalkdAddr()
 	if err != nil {
@@ -70,22 +61,15 @@ func (b *beanstalkdProbe) Depths(ctx context.Context, queues []string, _ time.Ti
 		return []Depth{}, nil
 	}
 
-	read, err := netconn.Do(ctx, b.conn, func(conn *beanstalk.Conn) (tubeStats, error) {
-		stats, err := conn.StatsTubes(ctx, queues)
-		if err != nil && conn.Usable() {
-			return tubeStats{stats: nil, err: err}, nil
-		}
-
-		return tubeStats{stats: stats, err: nil}, err //nolint:wrapcheck // Depths names the server
+	stats, err := netconn.Do(ctx, b.conn, func(conn *beanstalk.Conn) (map[string]beanstalk.TubeStats, error) {
+		return conn.StatsTubes(ctx, queues)
 	})
-
-	err = cmp.Or(err, read.err)
 	if err != nil {
 		return nil, fmt.Errorf("read beanstalkd queue depths (%s): %w", b.addr, err)
 	}
 
-	counts := make(map[string]Depth, len(read.stats))
-	for name, tube := range read.stats {
+	counts := make(map[string]Depth, len(stats))
+	for name, tube := range stats {
 		counts[name] = Depth{
 			Queue:    name,
 			Pending:  tube.Ready,
