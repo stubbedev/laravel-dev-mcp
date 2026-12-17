@@ -212,9 +212,33 @@ func TestPlanRejectsUnknownNamesWithTheList(t *testing.T) {
 func TestPlanRejectsAProcessNamedLikeABuiltIn(t *testing.T) {
 	t.Parallel()
 
-	_, err := planApp(t, laraveltest.Files{}, withProcess(devconfig.Defaults(), ServeName, "php", "-S"), nil, nil)
-	if !errors.Is(err, errDuplicatePart) {
-		t.Fatalf("got %v, want errDuplicatePart", err)
+	redis := laraveltest.Files{queueConfig: redisQueue}
+	sync := laraveltest.Files{queueConfig: syncQueue}
+	reverb := laraveltest.Files{laravel.ComposerLockFile: reverbLock}
+	bare, defaults, mail := laraveltest.Files{}, devconfig.Defaults(), withGroups(mailGroup)
+
+	cases := []struct {
+		name, process string
+		files         laraveltest.Files
+		cfg           devconfig.Config
+	}{
+		{name: "serve", process: ServeName, files: bare, cfg: defaults},
+		{name: "queue with mapped groups", process: QueueName, files: redis, cfg: mail},
+		{name: "queue with a sync connection", process: QueueName, files: sync, cfg: mail},
+		{name: "a queue group", process: QueuePartName(bulkGroup), files: redis, cfg: mail},
+		{name: "ws without a websocket server", process: WSName, files: bare, cfg: defaults},
+		{name: "ws with reverb", process: WSName, files: reverb, cfg: defaults},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			parts, err := planApp(t, test.files, withProcess(test.cfg, test.process, "true"), nil, nil)
+			if !errors.Is(err, errBuiltInName) || !strings.Contains(err.Error(), "processes."+test.process) {
+				t.Fatalf("parts %q, %v; want processes.%s %v", Names(parts), err, test.process, errBuiltInName)
+			}
+		})
 	}
 }
 
@@ -249,13 +273,13 @@ func TestPlanReportsEveryIndependentError(t *testing.T) {
 		{
 			name: "a process named queue and the Horizon error", files: unmappableHorizon(),
 			cfg: withProcess(devconfig.Defaults(), QueueName, "php", "artisan", "queue:work"), only: nil, except: nil,
-			want: []string{"processes.queue " + errDuplicatePart.Error(), queue.HorizonConfigFile()},
+			want: []string{"processes.queue " + errBuiltInName.Error(), queue.HorizonConfigFile()},
 		},
 		{
 			name: "two processes named like built-ins and a broken package.json", files: broken, cfg: twoBuiltIns,
 			only: nil, except: nil,
 			want: []string{
-				"processes.serve " + errDuplicatePart.Error(), "processes.ws " + errDuplicatePart.Error(),
+				"processes.serve " + errBuiltInName.Error(), "processes.ws " + errBuiltInName.Error(),
 				"parse " + packageJSON,
 			},
 		},

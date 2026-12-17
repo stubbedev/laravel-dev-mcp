@@ -36,7 +36,7 @@ var (
 	// ErrUnknownPart is a name --only or --except gives that selects no part.
 	ErrUnknownPart = errors.New("unknown part")
 
-	errDuplicatePart = errors.New("names a built-in part")
+	errBuiltInName = errors.New("names a built-in part")
 )
 
 // Kind is what runs a part.
@@ -72,7 +72,10 @@ type Part struct {
 // per queue group unless the queue connection is sync or unset; ws when the
 // app has a websocket server; each of cfg.Processes; and vite, the
 // package.json dev script run with the package manager of the lockfile, unless
-// processes.vite replaces it. only keeps the parts it names, except drops
+// processes.vite replaces it. serve, queue and ws are reserved whatever the
+// app has: a process named like one of them, or <name>:<anything>, is an
+// error, since --only and --except would select it with the built-in part.
+// only keeps the parts it names, except drops
 // them; a name also selects the parts named <name>:<anything>, so queue
 // selects every group. A name that selects nothing wraps ErrUnknownPart.
 // When groups holds an error, Plan fails with it if the plan would run the
@@ -135,16 +138,16 @@ func detect(project *laravel.Project, cfg devconfig.Config, queued []Part) ([]Pa
 	}
 
 	errs := []error{wsErr}
-	builtIns := len(parts)
 
 	for _, name := range slices.Sorted(maps.Keys(cfg.Processes)) {
-		if slices.ContainsFunc(parts[:builtIns], func(part Part) bool { return part.Name == name }) {
-			errs = append(errs, fmt.Errorf("processes.%s %w", name, errDuplicatePart))
+		part := processPart(name, cfg.Processes[name])
+		if slices.ContainsFunc(reservedNames(), part.selectedBy) {
+			errs = append(errs, fmt.Errorf("processes.%s %w", name, errBuiltInName))
 
 			continue
 		}
 
-		parts = append(parts, processPart(name, cfg.Processes[name]))
+		parts = append(parts, part)
 	}
 
 	if _, replaced := cfg.Processes[ViteName]; !replaced {
@@ -162,6 +165,10 @@ func detect(project *laravel.Project, cfg devconfig.Config, queued []Part) ([]Pa
 	}
 
 	return parts, nil
+}
+
+func reservedNames() []string {
+	return []string{ServeName, QueueName, WSName}
 }
 
 func queueParts(project *laravel.Project, groups queue.DetectedGroups) ([]Part, error) {
