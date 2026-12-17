@@ -51,6 +51,17 @@ func TestReferenceCoversEveryCommandAndSetting(t *testing.T) {
 	}
 }
 
+func TestReferenceShowsASettingsBounds(t *testing.T) {
+	t.Parallel()
+
+	got := runFake(t, helpName, "--"+markdownFlag)
+	want := "| `processes.<name>.port` | integer, at least 1, at most " + strconv.Itoa(devconfig.MaxPort) + " |"
+
+	if !strings.Contains(got.stdout, want) {
+		t.Errorf("reference lacks %q", want)
+	}
+}
+
 func TestReferenceRendersTheExitCodeTable(t *testing.T) {
 	t.Parallel()
 

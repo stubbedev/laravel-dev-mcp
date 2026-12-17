@@ -347,6 +347,10 @@ func settingType(schema *jsonschema.Schema) string {
 		text += ", at least " + strconv.FormatFloat(*schema.Minimum, 'f', -1, 64)
 	}
 
+	if schema.Maximum != nil {
+		text += ", at most " + strconv.FormatFloat(*schema.Maximum, 'f', -1, 64)
+	}
+
 	return text
 }
 

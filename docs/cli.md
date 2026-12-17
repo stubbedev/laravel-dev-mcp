@@ -433,7 +433,7 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `processes.<name>.cwd` | string |  | Working directory, relative to the app root. |
 | `processes.<name>.env` | object of string |  | Extra environment variables; {host} and {port} are replaced in their values. |
 | `processes.<name>.lazy` | boolean |  | Start the process on its first connection, stop it after idle. |
-| `processes.<name>.port` | integer, at least 1 |  | The port the process listens on, also in $PORT; required with lazy. |
+| `processes.<name>.port` | integer, at least 1, at most 65535 |  | The port the process listens on, also in $PORT; required with lazy. |
 | `processes.<name>.run` | string or array of string (`laraveld-command`) |  | Required. The command to run; {host} and {port} are replaced. |
 | `processes.<name>.watch` | boolean |  | Restart the process on change. |
 | `queue` | object |  | Queue workers, autoscaled per group. |
