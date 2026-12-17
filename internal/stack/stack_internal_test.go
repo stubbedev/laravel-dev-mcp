@@ -2,6 +2,7 @@ package stack
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -27,6 +28,8 @@ const (
 	mailGroup     = "mail"
 	bulkGroup     = "bulk"
 	horizonName   = "horizon"
+	unknownName   = "nope"
+	typoName      = "qeue"
 )
 
 func withGroups(names ...string) devconfig.Config {
@@ -192,7 +195,8 @@ func TestPlanRejectsUnknownNamesWithTheList(t *testing.T) {
 	}
 	cfg := withProcess(withGroups(mailGroup, bulkGroup), horizonName, "php", "artisan", horizonName)
 
-	for _, selection := range [][2][]string{{{"nope"}, nil}, {nil, {"queue:nope"}}, {{ServeName}, {"qeue"}}} {
+	selections := [][2][]string{{{unknownName}, nil}, {nil, {QueuePartName(unknownName)}}, {{ServeName}, {typoName}}}
+	for _, selection := range selections {
 		_, err := planApp(t, files, cfg, selection[0], selection[1])
 		if !errors.Is(err, ErrUnknownPart) {
 			t.Fatalf("%q: %v, want ErrUnknownPart", selection, err)
@@ -214,16 +218,79 @@ func TestPlanRejectsAProcessNamedLikeABuiltIn(t *testing.T) {
 	}
 }
 
-func TestPlanFailsWithTheHorizonErrorOnlyWhenItRunsTheQueue(t *testing.T) {
-	t.Parallel()
+func unknownPart(name string) string {
+	return fmt.Sprintf("%s %q", ErrUnknownPart, name)
+}
 
-	files := laraveltest.Files{
+func unmappableHorizon() laraveltest.Files {
+	return laraveltest.Files{
 		laravel.ComposerLockFile: `{"packages": [{"name": "` + queue.HorizonPackage + `", "version": "v5.30.0"}]}`,
 		queue.HorizonConfigFile(): `<?php return ['defaults' => [
 			'a' => ['connection' => 'redis'], 'b' => ['connection' => 'redis-long']]];`,
 		queueConfig: redisQueue,
 		packageJSON: devPackage,
 	}
+}
+
+func TestPlanReportsEveryIndependentError(t *testing.T) {
+	t.Parallel()
+
+	broken := laraveltest.Files{laravel.ComposerLockFile: reverbLock, packageJSON: "{"}
+	twoBuiltIns := withProcess(devconfig.Defaults(), ServeName, "php", "-S")
+	twoBuiltIns.Processes[WSName] = devconfig.Process{Run: []string{"soketi"}, Watch: false, Cwd: "", Env: nil}
+
+	cases := []struct {
+		name         string
+		files        laraveltest.Files
+		cfg          devconfig.Config
+		only, except []string
+		want         []string
+	}{
+		{
+			name: "a process named queue and the Horizon error", files: unmappableHorizon(),
+			cfg: withProcess(devconfig.Defaults(), QueueName, "php", "artisan", "queue:work"), only: nil, except: nil,
+			want: []string{"processes.queue " + errDuplicatePart.Error(), queue.HorizonConfigFile()},
+		},
+		{
+			name: "two processes named like built-ins and a broken package.json", files: broken, cfg: twoBuiltIns,
+			only: nil, except: nil,
+			want: []string{
+				"processes.serve " + errDuplicatePart.Error(), "processes.ws " + errDuplicatePart.Error(),
+				"parse " + packageJSON,
+			},
+		},
+		{
+			name: "unknown names and the Horizon error", files: unmappableHorizon(), cfg: devconfig.Defaults(),
+			only: []string{unknownName, QueuePartName(mailGroup)}, except: []string{typoName},
+			want: []string{
+				queue.HorizonConfigFile(), unknownPart(unknownName), unknownPart(QueuePartName(mailGroup)),
+				unknownPart(typoName),
+			},
+		},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			parts, err := planApp(t, test.files, test.cfg, test.only, test.except)
+			if err == nil {
+				t.Fatalf("parts %q, want errors %q", Names(parts), test.want)
+			}
+
+			for _, want := range test.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%v\ndoes not report %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanFailsWithTheHorizonErrorOnlyWhenItRunsTheQueue(t *testing.T) {
+	t.Parallel()
+
+	files := unmappableHorizon()
 
 	cases := []struct {
 		only, except []string

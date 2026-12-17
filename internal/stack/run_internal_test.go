@@ -220,7 +220,7 @@ func TestRunRoutesRestartsToTheRunningUnitAndRerunsADownOne(t *testing.T) {
 
 	events.expectDown(t, flakyName)
 
-	for _, name := range []string{steadyName, flakyName, "nope"} {
+	for _, name := range []string{steadyName, flakyName, unknownName} {
 		answered := make(chan struct{})
 		restarts <- Restart{Name: name, Done: answered}
 

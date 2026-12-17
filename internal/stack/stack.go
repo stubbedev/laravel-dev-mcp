@@ -76,7 +76,8 @@ type Part struct {
 // them; a name also selects the parts named <name>:<anything>, so queue
 // selects every group. A name that selects nothing wraps ErrUnknownPart.
 // When groups holds an error, Plan fails with it if the plan would run the
-// queue or only or except names a queue group.
+// queue or only or except names a queue group. Plan reports every error it
+// finds together.
 func Plan(
 	project *laravel.Project,
 	cfg devconfig.Config,
@@ -84,25 +85,28 @@ func Plan(
 	only, except []string,
 ) ([]Part, error) {
 	queued, queueErr := queueParts(project, groups)
-	if queueErr != nil && slices.ContainsFunc(slices.Concat(only, except), IsQueuePart) {
-		return nil, queueErr
+	if !runsQueue(queued, only, except) {
+		queueErr = nil
 	}
 
 	parts, err := detect(project, cfg, queued)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(queueErr, err)
 	}
 
 	selected, err := selectParts(parts, only, except)
+
+	err = errors.Join(queueErr, err)
 	if err != nil {
 		return nil, err
 	}
 
-	if queueErr != nil && slices.ContainsFunc(selected, func(part Part) bool { return part.Kind == Queue }) {
-		return nil, queueErr
-	}
-
 	return selected, nil
+}
+
+func runsQueue(queued []Part, only, except []string) bool {
+	return slices.ContainsFunc(slices.Concat(only, except), IsQueuePart) ||
+		slices.ContainsFunc(queued, func(part Part) bool { return part.keptBy(only, except) })
 }
 
 // Inherits says whether p runs with the variable key of laraveld's
@@ -125,36 +129,36 @@ func IsQueuePart(name string) bool {
 func detect(project *laravel.Project, cfg devconfig.Config, queued []Part) ([]Part, error) {
 	parts := append([]Part{builtIn(ServeName, Serve)}, queued...)
 
-	hasWS, err := websockets(project, cfg.WS)
-	if err != nil {
-		return nil, err
-	}
-
+	hasWS, wsErr := websockets(project, cfg.WS)
 	if hasWS {
 		parts = append(parts, builtIn(WSName, WebSocket))
 	}
 
+	errs := []error{wsErr}
 	builtIns := len(parts)
 
 	for _, name := range slices.Sorted(maps.Keys(cfg.Processes)) {
 		if slices.ContainsFunc(parts[:builtIns], func(part Part) bool { return part.Name == name }) {
-			return nil, fmt.Errorf("processes.%s %w", name, errDuplicatePart)
+			errs = append(errs, fmt.Errorf("processes.%s %w", name, errDuplicatePart))
+
+			continue
 		}
 
 		parts = append(parts, processPart(name, cfg.Processes[name]))
 	}
 
-	if _, replaced := cfg.Processes[ViteName]; replaced {
-		return parts, nil
+	if _, replaced := cfg.Processes[ViteName]; !replaced {
+		vite, found, err := viteProcess(os.DirFS(project.Root()))
+		errs = append(errs, err)
+
+		if found {
+			parts = append(parts, processPart(ViteName, vite))
+		}
 	}
 
-	vite, found, err := viteProcess(os.DirFS(project.Root()))
+	err := errors.Join(errs...)
 	if err != nil {
 		return nil, err
-	}
-
-	if found {
-		parts = append(parts, processPart(ViteName, vite))
 	}
 
 	return parts, nil
@@ -240,15 +244,24 @@ func viteProcess(app fs.FS) (devconfig.Process, bool, error) {
 }
 
 func selectParts(parts []Part, only, except []string) ([]Part, error) {
+	var errs []error
+
 	for _, name := range slices.Concat(only, except) {
 		if !slices.ContainsFunc(parts, func(part Part) bool { return part.selectedBy(name) }) {
-			return nil, fmt.Errorf("%w %q; parts: %s", ErrUnknownPart, name, strings.Join(Names(parts), ", "))
+			errs = append(errs, fmt.Errorf("%w %q; parts: %s", ErrUnknownPart, name, strings.Join(Names(parts), ", ")))
 		}
 	}
 
-	return slices.DeleteFunc(parts, func(part Part) bool {
-		return (len(only) > 0 && !part.selectedByAny(only)) || part.selectedByAny(except)
-	}), nil
+	err := errors.Join(errs...)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(parts, func(part Part) bool { return !part.keptBy(only, except) }), nil
+}
+
+func (p Part) keptBy(only, except []string) bool {
+	return (len(only) == 0 || p.selectedByAny(only)) && !p.selectedByAny(except)
 }
 
 func (p Part) selectedBy(name string) bool {
