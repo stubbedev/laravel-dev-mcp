@@ -21,10 +21,10 @@ import (
 // count as a crash.
 const HealthyUptime = 15 * time.Second
 
-const (
-	maxCrashes  = 5
-	stderrLines = 20
-)
+// MaxCrashes is how many crashes in a row make Run give up.
+const MaxCrashes = 5
+
+const stderrLines = 20
 
 //nolint:gochecknoglobals // a constant cause; Go has no struct constants
 var requestCause = startCause{kind: Restarted, reason: ReasonRequest, paths: nil}
@@ -74,15 +74,6 @@ type Process struct {
 	Events func(Event)
 }
 
-// Run starts p and keeps it running until ctx ends, then stops its group and
-// returns nil. It returns an error when Start fails, when the change stream
-// reports a watch error, or, without watching, wrapping ErrGaveUp once the
-// process crashed too often in a row. The group is stopped before Run returns
-// in every case.
-func Run(ctx context.Context, p Process) error {
-	return supervised(ctx, p, clock.System{})
-}
-
 type state func(ctx context.Context) state
 
 type batchHandler func(ctx context.Context, b watch.Batch) state
@@ -107,7 +98,13 @@ type supervisor struct {
 	requested []chan<- struct{}
 }
 
-func supervised(ctx context.Context, proc Process, clk clock.Clock) error {
+// Run starts p and keeps it running until ctx ends, then stops its group and
+// returns nil. It returns an error when Start fails, when the change stream
+// reports a watch error, or, without watching, wrapping ErrGaveUp once the
+// process crashed too often in a row. The group is stopped before Run returns
+// in every case. clk times the crash backoff and the stable run that resets
+// it, and stamps the events.
+func Run(ctx context.Context, proc Process, clk clock.Clock) error {
 	if proc.Start == nil {
 		return fmt.Errorf("%w for %q", errNoStart, proc.Name)
 	}
@@ -226,7 +223,7 @@ func (s *supervisor) exited(ctx context.Context) state {
 
 	s.crashes++
 
-	if s.crashes >= maxCrashes {
+	if s.crashes >= MaxCrashes {
 		return s.gaveUp(exitedEvent)
 	}
 

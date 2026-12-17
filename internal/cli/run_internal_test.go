@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/clock"
+	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/supervise"
 	"github.com/stubbedev/laraveld/internal/testfs"
@@ -20,10 +22,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/watch"
 )
 
-const (
-	testGrace    = "--" + graceFlag + "=1s"
-	giveUpWithin = 30 * time.Second
-)
+const testGrace = "--" + graceFlag + "=1s"
 
 type lockedBuffer struct {
 	mu  sync.Mutex
@@ -116,13 +115,7 @@ func (r *liveRun) line() string {
 func (r *liveRun) wait() int {
 	r.t.Helper()
 
-	return r.waitWithin(testwait.Timeout)
-}
-
-func (r *liveRun) waitWithin(within time.Duration) int {
-	r.t.Helper()
-
-	exit, _ := testwait.ReceiveWithin(r.t, r.exit, within)
+	exit, _ := testwait.Receive(r.t, r.exit)
 	r.exit <- exit
 
 	return exit
@@ -271,12 +264,23 @@ func TestRunWatchSet(t *testing.T) {
 func TestRunWithoutWatchingGivesUpAndExitsOne(t *testing.T) {
 	t.Parallel()
 
-	live := startRun(t, "-C", watchedApp(t), runName, "--"+noWatchFlag, "--",
-		"sh", "-c", "echo crashing >&2; exit 3")
+	fake := clocktest.New(time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC))
+	args := []string{"-C", watchedApp(t), runName, "--" + noWatchFlag, "--", "sh", "-c", "echo crashing >&2; exit 3"}
+	live := startLive(t, map[string]string{pathVar: os.Getenv(pathVar)}, func(ctx context.Context, process host) int {
+		process.clock = fake
 
-	if exit := live.waitWithin(giveUpWithin); exit != exitFailure {
+		return run(ctx, args, process)
+	})
+
+	for crash := 1; crash < supervise.MaxCrashes; crash++ {
+		fake.Next(t, clock.Backoff(crash)).Fire()
+	}
+
+	if exit := live.wait(); exit != exitFailure {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitFailure, live.stderr)
 	}
+
+	fake.NoNext(t)
 
 	stderr := live.stderr.String()
 	if !strings.Contains(stderr, statusPrefix+"sh: "+string(supervise.GaveUp)) ||

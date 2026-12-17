@@ -299,7 +299,7 @@ func (c supervisedCommand) runEmitting(ctx context.Context, out Output, feed sta
 		Restarts: restarts,
 		Grace:    c.grace,
 		Events:   events.emit,
-	})
+	}, c.clock)
 
 	return errors.Join(runErr, events.err)
 }

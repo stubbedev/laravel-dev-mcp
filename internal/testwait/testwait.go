@@ -43,22 +43,14 @@ func Closed(tb testing.TB, done <-chan struct{}) {
 func Receive[T any](tb testing.TB, values <-chan T) (T, bool) {
 	tb.Helper()
 
-	return ReceiveWithin(tb, values, Timeout)
-}
-
-// ReceiveWithin is Receive for what takes longer than Timeout by design,
-// failing the test once within has passed.
-func ReceiveWithin[T any](tb testing.TB, values <-chan T, within time.Duration) (T, bool) {
-	tb.Helper()
-
-	timer := time.NewTimer(within)
+	timer := time.NewTimer(Timeout)
 	defer timer.Stop()
 
 	select {
 	case value, ok := <-values:
 		return value, ok
 	case <-timer.C:
-		tb.Fatalf("nothing received within %v", within)
+		tb.Fatalf("nothing received within %v", Timeout)
 
 		var zero T
 

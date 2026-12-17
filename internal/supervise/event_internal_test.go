@@ -18,7 +18,7 @@ func gaveUpEvent() Event {
 		Reason:      "",
 		Paths:       nil,
 		Delay:       0,
-		Crashes:     maxCrashes,
+		Crashes:     MaxCrashes,
 		ReloadError: "",
 		Stderr:      []string{"PHP Parse error", "in app/Foo.php"},
 	}

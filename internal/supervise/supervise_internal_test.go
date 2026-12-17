@@ -83,7 +83,7 @@ func supervise(t *testing.T, start startFunc, changes <-chan watch.Batch, onChan
 	go func() {
 		defer close(sup.finished)
 
-		sup.err = supervised(ctx, proc, sup.clock)
+		sup.err = Run(ctx, proc, sup.clock)
 	}()
 
 	t.Cleanup(func() {
@@ -188,7 +188,7 @@ func (sup *runner) crashUntilGaveUp(started Event) Event {
 
 	running := started
 
-	for crash := range maxCrashes - 1 {
+	for crash := range MaxCrashes - 1 {
 		delay := clock.Backoff(crash + 1)
 
 		running = sup.crash(running, crash+1, delay)
@@ -197,8 +197,8 @@ func (sup *runner) crashUntilGaveUp(started Event) Event {
 	sup.requireExit(crashCode)
 
 	gaveUp := sup.next(GaveUp)
-	if gaveUp.Exit == nil || gaveUp.Code != crashCode || gaveUp.Crashes != maxCrashes {
-		sup.t.Fatalf("gave up with %s, want exit code %d after %d crashes", gaveUp, crashCode, maxCrashes)
+	if gaveUp.Exit == nil || gaveUp.Code != crashCode || gaveUp.Crashes != MaxCrashes {
+		sup.t.Fatalf("gave up with %s, want exit code %d after %d crashes", gaveUp, crashCode, MaxCrashes)
 	}
 
 	sup.clock.NoNext(sup.t)
@@ -598,7 +598,7 @@ func TestRunRejectsMissingStart(t *testing.T) {
 		Restarts: nil,
 		Grace:    0,
 		Events:   nil,
-	})
+	}, clocktest.New(time.Time{}))
 	if !errors.Is(err, errNoStart) {
 		t.Fatalf("run returned %v, want %v", err, errNoStart)
 	}
