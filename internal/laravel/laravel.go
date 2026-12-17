@@ -30,8 +30,15 @@ const EnvExample = DotEnv + ".example"
 // ComposerLockFile is the app's composer lock file.
 const ComposerLockFile = "composer.lock"
 
-// EnvOverlay is the file that overlays DotEnv for the environment envName.
+// EnvOverlay is the env file Laravel loads instead of DotEnv for the
+// environment envName, when it exists.
 func EnvOverlay(envName string) string { return DotEnv + "." + envName }
+
+// appEnvKey is the variable that names the app's environment.
+const appEnvKey = "APP_ENV"
+
+// testingEnv is the environment phpunit.xml's <env> entries apply to.
+const testingEnv = "testing"
 
 // ArtisanFile is the entrypoint whose presence marks a Laravel app root.
 const ArtisanFile = "artisan"
@@ -44,9 +51,11 @@ func ArtisanCommand(php []string, args ...string) []string {
 
 // Options configures a Project.
 type Options struct {
-	// EnvName selects the environment that resolves env and config: empty is
-	// the live app (.env); a name overlays .env.<name> and, for "testing",
-	// phpunit.xml's <env> entries.
+	// EnvName selects the environment that resolves env and config, as
+	// artisan's --env does: .env.<name> is read instead of .env when it
+	// exists, and for "testing" phpunit.xml's <env> entries overlay it. Empty,
+	// or a name without its file, reads the file the process's APP_ENV
+	// selects the same way, else .env.
 	EnvName string
 	// PHP is the command artisan runs under, such as php or
 	// frankenphp php-cli; empty means DefaultPHPBin.
@@ -128,7 +137,13 @@ func IsRoot(dir string) bool {
 		return false
 	}
 
-	info, err := os.Stat(filepath.Join(dir, ArtisanFile))
+	return isFile(filepath.Join(dir, ArtisanFile))
+}
+
+// isFile reports whether path is a file other than a directory, as PHP's
+// is_file does.
+func isFile(path string) bool {
+	info, err := os.Stat(path)
 
 	return err == nil && !info.IsDir()
 }
@@ -298,23 +313,33 @@ func (p *Project) PHPVersion(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
-// envFiles are the variables the project's own files set. For the live
-// environment that is just .env. With an EnvName, .env.<name> overlays .env
-// and, for "testing", phpunit.xml's <env> entries overlay both, mirroring how
-// Laravel resolves config under tests.
+// envFiles are the variables the project's own files set: the env file
+// Laravel loads and, for "testing", phpunit.xml's <env> entries over it,
+// mirroring how Laravel resolves config under tests.
 func (p *Project) envFiles() map[string]string {
-	base := p.EnvFile(DotEnv)
-	if p.envName == "" {
-		return base
+	files := p.EnvFile(p.envFileName())
+
+	if p.envName == testingEnv {
+		maps.Copy(files, p.phpunitEnv())
 	}
 
-	maps.Copy(base, p.EnvFile(EnvOverlay(p.envName)))
+	return files
+}
 
-	if p.envName == "testing" {
-		maps.Copy(base, p.phpunitEnv())
+// envFileName is the env file Laravel's LoadEnvironmentVariables loads:
+// .env.<--env> when it exists, else .env.<APP_ENV> of the process
+// environment when APP_ENV is truthy and that file exists, else .env.
+func (p *Project) envFileName() string {
+	if p.envName != "" && isFile(p.Path(EnvOverlay(p.envName))) {
+		return EnvOverlay(p.envName)
 	}
 
-	return base
+	appEnv, _ := lookupEnv(environment{process: p.processEnv, files: nil}, appEnvKey)
+	if phpTruthy(appEnv) && isFile(p.Path(EnvOverlay(phpString(appEnv)))) {
+		return EnvOverlay(phpString(appEnv))
+	}
+
+	return DotEnv
 }
 
 // environment is what env() reads for the project: the process environment,

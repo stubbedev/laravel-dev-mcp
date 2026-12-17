@@ -137,7 +137,7 @@ func (e *Env) registerFlags(flags *pflag.FlagSet) {
 	flags.StringVarP(&e.dir, "dir", "C", e.dir,
 		"the Laravel app to act on; default: the nearest ancestor with an artisan file")
 	flags.StringVar(&e.envName, envFlag, e.envName,
-		"overlay .env.<name> (and phpunit.xml for testing) on the app's .env")
+		"read .env.<name> instead of .env when it exists, as artisan --env does (and phpunit.xml for testing)")
 	flags.BoolVar(&e.json, jsonFlag, e.json, "machine-readable JSON output")
 	flags.BoolVar(&e.plain, plainFlag, e.plain, "plain text without colour; the default when stdout is not a terminal")
 	flags.BoolVarP(&e.quiet, "quiet", "q", e.quiet, "no status lines on stderr")

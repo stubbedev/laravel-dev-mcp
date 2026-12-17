@@ -26,7 +26,7 @@ Every command takes these.
 
 ```text
   -C, --dir string   the Laravel app to act on; default: the nearest ancestor with an artisan file
-      --env string   overlay .env.<name> (and phpunit.xml for testing) on the app's .env
+      --env string   read .env.<name> instead of .env when it exists, as artisan --env does (and phpunit.xml for testing)
       --json         machine-readable JSON output
       --plain        plain text without colour; the default when stdout is not a terminal
   -q, --quiet        no status lines on stderr

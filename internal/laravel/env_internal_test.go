@@ -11,38 +11,74 @@ import (
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
-func TestEnvFilesOverlay(t *testing.T) {
+const (
+	liveDatabase = "app"
+	stagingEnv   = "staging"
+)
+
+func TestEnvFileIsChosenAsLaravelChoosesIt(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	write := func(name, body string) {
-		err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(".env", "DB_DATABASE=app\nDB_USERNAME=root\n")
-	write(".env.testing", "DB_DATABASE=app_testing\n")
-	write("phpunit.xml", `<phpunit><php><env name="DB_HOST" value="127.0.0.1"/></php></phpunit>`)
+	testfs.WriteTree(t, dir, map[string]string{
+		DotEnv:                 "DB_DATABASE=" + liveDatabase + "\nDB_USERNAME=root\n",
+		EnvOverlay(testingEnv): "DB_DATABASE=app_testing\n",
+		EnvOverlay(stagingEnv): "DB_DATABASE=app_staging\n",
+		EnvOverlay("1"):        "DB_DATABASE=app_true\n",
+		"phpunit.xml":          `<phpunit><php><env name="DB_HOST" value="127.0.0.1"/></php></phpunit>`,
+	})
 
 	cache := NewCache()
 
-	live := New(dir, Options{EnvName: "", PHP: nil, Cache: cache, ProcessEnv: nil})
-	if got := live.envFiles()["DB_DATABASE"]; got != "app" {
-		t.Fatalf("default DB_DATABASE = %q, want app", got)
+	cases := []struct {
+		name     string
+		envName  string
+		appEnv   string
+		database string
+	}{
+		{name: "live", envName: "", appEnv: "", database: liveDatabase},
+		{name: "--env", envName: testingEnv, appEnv: "", database: "app_testing"},
+		{name: "--env over APP_ENV", envName: testingEnv, appEnv: stagingEnv, database: "app_testing"},
+		{name: "APP_ENV", envName: "", appEnv: stagingEnv, database: "app_staging"},
+		{name: "--env without its file", envName: "local", appEnv: stagingEnv, database: "app_staging"},
+		{name: "APP_ENV without its file", envName: "", appEnv: "local", database: liveDatabase},
+		{name: "APP_ENV cast as env() casts it", envName: "", appEnv: "true", database: "app_true"},
+		{name: "falsy APP_ENV", envName: "", appEnv: "0", database: liveDatabase},
 	}
 
-	env := New(dir, Options{EnvName: "testing", PHP: nil, Cache: cache, ProcessEnv: nil}).envFiles()
-	if env["DB_DATABASE"] != "app_testing" {
-		t.Fatalf(".env.testing overlay: DB_DATABASE = %q", env["DB_DATABASE"])
+	for _, testCase := range cases {
+		process := func(key string) (string, bool) {
+			return testCase.appEnv, key == appEnvKey && testCase.appEnv != ""
+		}
+
+		env := New(dir, Options{EnvName: testCase.envName, PHP: nil, Cache: cache, ProcessEnv: process}).envFiles()
+		if env["DB_DATABASE"] != testCase.database {
+			t.Errorf("%s: DB_DATABASE = %q, want %q", testCase.name, env["DB_DATABASE"], testCase.database)
+		}
+
+		if username, set := env["DB_USERNAME"]; set != (testCase.database == liveDatabase) ||
+			set && username != "root" {
+			t.Errorf("%s: DB_USERNAME = %q, %v; want it only from .env, which %s replaces",
+				testCase.name, username, set, EnvOverlay("<env>"))
+		}
 	}
 
-	if env["DB_HOST"] != "127.0.0.1" {
-		t.Fatalf("phpunit overlay: DB_HOST = %q", env["DB_HOST"])
+	underTests := New(dir, Options{EnvName: testingEnv, PHP: nil, Cache: cache, ProcessEnv: nil}).envFiles()
+	if underTests["DB_HOST"] != "127.0.0.1" {
+		t.Errorf("phpunit overlay: DB_HOST = %q", underTests["DB_HOST"])
 	}
+}
 
-	if env["DB_USERNAME"] != "root" {
-		t.Fatalf("base key lost: DB_USERNAME = %q", env["DB_USERNAME"])
+func TestEnvFileIsNotADirectory(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	testfs.Write(t, filepath.Join(dir, DotEnv), "DB_DATABASE="+liveDatabase+"\n")
+	testfs.Mkdir(t, filepath.Join(dir, EnvOverlay(stagingEnv)))
+
+	env := New(dir, Options{EnvName: stagingEnv, PHP: nil, Cache: nil, ProcessEnv: nil}).envFiles()
+	if env["DB_DATABASE"] != liveDatabase {
+		t.Errorf("DB_DATABASE = %q, want .env's app", env["DB_DATABASE"])
 	}
 }
 
