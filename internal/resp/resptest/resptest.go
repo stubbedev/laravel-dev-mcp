@@ -1,8 +1,9 @@
 // Package resptest is an in-process Redis for tests: a RESP2 server on a
 // loopback port that keeps strings, lists and sorted sets in memory, answers
-// the commands the project's Redis client sends, and publishes keyspace
-// notifications for its one database, numbered 0, to pattern subscribers as
-// notify-keyspace-events asks.
+// the commands the project's Redis client sends in each of its databases,
+// numbered from 0 and chosen with SELECT, and publishes keyspace notifications
+// on each database's channels to pattern subscribers as notify-keyspace-events
+// asks.
 package resptest
 
 import (
@@ -29,9 +30,7 @@ type Server struct {
 	commands map[string]command
 
 	mu         sync.Mutex
-	strs       map[string]string
-	lists      map[string][]string
-	zsets      map[string]map[string]float64
+	dbs        []*database
 	conns      map[net.Conn]struct{}
 	subs       map[net.Conn][]string
 	config     map[string]string
@@ -39,7 +38,22 @@ type Server struct {
 	roundTrips int
 }
 
-type handler func(s *Server, args []string) string
+// database is one numbered keyspace of the server.
+type database struct {
+	srv   *Server
+	index int
+	strs  map[string]string
+	lists map[string][]string
+	zsets map[string]map[string]float64
+}
+
+// DB is one of the server's databases, as SELECT picks it.
+type DB struct {
+	srv *Server
+	db  *database
+}
+
+type handler func(db *database, args []string) string
 
 type command struct {
 	handle  handler
@@ -57,14 +71,18 @@ const (
 	cmdExec        = "EXEC"
 	cmdGet         = "GET"
 	cmdSet         = "SET"
-	keyArg         = 1
-	keyValueArgs   = 2
-	keyRangeArgs   = 3
-	limitArgs      = 3
+	cmdSelect      = "SELECT"
+	// databases is how many databases the server has, numbered from 0, as
+	// Redis's default databases setting.
+	databases    = 16
+	keyArg       = 1
+	keyValueArgs = 2
+	keyRangeArgs = 3
+	limitArgs    = 3
 	// NotifyKeyspaceEvents is the server setting that selects the keyspace
 	// notifications published; it starts empty, as in Redis.
 	NotifyKeyspaceEvents = "notify-keyspace-events"
-	keyspaceChannel      = "__keyspace@0__:"
+	keyspaceChannel      = "__keyspace@%d__:"
 	flagKeyspace         = 'K'
 	flagAllClasses       = 'A'
 	classGeneric         = 'g'
@@ -76,6 +94,7 @@ const (
 	optLimit             = "LIMIT"
 	exclusivePre         = "("
 	syntaxError          = "syntax error"
+	dbOutOfRange         = "DB index is out of range"
 )
 
 var (
@@ -84,21 +103,21 @@ var (
 )
 
 func commands() map[string]command {
-	ok := func(*Server, []string) string { return replyOK }
+	ok := func(*database, []string) string { return replyOK }
 
 	return map[string]command{
-		"PING":          exactly(0, func(*Server, []string) string { return "+PONG" + crlf }),
+		"PING":          exactly(0, func(*database, []string) string { return "+PONG" + crlf }),
 		"AUTH":          atLeast(keyArg, ok),
-		"SELECT":        exactly(keyArg, ok),
-		cmdSet:          exactly(keyValueArgs, (*Server).setCmd),
-		cmdGet:          exactly(keyArg, (*Server).getCmd),
-		"DBSIZE":        exactly(0, (*Server).dbsize),
-		"LLEN":          exactly(keyArg, (*Server).llen),
-		"LRANGE":        exactly(keyRangeArgs, (*Server).lrange),
-		"ZCARD":         exactly(keyArg, (*Server).zcard),
-		"ZCOUNT":        exactly(keyRangeArgs, (*Server).zcount),
-		"CONFIG":        atLeast(1, (*Server).configCmd),
-		"ZRANGEBYSCORE": atLeast(keyRangeArgs, (*Server).zrangebyscore),
+		cmdSelect:       exactly(keyArg, ok),
+		cmdSet:          exactly(keyValueArgs, (*database).setCmd),
+		cmdGet:          exactly(keyArg, (*database).getCmd),
+		"DBSIZE":        exactly(0, (*database).dbsize),
+		"LLEN":          exactly(keyArg, (*database).llen),
+		"LRANGE":        exactly(keyRangeArgs, (*database).lrange),
+		"ZCARD":         exactly(keyArg, (*database).zcard),
+		"ZCOUNT":        exactly(keyRangeArgs, (*database).zcount),
+		"CONFIG":        atLeast(1, (*database).configCmd),
+		"ZRANGEBYSCORE": atLeast(keyRangeArgs, (*database).zrangebyscore),
 	}
 }
 
@@ -123,14 +142,22 @@ func Start(tb testing.TB) *Server {
 		listener:   listener,
 		commands:   commands(),
 		mu:         sync.Mutex{},
-		strs:       map[string]string{},
-		lists:      map[string][]string{},
-		zsets:      map[string]map[string]float64{},
+		dbs:        make([]*database, databases),
 		conns:      map[net.Conn]struct{}{},
 		subs:       map[net.Conn][]string{},
 		config:     map[string]string{NotifyKeyspaceEvents: ""},
 		refuseSet:  false,
 		roundTrips: 0,
+	}
+
+	for index := range srv.dbs {
+		srv.dbs[index] = &database{
+			srv:   srv,
+			index: index,
+			strs:  map[string]string{},
+			lists: map[string][]string{},
+			zsets: map[string]map[string]float64{},
+		}
 	}
 
 	tb.Cleanup(func() {
@@ -202,54 +229,72 @@ func (s *Server) RefuseConfigSet() {
 	s.refuseSet = true
 }
 
-// Set stores a string value.
-func (s *Server) Set(key, value string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// DB is database index, which the methods of Server act on for 0; it panics
+// for an index outside [0, databases), a mistake in the test.
+func (s *Server) DB(index int) DB {
+	return DB{srv: s, db: s.dbs[index]}
+}
 
-	s.strs[key] = value
-	s.notify(classString, "set", key)
+// Set stores a string value in database 0.
+func (s *Server) Set(key, value string) { s.DB(0).Set(key, value) }
+
+// RPush appends values to a list in database 0.
+func (s *Server) RPush(key string, values ...string) { s.DB(0).RPush(key, values...) }
+
+// Del removes key from database 0, whatever it holds.
+func (s *Server) Del(key string) { s.DB(0).Del(key) }
+
+// ZAdd adds member to a sorted set in database 0 with score.
+func (s *Server) ZAdd(key string, score float64, member string) { s.DB(0).ZAdd(key, score, member) }
+
+// Set stores a string value.
+func (d DB) Set(key, value string) {
+	d.srv.mu.Lock()
+	defer d.srv.mu.Unlock()
+
+	d.db.strs[key] = value
+	d.db.notify(classString, "set", key)
 }
 
 // RPush appends values to a list.
-func (s *Server) RPush(key string, values ...string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (d DB) RPush(key string, values ...string) {
+	d.srv.mu.Lock()
+	defer d.srv.mu.Unlock()
 
-	s.lists[key] = append(s.lists[key], values...)
-	s.notify(classList, "rpush", key)
+	d.db.lists[key] = append(d.db.lists[key], values...)
+	d.db.notify(classList, "rpush", key)
 }
 
 // Del removes key, whatever it holds.
-func (s *Server) Del(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (d DB) Del(key string) {
+	d.srv.mu.Lock()
+	defer d.srv.mu.Unlock()
 
-	if s.kindOf(key) == kindNone {
+	if d.db.kindOf(key) == kindNone {
 		return
 	}
 
-	delete(s.strs, key)
-	delete(s.lists, key)
-	delete(s.zsets, key)
-	s.notify(classGeneric, "del", key)
+	delete(d.db.strs, key)
+	delete(d.db.lists, key)
+	delete(d.db.zsets, key)
+	d.db.notify(classGeneric, "del", key)
 }
 
 // ZAdd adds member to a sorted set with score.
-func (s *Server) ZAdd(key string, score float64, member string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (d DB) ZAdd(key string, score float64, member string) {
+	d.srv.mu.Lock()
+	defer d.srv.mu.Unlock()
 
-	if s.zsets[key] == nil {
-		s.zsets[key] = map[string]float64{}
+	if d.db.zsets[key] == nil {
+		d.db.zsets[key] = map[string]float64{}
 	}
 
-	s.zsets[key][member] = score
-	s.notify(classZSet, "zadd", key)
+	d.db.zsets[key][member] = score
+	d.db.notify(classZSet, "zadd", key)
 }
 
-func (s *Server) notify(class rune, event, key string) {
-	flags := s.config[NotifyKeyspaceEvents]
+func (d *database) notify(class rune, event, key string) {
+	flags := d.srv.config[NotifyKeyspaceEvents]
 	if !strings.ContainsRune(flags, flagKeyspace) {
 		return
 	}
@@ -258,9 +303,9 @@ func (s *Server) notify(class rune, event, key string) {
 		return
 	}
 
-	channel := keyspaceChannel + key
+	channel := fmt.Sprintf(keyspaceChannel, d.index) + key
 
-	for conn, patterns := range s.subs {
+	for conn, patterns := range d.srv.subs {
 		for _, pattern := range patterns {
 			matched, err := path.Match(pattern, channel)
 			if err != nil || !matched {
@@ -298,7 +343,7 @@ func (s *Server) serve(conn net.Conn) {
 
 	reader := bufio.NewReader(conn)
 	writer := bufio.NewWriter(conn)
-	client := &client{conn: conn, writer: writer, multi: false, queued: nil}
+	client := &client{conn: conn, writer: writer, db: 0, multi: false, queued: nil}
 
 	for {
 		args, err := readCommand(reader)
@@ -325,6 +370,7 @@ func (s *Server) serve(conn net.Conn) {
 type client struct {
 	conn   net.Conn
 	writer *bufio.Writer
+	db     int
 	multi  bool
 	queued [][]string
 }
@@ -337,7 +383,7 @@ func (s *Server) answer(client *client, args []string) bool {
 		client.multi, client.queued = true, nil
 		_, _ = client.writer.WriteString(replyOK)
 	case name == cmdExec:
-		_, _ = client.writer.WriteString(s.exec(client.queued))
+		_, _ = client.writer.WriteString(s.exec(client))
 		client.multi, client.queued = false, nil
 	case name == resp.CommandPSubscribe:
 		s.psubscribe(client, args[1:])
@@ -347,7 +393,7 @@ func (s *Server) answer(client *client, args []string) bool {
 		client.queued = append(client.queued, args)
 		_, _ = client.writer.WriteString(replyQueued)
 	default:
-		_, _ = client.writer.WriteString(s.run(args))
+		_, _ = client.writer.WriteString(s.run(client, args))
 	}
 
 	return true
@@ -366,26 +412,26 @@ func (s *Server) psubscribe(client *client, patterns []string) {
 	_ = client.writer.Flush()
 }
 
-func (s *Server) exec(cmds [][]string) string {
+func (s *Server) exec(client *client) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	replies := make([]string, 0, len(cmds))
-	for _, args := range cmds {
-		replies = append(replies, s.runLocked(args))
+	replies := make([]string, 0, len(client.queued))
+	for _, args := range client.queued {
+		replies = append(replies, s.runLocked(client, args))
 	}
 
 	return array(replies...)
 }
 
-func (s *Server) run(args []string) string {
+func (s *Server) run(client *client, args []string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.runLocked(args)
+	return s.runLocked(client, args)
 }
 
-func (s *Server) runLocked(args []string) string {
+func (s *Server) runLocked(client *client, args []string) string {
 	name := strings.ToUpper(args[0])
 
 	cmd, known := s.commands[name]
@@ -397,7 +443,26 @@ func (s *Server) runLocked(args []string) string {
 		return errReply(fmt.Sprintf("wrong number of arguments for '%s' command", strings.ToLower(args[0])))
 	}
 
-	return cmd.handle(s, args[1:])
+	if name == cmdSelect {
+		return client.selectDB(args[1])
+	}
+
+	return cmd.handle(s.dbs[client.db], args[1:])
+}
+
+func (c *client) selectDB(raw string) string {
+	index, err := strconv.Atoi(raw)
+	if err != nil {
+		return errReply("value is not an integer or out of range")
+	}
+
+	if index < 0 || index >= databases {
+		return errReply(dbOutOfRange)
+	}
+
+	c.db = index
+
+	return replyOK
 }
 
 type kind int
@@ -409,43 +474,43 @@ const (
 	kindZSet
 )
 
-func (s *Server) kindOf(key string) kind {
-	if _, ok := s.strs[key]; ok {
+func (d *database) kindOf(key string) kind {
+	if _, ok := d.strs[key]; ok {
 		return kindString
 	}
 
-	if _, ok := s.lists[key]; ok {
+	if _, ok := d.lists[key]; ok {
 		return kindList
 	}
 
-	if _, ok := s.zsets[key]; ok {
+	if _, ok := d.zsets[key]; ok {
 		return kindZSet
 	}
 
 	return kindNone
 }
 
-func (s *Server) wrongType(key string, want kind) bool {
-	got := s.kindOf(key)
+func (d *database) wrongType(key string, want kind) bool {
+	got := d.kindOf(key)
 
 	return got != kindNone && got != want
 }
 
-func (s *Server) setCmd(args []string) string {
-	delete(s.lists, args[0])
-	delete(s.zsets, args[0])
+func (d *database) setCmd(args []string) string {
+	delete(d.lists, args[0])
+	delete(d.zsets, args[0])
 
-	s.strs[args[0]] = args[1]
+	d.strs[args[0]] = args[1]
 
 	return replyOK
 }
 
-func (s *Server) getCmd(args []string) string {
-	if s.wrongType(args[0], kindString) {
+func (d *database) getCmd(args []string) string {
+	if d.wrongType(args[0], kindString) {
 		return replyWrongType
 	}
 
-	val, ok := s.strs[args[0]]
+	val, ok := d.strs[args[0]]
 	if !ok {
 		return replyNil
 	}
@@ -453,24 +518,24 @@ func (s *Server) getCmd(args []string) string {
 	return bulk(val)
 }
 
-func (s *Server) dbsize([]string) string {
-	return integer(len(s.strs) + len(s.lists) + len(s.zsets))
+func (d *database) dbsize([]string) string {
+	return integer(len(d.strs) + len(d.lists) + len(d.zsets))
 }
 
-func (s *Server) llen(args []string) string {
-	if s.wrongType(args[0], kindList) {
+func (d *database) llen(args []string) string {
+	if d.wrongType(args[0], kindList) {
 		return replyWrongType
 	}
 
-	return integer(len(s.lists[args[0]]))
+	return integer(len(d.lists[args[0]]))
 }
 
-func (s *Server) lrange(args []string) string {
-	if s.wrongType(args[0], kindList) {
+func (d *database) lrange(args []string) string {
+	if d.wrongType(args[0], kindList) {
 		return replyWrongType
 	}
 
-	list := s.lists[args[0]]
+	list := d.lists[args[0]]
 
 	start, errStart := strconv.Atoi(args[1])
 	stop, errStop := strconv.Atoi(args[2])
@@ -504,16 +569,16 @@ func listIndex(idx, length int) int {
 	return idx
 }
 
-func (s *Server) zcard(args []string) string {
-	if s.wrongType(args[0], kindZSet) {
+func (d *database) zcard(args []string) string {
+	if d.wrongType(args[0], kindZSet) {
 		return replyWrongType
 	}
 
-	return integer(len(s.zsets[args[0]]))
+	return integer(len(d.zsets[args[0]]))
 }
 
-func (s *Server) zcount(args []string) string {
-	if s.wrongType(args[0], kindZSet) {
+func (d *database) zcount(args []string) string {
+	if d.wrongType(args[0], kindZSet) {
 		return replyWrongType
 	}
 
@@ -524,7 +589,7 @@ func (s *Server) zcount(args []string) string {
 
 	count := 0
 
-	for _, score := range s.zsets[args[0]] {
+	for _, score := range d.zsets[args[0]] {
 		if scores.contain(score) {
 			count++
 		}
@@ -533,21 +598,21 @@ func (s *Server) zcount(args []string) string {
 	return integer(count)
 }
 
-func (s *Server) configCmd(args []string) string {
+func (d *database) configCmd(args []string) string {
 	switch sub, params := strings.ToUpper(args[0]), args[1:]; {
 	case sub == cmdGet && len(params) == 1:
-		value, ok := s.config[params[0]]
+		value, ok := d.srv.config[params[0]]
 		if !ok {
 			return array()
 		}
 
 		return array(bulk(params[0]), bulk(value))
 	case sub == cmdSet && len(params) == keyValueArgs:
-		if s.refuseSet {
+		if d.srv.refuseSet {
 			return replyNoPerm
 		}
 
-		s.config[params[0]] = params[1]
+		d.srv.config[params[0]] = params[1]
 
 		return replyOK
 	default:
@@ -560,8 +625,8 @@ type scored struct {
 	score  float64
 }
 
-func (s *Server) zrangebyscore(args []string) string {
-	if s.wrongType(args[0], kindZSet) {
+func (d *database) zrangebyscore(args []string) string {
+	if d.wrongType(args[0], kindZSet) {
 		return replyWrongType
 	}
 
@@ -577,7 +642,7 @@ func (s *Server) zrangebyscore(args []string) string {
 
 	var hits []scored
 
-	for member, score := range s.zsets[args[0]] {
+	for member, score := range d.zsets[args[0]] {
 		if scores.contain(score) {
 			hits = append(hits, scored{member: member, score: score})
 		}
