@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
@@ -20,13 +22,28 @@ import (
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
-func TestStateQueueCountsDueDelayedRedisJobAsPending(t *testing.T) {
+func stateNow() time.Time { return time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC) }
+
+func stateCallAt(t *testing.T, now time.Time) context.Context {
+	t.Helper()
+
+	env := testToolEnv(t)
+	env.clock = clocktest.New(now)
+
+	return ctxWithToolEnv(ctxWithFormat(t.Context(), formatJSON), env)
+}
+
+func TestStateQueueCountsDelayedRedisJobsDueByTheClockAsPending(t *testing.T) {
 	t.Parallel()
 
 	const queueName = "default"
 
+	now := stateNow()
+	nextDue := now.Add(time.Minute)
+
 	srv := resptest.Start(t)
-	srv.ZAdd("queues:"+queueName+":delayed", float64(time.Now().Add(-time.Minute).Unix()), `{"job":"due"}`)
+	srv.ZAdd("queues:"+queueName+":delayed", float64(now.Add(-time.Minute).Unix()), `{"job":"due"}`)
+	srv.ZAdd("queues:"+queueName+":delayed", float64(nextDue.Unix()), `{"job":"later"}`)
 
 	dir := t.TempDir()
 	testfs.Mkdir(t, filepath.Join(dir, "config"))
@@ -39,11 +56,7 @@ func TestStateQueueCountsDueDelayedRedisJobAsPending(t *testing.T) {
 
 	proj := laraveltest.New(t, dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
 
-	res, err := stateQueue(
-		ctxWithFormat(t.Context(), formatJSON),
-		proj,
-		map[string]any{keyConnection: string(queue.DriverRedis)},
-	)
+	res, err := stateQueue(stateCallAt(t, now), proj, map[string]any{keyConnection: string(queue.DriverRedis)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +70,10 @@ func TestStateQueueCountsDueDelayedRedisJobAsPending(t *testing.T) {
 		t.Fatalf("decode %s: %v", res.Content[0].Text, err)
 	}
 
-	want := queue.Depth{Queue: queueName, Pending: 1, Reserved: 0, Delayed: 0, NextDue: time.Time{}}
-	if len(out.Queues) != 1 || out.Queues[0] != want {
+	want := queue.Depth{Queue: queueName, Pending: 1, Reserved: 0, Delayed: 1, NextDue: nextDue}
+	if len(out.Queues) != 1 || out.Queues[0].Queue != want.Queue || out.Queues[0].Pending != want.Pending ||
+		out.Queues[0].Reserved != want.Reserved || out.Queues[0].Delayed != want.Delayed ||
+		!out.Queues[0].NextDue.Equal(want.NextDue) {
 		t.Errorf("queues = %+v, want [%+v]\n%s", out.Queues, want, res.Content[0].Text)
 	}
 }
@@ -152,7 +167,7 @@ type stateQueueResult struct {
 func runStateQueue(t *testing.T, proj *laravel.Project, connection string) stateQueueResult {
 	t.Helper()
 
-	res, err := stateQueue(ctxWithFormat(t.Context(), formatJSON), proj, map[string]any{
+	res, err := stateQueue(stateCallAt(t, stateNow()), proj, map[string]any{
 		keyConnection: connection,
 		keyQueue:      testOtherQueue + "," + testDefaultQueue,
 	})

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/stubbedev/laraveld/internal/testwait"
 )
@@ -19,7 +18,7 @@ func TestFanoutMergesForABusyConsumerOnly(t *testing.T) {
 	busy, ready := outs[0], outs[1]
 
 	for _, path := range []string{"b.php", "a.php"} {
-		in <- Batch{Paths: []string{path}, At: time.Time{}, Err: nil}
+		in <- Batch{Paths: []string{path}, Err: nil}
 
 		got, _ := testwait.Receive(t, ready)
 		if !slices.Equal(got.Paths, []string{path}) {
@@ -39,7 +38,7 @@ func TestFanoutPassesTheErrorAndClosesEveryConsumer(t *testing.T) {
 	in := make(chan Batch, 1)
 	outs := Fanout(in, 3)
 
-	in <- Batch{Paths: nil, At: time.Time{}, Err: errWatchFailed}
+	in <- Batch{Paths: nil, Err: errWatchFailed}
 
 	close(in)
 

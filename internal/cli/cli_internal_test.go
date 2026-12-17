@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/stubbedev/laraveld/internal/app"
+	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/rundir"
@@ -97,6 +98,7 @@ func testHost(
 		},
 		serveMCP: serveMCP,
 		groups:   newGroupSet(),
+		clock:    clock.System{},
 	}
 }
 

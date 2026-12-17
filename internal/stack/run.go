@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/supervise"
 	"github.com/stubbedev/laraveld/internal/watch"
 )
@@ -92,32 +93,36 @@ func (e Event) String() string {
 	return line
 }
 
+// Deps are what a stack run reacts to and reports through.
+type Deps struct {
+	// Feed is the app's changes and the requests to restart a part.
+	// Feed.Changes are fanned out to the units that watch; they must be
+	// closed once ctx ends, and nil runs no unit watching. Feed.Restarts are
+	// routed to the unit of the part they name; a request for a part of no
+	// unit is closed at once.
+	Feed Feed
+	// Report receives every lifecycle event.
+	Report func(Event)
+	// Clock stamps the events.
+	Clock clock.Clock
+}
+
 // Run runs every unit at once until ctx ends, and returns once all have
 // stopped. A unit whose Runner returns while ctx lasts is reported as Down
 // and run again on the next batch of changes it watches, or on a request to
 // restart one of its parts; the others keep running. A unit watches when any
-// of its parts does. changes are the app's file changes, fanned out to the
-// units that watch; it must be closed once ctx ends, and nil runs no unit
-// watching. restarts are routed to the unit of the part they name; a request
-// for a part of no unit is closed at once. Run returns the errors of the
-// units' last runs.
-func Run(
-	ctx context.Context,
-	units []Unit,
-	changes <-chan watch.Batch,
-	restarts <-chan Restart,
-	report func(Event),
-) error {
-	feeds, routes := feedsOf(units, changes)
+// of its parts does. Run returns the errors of the units' last runs.
+func Run(ctx context.Context, units []Unit, deps Deps) error {
+	feeds, routes := feedsOf(units, deps.Feed.Changes)
 	errs := make([]error, len(units))
 
 	var running sync.WaitGroup
 
 	for i, unit := range units {
-		running.Go(func() { errs[i] = keep(ctx, unit, feeds[i], report) })
+		running.Go(func() { errs[i] = keep(ctx, unit, feeds[i], deps) })
 	}
 
-	running.Go(func() { route(ctx, units, restarts, routes) })
+	running.Go(func() { route(ctx, units, deps.Feed.Restarts, routes) })
 	running.Wait()
 
 	return errors.Join(errs...)
@@ -184,16 +189,16 @@ func route(ctx context.Context, units []Unit, restarts <-chan Restart, routes []
 	}
 }
 
-func keep(ctx context.Context, unit Unit, feed Feed, report func(Event)) error {
+func keep(ctx context.Context, unit Unit, feed Feed, deps Deps) error {
 	for {
 		err := unit.Run(ctx, feed)
 		if ctx.Err() != nil {
 			return err
 		}
 
-		at := time.Now().UTC()
+		at := deps.Clock.Now().UTC()
 		for _, part := range unit.Parts {
-			report(Event{At: at, Kind: Down, Name: part.Name, Error: supervise.ErrorText(err)})
+			deps.Report(Event{At: at, Kind: Down, Name: part.Name, Error: supervise.ErrorText(err)})
 		}
 
 		if !nextRun(ctx, feed) {

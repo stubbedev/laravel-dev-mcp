@@ -295,7 +295,7 @@ func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (
 		starts:  env.process.groups,
 		grace:   req.grace,
 		wake:    req.wake,
-		clock:   clock.System{},
+		clock:   env.process.clock,
 	}, nil
 }
 
@@ -559,7 +559,7 @@ func (p queuePlan) run(ctx context.Context, outputs partOutputs, feed stack.Feed
 
 	stopErrs := make([]error, len(runs))
 	for i, run := range runs {
-		stopErrs[i] = outputs(run.partName()).Event(partEvent(supervise.Stopped, run.partName()))
+		stopErrs[i] = outputs(run.partName()).Event(partEvent(p.clock, supervise.Stopped, run.partName()))
 	}
 
 	return errors.Join(pollErr, errors.Join(errs...), out.err, errors.Join(stopErrs...), probe.Close())

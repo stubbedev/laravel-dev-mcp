@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -233,6 +232,7 @@ func planServe(env *Env, app loadedApp, req serveRequest) (servePlan, error) {
 			name:     serveName,
 			spec:     childSpec(env, app.root, argv, profile.Env(options)),
 			groups:   env.process.groups,
+			clock:    env.process.clock,
 			onChange: nil,
 			grace:    defaultGrace,
 		},
@@ -323,9 +323,9 @@ func (p servePlan) reloadOnChange(ctx context.Context, out Output, feed stack.Fe
 	}()
 
 	events := newEventSink(out)
-	events.emit(partEvent(supervise.Started, serveName))
+	events.emit(partEvent(p.command.clock, supervise.Started, serveName))
 	err := serve.WatchReload(ctx, feed.Changes, restarts, p.reloader(out, events.emit))
-	events.emit(partEvent(supervise.Stopped, serveName))
+	events.emit(partEvent(p.command.clock, supervise.Stopped, serveName))
 
 	return errors.Join(err, events.err)
 }
@@ -346,7 +346,7 @@ func (p servePlan) reloader(out Output, events func(supervise.Event)) serve.Relo
 		Argv:   argv,
 		Run:    serve.GroupRunner(p.command.groups.start, spec, p.command.grace),
 		Name:   p.command.name,
-		Now:    time.Now,
+		Now:    p.command.clock.Now,
 		Events: events,
 	}
 }

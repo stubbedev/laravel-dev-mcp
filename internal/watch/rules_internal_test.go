@@ -131,15 +131,15 @@ func TestWatchErrorNamesTheLimit(t *testing.T) {
 func TestBatchMerge(t *testing.T) {
 	t.Parallel()
 
-	first := Batch{Paths: []string{"a", "c"}, At: time.Unix(1, 0).UTC(), Err: nil}
-	second := Batch{Paths: []string{"b", "c"}, At: time.Unix(2, 0).UTC(), Err: nil}
+	first := Batch{Paths: []string{"a", "c"}, Err: nil}
+	second := Batch{Paths: []string{"b", "c"}, Err: errWatchFailed}
 
 	got := first.merge(second)
 	if want := []string{"a", "b", "c"}; !slices.Equal(got.Paths, want) {
 		t.Errorf("merge paths = %q, want %q", got.Paths, want)
 	}
 
-	if !got.At.Equal(second.At) {
-		t.Errorf("merge At = %s, want %s", got.At, second.At)
+	if !errors.Is(got.Err, second.Err) {
+		t.Errorf("merge Err = %v, want %v", got.Err, second.Err)
 	}
 }

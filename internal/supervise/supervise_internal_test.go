@@ -555,7 +555,7 @@ func TestWatchErrorStopsTheGroupAndIsReturned(t *testing.T) {
 
 	started := sup.next(Started)
 
-	changes <- watch.Batch{Paths: nil, At: time.Time{}, Err: errWatchGone}
+	changes <- watch.Batch{Paths: nil, Err: errWatchGone}
 
 	if stopped := sup.next(Stopped); stopped.PID != started.PID {
 		t.Fatalf("stopped pid %d, want %d", stopped.PID, started.PID)

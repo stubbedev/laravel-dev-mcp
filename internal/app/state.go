@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -449,6 +448,22 @@ func queueNames(arg, fallback string) []string {
 	return names
 }
 
+// probeDepths reads the depths of queues through probe at the call's now,
+// which decides which delayed jobs are due.
+func probeDepths(ctx context.Context, probe queue.Probe, queues []string) ([]queue.Depth, error) {
+	now, err := toolNow(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	depths, err := probe.Depths(ctx, queues, now)
+	if err != nil {
+		return nil, fmt.Errorf("read the queue depths: %w", err)
+	}
+
+	return depths, nil
+}
+
 // queueDepths is the pending, reserved and delayed counts of each queue.
 func queueDepths(
 	ctx context.Context,
@@ -462,12 +477,7 @@ func queueDepths(
 	}
 	defer func() { _ = probe.Close() }()
 
-	depths, err := probe.Depths(ctx, names, time.Now())
-	if err != nil {
-		return nil, fmt.Errorf("read the queue depths: %w", err)
-	}
-
-	return depths, nil
+	return probeDepths(ctx, probe, names)
 }
 
 // queueSample is the first waiting jobs of the queues.

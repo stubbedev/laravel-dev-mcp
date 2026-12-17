@@ -179,7 +179,7 @@ func TestWatchReloadStopsOnWatchError(t *testing.T) {
 	fake := &fakeReload{runs: nil, events: nil, err: nil}
 	changes := make(chan watch.Batch, 1)
 
-	changes <- watch.Batch{Paths: nil, At: time.Time{}, Err: errReloadFailed}
+	changes <- watch.Batch{Paths: nil, Err: errReloadFailed}
 
 	err := WatchReload(t.Context(), changes, nil, fake.reloader(codeOr(Reload, Reload), []string{trueCmd}))
 	if !errors.Is(err, errReloadFailed) {

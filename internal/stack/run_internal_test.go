@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/testwait"
 	"github.com/stubbedev/laraveld/internal/watch"
 )
@@ -23,10 +24,20 @@ type recorder struct {
 	mu     sync.Mutex
 	events []Event
 	seen   chan Event
+	clock  *clocktest.Fake
 }
 
 func newRecorder() *recorder {
-	return &recorder{mu: sync.Mutex{}, events: nil, seen: make(chan Event, 16)}
+	return &recorder{
+		mu:     sync.Mutex{},
+		events: nil,
+		seen:   make(chan Event, 16),
+		clock:  clocktest.New(time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)),
+	}
+}
+
+func (r *recorder) deps(changes <-chan watch.Batch, restarts <-chan Restart) Deps {
+	return Deps{Feed: Feed{Changes: changes, Restarts: restarts}, Report: r.report, Clock: r.clock}
 }
 
 func (r *recorder) report(event Event) {
@@ -49,8 +60,8 @@ func (r *recorder) expectDown(t *testing.T, name string) {
 	t.Helper()
 
 	down := r.next(t)
-	if down.Kind != Down || down.Name != name || down.Error != errCrashed.Error() {
-		t.Fatalf("event %+v, want %s down with %q", down, name, errCrashed)
+	if down.Kind != Down || down.Name != name || down.Error != errCrashed.Error() || !down.At.Equal(r.clock.Now()) {
+		t.Fatalf("event %+v, want %s down with %q at %s", down, name, errCrashed, r.clock.Now())
 	}
 }
 
@@ -121,11 +132,12 @@ func TestRunRetriesAPartThatWentDownOnTheNextChangeOnly(t *testing.T) {
 	events := newRecorder()
 	done := make(chan error, 1)
 
-	go func() { done <- Run(ctx, []Unit{flaky, steady, silent}, changes, nil, events.report) }()
+	go func() { done <- Run(ctx, []Unit{flaky, steady, silent}, events.deps(changes, nil)) }()
 
 	events.expectDown(t, flakyName)
+	events.clock.Advance(time.Minute)
 
-	changes <- watch.Batch{Paths: []string{"app/A.php"}, At: time.Time{}, Err: nil}
+	changes <- watch.Batch{Paths: []string{"app/A.php"}, Err: nil}
 
 	events.expectDown(t, flakyName)
 
@@ -171,7 +183,7 @@ func TestRunReportsEveryPartOfAUnitThatWentDown(t *testing.T) {
 	events := newRecorder()
 	done := make(chan error, 1)
 
-	go func() { done <- Run(ctx, []Unit{both}, nil, nil, events.report) }()
+	go func() { done <- Run(ctx, []Unit{both}, events.deps(nil, nil)) }()
 
 	for _, name := range []string{"first", "second"} {
 		events.expectDown(t, name)
@@ -210,7 +222,7 @@ func TestRunRoutesRestartsToTheRunningUnitAndRerunsADownOne(t *testing.T) {
 	events := newRecorder()
 	done := make(chan error, 1)
 
-	go func() { done <- Run(ctx, []Unit{steady, flaky}, nil, restarts, events.report) }()
+	go func() { done <- Run(ctx, []Unit{steady, flaky}, events.deps(nil, restarts)) }()
 
 	events.expectDown(t, flakyName)
 

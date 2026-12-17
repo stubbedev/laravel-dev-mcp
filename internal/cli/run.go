@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/procgroup"
@@ -74,6 +75,7 @@ type supervisedCommand struct {
 	groups   *groupSet
 	onChange func(context.Context, watch.Batch, *procgroup.Group) supervise.Action
 	grace    time.Duration
+	clock    clock.Clock
 }
 
 func newRunCmd(env *Env) *cobra.Command {
@@ -126,6 +128,7 @@ func (f *runFlags) run(cmd *cobra.Command, env *Env, argv []string) error {
 		name:     cmp.Or(f.name, filepath.Base(argv[0])),
 		spec:     childSpec(env, root, argv, nil),
 		groups:   env.process.groups,
+		clock:    env.process.clock,
 		onChange: nil,
 		grace:    f.grace,
 	}
@@ -172,6 +175,7 @@ func processCommand(env *Env, root, name string, process devconfig.Process) supe
 		name:     name,
 		spec:     childSpec(env, filepath.Join(root, process.Cwd), process.Run, extraEnv),
 		groups:   env.process.groups,
+		clock:    env.process.clock,
 		onChange: nil,
 		grace:    defaultGrace,
 	}
@@ -353,6 +357,6 @@ func childSpec(env *Env, dir string, argv, extraEnv []string) procgroup.Spec {
 	}
 }
 
-func partEvent(kind supervise.Kind, name string) supervise.Event {
-	return supervise.NewEvent(time.Now(), kind, name)
+func partEvent(clk clock.Clock, kind supervise.Kind, name string) supervise.Event {
+	return supervise.NewEvent(clk.Now(), kind, name)
 }

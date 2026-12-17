@@ -73,7 +73,7 @@ func withDevSession(
 		Root:      owner.root,
 		PID:       os.Getpid(),
 		Command:   owner.command,
-		StartedAt: time.Now().UTC(),
+		StartedAt: env.process.clock.Now().UTC(),
 		Parts:     owner.parts,
 	})
 	if errors.Is(err, rundir.ErrLocked) {

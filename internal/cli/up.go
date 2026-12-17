@@ -265,13 +265,17 @@ func runStack(ctx context.Context, env *Env, app loadedApp, dev *devSession, pla
 		eventErr  error
 	)
 
-	runErr := stack.Run(ctx, units, changes, dev.restarts, func(event stack.Event) {
-		err := lifecycle.Event(event)
+	runErr := stack.Run(ctx, units, stack.Deps{
+		Feed: stack.Feed{Changes: changes, Restarts: dev.restarts},
+		Report: func(event stack.Event) {
+			err := lifecycle.Event(event)
 
-		recording.Lock()
-		defer recording.Unlock()
+			recording.Lock()
+			defer recording.Unlock()
 
-		eventErr = cmp.Or(eventErr, err)
+			eventErr = cmp.Or(eventErr, err)
+		},
+		Clock: env.process.clock,
 	})
 
 	return errors.Join(runErr, eventErr, outputs.close())

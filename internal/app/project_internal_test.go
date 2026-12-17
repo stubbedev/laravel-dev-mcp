@@ -32,10 +32,16 @@ func writeFakePHP(t *testing.T, name string) string {
 	return path
 }
 
+func testToolEnv(t *testing.T) toolEnv {
+	t.Helper()
+
+	return newToolEnv(Config{DocsURL: "", AuthToken: "", StateHome: testfs.ShortTempDir(t)})
+}
+
 func toolCallIn(t *testing.T, root string, environ map[string]string) (context.Context, *mcp.CallToolRequest) {
 	t.Helper()
 
-	env := newToolEnv(Config{DocsURL: "", AuthToken: "", StateHome: testfs.ShortTempDir(t)})
+	env := testToolEnv(t)
 	env.getenv = func(key string) string { return environ[key] }
 	env.processEnv = func(key string) (string, bool) {
 		value, set := environ[key]

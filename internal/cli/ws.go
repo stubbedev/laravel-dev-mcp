@@ -157,6 +157,7 @@ func planWS(env *Env, app loadedApp, choice ws.Choice, req wsRequest) (wsPlan, e
 			name:     wsName,
 			spec:     childSpec(env, app.root, slices.Concat(server.Argv, req.extra), server.Env),
 			groups:   env.process.groups,
+			clock:    env.process.clock,
 			onChange: nil,
 			grace:    defaultGrace,
 		},

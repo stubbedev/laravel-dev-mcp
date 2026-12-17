@@ -300,7 +300,7 @@ func TestStartPublicChannel(t *testing.T) {
 	writeFile(t, root, firstFile)
 
 	got := receive(t, batches)
-	if !slices.Equal(got.Paths, []string{firstFile}) || got.At.IsZero() {
-		t.Errorf("batch = %+v, want app/a.php with a closing time", got)
+	if !slices.Equal(got.Paths, []string{firstFile}) || got.Err != nil {
+		t.Errorf("batch = %+v, want app/a.php", got)
 	}
 }

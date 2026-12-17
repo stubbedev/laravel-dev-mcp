@@ -232,7 +232,7 @@ func probeBacklog(proj *laravel.Project, cfg devconfig.Queue) backlogReader {
 			return queueBacklog{}, fmt.Errorf("open the queue probe: %w", err)
 		}
 
-		depths, err := probe.Depths(ctx, queue.QueuesOf(groups), time.Now())
+		depths, err := probeDepths(ctx, probe, queue.QueuesOf(groups))
 
 		err = errors.Join(err, probe.Close())
 		if err != nil {

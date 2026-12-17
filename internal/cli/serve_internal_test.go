@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/rundir"
@@ -134,6 +135,7 @@ func (a fakeApp) touch(t *testing.T, rel, content string) {
 }
 
 type eventLine struct {
+	At          time.Time        `json:"at"`
 	Event       supervise.Kind   `json:"event"`
 	Name        string           `json:"name"`
 	PID         int              `json:"pid"`
@@ -341,6 +343,46 @@ func TestServeExternalReloadRunsTheReloadCommand(t *testing.T) {
 
 	if app.count(t, fakeStarted) != 0 {
 		t.Fatal("serve started a server without serve.run")
+	}
+}
+
+func TestServeStampsEventsAndItsStartWithTheHostClock(t *testing.T) {
+	t.Parallel()
+
+	app := newFakeApp(t, "swoole")
+	app.touch(t, devconfig.FileName,
+		"serve:\n  reload: ["+app.environ[devconfig.PHPEnv]+", artisan, octane:reload]\n")
+
+	start := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+	fake := clocktest.New(start)
+	live := startLive(t, app.environ, func(ctx context.Context, process host) int {
+		process.clock = fake
+
+		return run(ctx, []string{"-C", app.root, jsonArg, serveName}, process)
+	})
+
+	if started := requireStarted(t, live, serveName); !started.At.Equal(start) {
+		t.Fatalf("started at %s, want the host clock's %s", started.At, start)
+	}
+
+	got := app.run(t, jsonArg, statusName)
+
+	var status rundir.Status
+
+	err := json.Unmarshal([]byte(got.stdout), &status)
+	if err != nil || len(status.Commands) != 1 || !status.Commands[0].StartedAt.Equal(start) {
+		t.Fatalf("status %q (%v), want one command started at %s", got.stdout, err, start)
+	}
+
+	fake.Advance(time.Minute)
+	app.touch(t, changedPath, "<?php\n")
+
+	if reloaded := nextEvent(t, live); reloaded.Event != supervise.Reloaded || !reloaded.At.Equal(fake.Now()) {
+		t.Fatalf("event %+v, want reloaded at %s", reloaded, fake.Now())
+	}
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 }
 

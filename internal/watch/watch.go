@@ -71,8 +71,6 @@ var LaravelDefaults = Options{
 type Batch struct {
 	// Paths are relative to Root, slash separated, sorted and deduplicated.
 	Paths []string
-	// At is when the batch closed.
-	At time.Time
 	// Err is set on the last batch when watching failed; the channel is
 	// closed after it.
 	Err error
@@ -82,7 +80,7 @@ func (batch Batch) merge(next Batch) Batch {
 	paths := slices.Concat(batch.Paths, next.Paths)
 	slices.Sort(paths)
 
-	return Batch{Paths: slices.Compact(paths), At: next.At, Err: next.Err}
+	return Batch{Paths: slices.Compact(paths), Err: next.Err}
 }
 
 type watcher struct {
@@ -196,7 +194,7 @@ func (w *watcher) run(ctx context.Context) {
 
 	err = errors.Join(err, w.fs.Close())
 	if err != nil {
-		deliver(w.out, Batch{Paths: paths, At: time.Now(), Err: err})
+		deliver(w.out, Batch{Paths: paths, Err: err})
 	}
 }
 
@@ -225,8 +223,8 @@ func (w *watcher) watchEvents(ctx context.Context) ([]string, error) {
 			}
 
 			return changed.sorted(), watchError("read events for", w.root, err)
-		case at := <-changed.fire:
-			deliver(w.out, changed.take(at))
+		case <-changed.fire:
+			deliver(w.out, changed.take())
 		}
 	}
 }
@@ -258,8 +256,8 @@ func (p *pending) sorted() []string {
 	return slices.Sorted(maps.Keys(p.paths))
 }
 
-func (p *pending) take(at time.Time) Batch {
-	batch := Batch{Paths: p.sorted(), At: at, Err: nil}
+func (p *pending) take() Batch {
+	batch := Batch{Paths: p.sorted(), Err: nil}
 	clear(p.paths)
 	p.timer, p.fire = nil, nil
 

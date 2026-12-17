@@ -97,7 +97,12 @@ func telescope(ctx context.Context, req *mcp.CallToolRequest, args map[string]an
 		return telescopeEntryByID(ctx, dbConn, entryID)
 	}
 
-	query, qargs := buildTelescopeQuery(etype, args, appNow(proj))
+	now, err := toolNow(ctx)
+	if err != nil {
+		return toolResult{}, err
+	}
+
+	query, qargs := buildTelescopeQuery(etype, args, appTime(proj, now))
 
 	res, err := queryRows(ctx, dbConn, dbConn.Driver.Rebind(query), qargs...)
 	if err != nil {
@@ -158,15 +163,15 @@ func filterTelescopeEntries(rows [][]any, keep func(telescopeEntry) bool) []tele
 // telescopeTimeLayout is how created_at is compared: Laravel's datetime format.
 const telescopeTimeLayout = time.DateTime
 
-// appNow is the current time in the app's configured timezone (app.timezone),
-// which is the zone Laravel stamps created_at columns in.
-func appNow(p *laravel.Project) time.Time {
+// appTime is now in the app's configured timezone (app.timezone), which is
+// the zone Laravel stamps created_at columns in.
+func appTime(p *laravel.Project, now time.Time) time.Time {
 	loc, err := time.LoadLocation(p.ConfigStringOr("app.timezone", "UTC"))
 	if err != nil {
-		return time.Now().UTC()
+		return now.UTC()
 	}
 
-	return time.Now().In(loc)
+	return now.In(loc)
 }
 
 // buildTelescopeQuery assembles the list query + args for an entry type and the
@@ -302,7 +307,13 @@ func telescopePrune(ctx context.Context, req *mcp.CallToolRequest, args map[stri
 	defer func() { _ = dbConn.Close() }()
 
 	hours := argClampInt(args, "hours", telescopePruneDefaultHours, 0)
-	cutoff := appNow(proj).Add(-time.Duration(hours) * time.Hour).Format(telescopeTimeLayout)
+
+	now, err := toolNow(ctx)
+	if err != nil {
+		return toolResult{}, err
+	}
+
+	cutoff := appTime(proj, now).Add(-time.Duration(hours) * time.Hour).Format(telescopeTimeLayout)
 	// telescope_entries_tags has an ON DELETE CASCADE FK on entry_uuid, so
 	// deleting the entries clears their tags too.
 	res, err := dbConn.ExecContext(

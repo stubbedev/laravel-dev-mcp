@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/stubbedev/laraveld/internal/app"
+	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/procgroup"
 )
 
@@ -32,6 +33,7 @@ type host struct {
 	environ        func() []string
 	serveMCP       func(ctx context.Context, transport app.Transport) error
 	groups         *groupSet
+	clock          clock.Clock
 }
 
 // Main runs laraveld with args (the arguments after the program name) on the
@@ -56,6 +58,7 @@ func Main(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 		environ:        os.Environ,
 		serveMCP:       app.RunMCP,
 		groups:         newGroupSet(),
+		clock:          clock.System{},
 	}, signals)
 }
 

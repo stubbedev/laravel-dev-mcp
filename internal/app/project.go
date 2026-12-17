@@ -6,27 +6,35 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 )
 
 // toolEnv is what tool calls share beyond their arguments: the server settings,
-// the parsed-file caches, built once per process, and the server's
-// environment.
+// the parsed-file caches, built once per process, the server's environment
+// and its clock.
 type toolEnv struct {
 	cfg        Config
 	cache      *laravel.Cache
 	configs    *devconfig.Cache
 	getenv     func(string) string
 	processEnv func(string) (string, bool)
+	clock      clock.Clock
 }
 
 func newToolEnv(cfg Config) toolEnv {
 	return toolEnv{
-		cfg: cfg, cache: laravel.NewCache(), configs: devconfig.NewCache(), getenv: os.Getenv, processEnv: os.LookupEnv,
+		cfg:        cfg,
+		cache:      laravel.NewCache(),
+		configs:    devconfig.NewCache(),
+		getenv:     os.Getenv,
+		processEnv: os.LookupEnv,
+		clock:      clock.System{},
 	}
 }
 
@@ -45,6 +53,16 @@ func toolEnvFromCtx(ctx context.Context) (toolEnv, error) {
 	}
 
 	return env, nil
+}
+
+// toolNow is the current time on the clock of the in-flight call.
+func toolNow(ctx context.Context) (time.Time, error) {
+	env, err := toolEnvFromCtx(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+
+	return env.clock.Now(), nil
 }
 
 // liveEnv selects the app's live environment (.env) in resolveProject.
