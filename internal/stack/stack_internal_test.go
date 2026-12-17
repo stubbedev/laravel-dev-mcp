@@ -276,12 +276,17 @@ func TestPlanReportsEveryIndependentError(t *testing.T) {
 			want: []string{"processes.queue " + errBuiltInName.Error(), queue.HorizonConfigFile()},
 		},
 		{
-			name: "two processes named like built-ins and a broken package.json", files: broken, cfg: twoBuiltIns,
-			only: nil, except: nil,
+			name: "two processes named like built-ins, a broken package.json and an unknown name", files: broken,
+			cfg: twoBuiltIns, only: nil, except: []string{typoName},
 			want: []string{
 				"processes.serve " + errBuiltInName.Error(), "processes.ws " + errBuiltInName.Error(),
-				"parse " + packageJSON,
+				"parse " + packageJSON, unknownPart(typoName),
 			},
+		},
+		{
+			name: "a process named like a built-in and an unknown name", files: laraveltest.Files{},
+			cfg: withProcess(devconfig.Defaults(), ServeName, "php", "-S"), only: []string{unknownName}, except: nil,
+			want: []string{"processes.serve " + errBuiltInName.Error(), unknownPart(unknownName)},
 		},
 		{
 			name: "unknown names and the Horizon error", files: unmappableHorizon(), cfg: devconfig.Defaults(),
@@ -308,6 +313,21 @@ func TestPlanReportsEveryIndependentError(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPlanAcceptsTheNameOfAPartDetectionFailedOn(t *testing.T) {
+	t.Parallel()
+
+	files := laraveltest.Files{laravel.ComposerLockFile: reverbLock, packageJSON: "{"}
+
+	parts, err := planApp(t, files, devconfig.Defaults(), []string{ViteName, WSName}, nil)
+	if err == nil || !strings.Contains(err.Error(), "parse "+packageJSON) {
+		t.Fatalf("parts %q, %v; want the error parsing %s", Names(parts), err, packageJSON)
+	}
+
+	if errors.Is(err, ErrUnknownPart) {
+		t.Fatalf("%v reports %s unknown although its detection failed", err, ViteName)
 	}
 }
 

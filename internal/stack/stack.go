@@ -80,7 +80,8 @@ type Part struct {
 // selects every group. A name that selects nothing wraps ErrUnknownPart.
 // When groups holds an error, Plan fails with it if the plan would run the
 // queue or only or except names a queue group. Plan reports every error it
-// finds together.
+// finds together, an unknown name also when detection failed, unless the
+// name could select the part detection failed on.
 func Plan(
 	project *laravel.Project,
 	cfg devconfig.Config,
@@ -92,14 +93,10 @@ func Plan(
 		queueErr = nil
 	}
 
-	parts, err := detect(project, cfg, queued)
-	if err != nil {
-		return nil, errors.Join(queueErr, err)
-	}
+	parts, detectErr := detect(project, cfg, queued)
+	selected, selectErr := selectParts(parts, only, except)
 
-	selected, err := selectParts(parts, only, except)
-
-	err = errors.Join(queueErr, err)
+	err := errors.Join(queueErr, detectErr, selectErr)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +130,7 @@ func detect(project *laravel.Project, cfg devconfig.Config, queued []Part) ([]Pa
 	parts := append([]Part{builtIn(ServeName, Serve)}, queued...)
 
 	hasWS, wsErr := websockets(project, cfg.WS)
-	if hasWS {
+	if hasWS || wsErr != nil {
 		parts = append(parts, builtIn(WSName, WebSocket))
 	}
 
@@ -154,17 +151,12 @@ func detect(project *laravel.Project, cfg devconfig.Config, queued []Part) ([]Pa
 		vite, found, err := viteProcess(os.DirFS(project.Root()))
 		errs = append(errs, err)
 
-		if found {
+		if found || err != nil {
 			parts = append(parts, processPart(ViteName, vite))
 		}
 	}
 
-	err := errors.Join(errs...)
-	if err != nil {
-		return nil, err
-	}
-
-	return parts, nil
+	return parts, errors.Join(errs...)
 }
 
 func reservedNames() []string {
