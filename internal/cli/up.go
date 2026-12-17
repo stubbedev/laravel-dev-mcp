@@ -87,7 +87,7 @@ func (f *upFlags) run(ctx context.Context, env *Env) error {
 		return err
 	}
 
-	parts, err := stack.Plan(app.project, app.cfg, f.only, f.except)
+	parts, err := stack.Plan(app.project, app.cfg, app.groups, f.only, f.except)
 	if errors.Is(err, stack.ErrUnknownPart) {
 		return notFound(err)
 	}
@@ -185,16 +185,21 @@ func planQueueUnit(env *Env, app loadedApp, parts []stack.Part) (plannedPart, er
 		names[i] = part.Group
 	}
 
-	groups, err := selectGroups(names, app.cfg.Queue)
+	cfg, err := app.queueConfig()
 	if err != nil {
 		return plannedPart{}, err
 	}
 
-	plan, err := planQueue(env, app, queueRequest{
+	groups, err := selectGroups(names, cfg)
+	if err != nil {
+		return plannedPart{}, err
+	}
+
+	plan, err := planQueue(env, app, cfg, queueRequest{
 		connection: "",
 		groups:     groups,
 		grace:      queueGrace,
-		wake:       app.cfg.Queue.Wake,
+		wake:       cfg.Wake,
 	})
 	if err != nil {
 		return plannedPart{}, err

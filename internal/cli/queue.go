@@ -211,18 +211,28 @@ func (f *queueFlags) plan(cmd *cobra.Command, env *Env, app loadedApp, args []st
 }
 
 func (f *queueFlags) planGroups(env *Env, app loadedApp, args []string) (queuePlan, error) {
-	named, err := selectGroups(args, app.cfg.Queue)
+	cfg, err := app.queueConfig()
 	if err != nil {
 		return queuePlan{}, err
 	}
 
-	return planQueue(env, app, f.request(app, named))
+	named, err := selectGroups(args, cfg)
+	if err != nil {
+		return queuePlan{}, err
+	}
+
+	return planQueue(env, app, cfg, f.request(cfg, named))
 }
 
 func (f *queueFlags) planAdHoc(cmd *cobra.Command, env *Env, app loadedApp) (queuePlan, error) {
+	cfg, err := app.queueConfig()
+	if err != nil {
+		return queuePlan{}, err
+	}
+
 	named := []namedGroup{{name: adHocGroup, cfg: f.group}}
 
-	plan, err := planQueue(env, app, f.request(app, named))
+	plan, err := planQueue(env, app, cfg, f.request(cfg, named))
 	if err != nil {
 		return queuePlan{}, flagError(cmd, err, f.adHocPointers())
 	}
@@ -230,12 +240,12 @@ func (f *queueFlags) planAdHoc(cmd *cobra.Command, env *Env, app loadedApp) (que
 	return plan, nil
 }
 
-func (f *queueFlags) request(app loadedApp, named []namedGroup) queueRequest {
+func (f *queueFlags) request(cfg devconfig.Queue, named []namedGroup) queueRequest {
 	return queueRequest{
 		connection: f.connection,
 		groups:     named,
 		grace:      f.grace,
-		wake:       app.cfg.Queue.Wake && !f.noWake,
+		wake:       cfg.Wake && !f.noWake,
 	}
 }
 
@@ -248,8 +258,8 @@ func (f *queueFlags) adHocPointers() map[string]string {
 	return pointers
 }
 
-func planQueue(env *Env, app loadedApp, req queueRequest) (queuePlan, error) {
-	connName := queue.ConnectionName(app.project, cmp.Or(req.connection, app.cfg.Queue.Connection))
+func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (queuePlan, error) {
+	connName := queue.ConnectionName(app.project, cmp.Or(req.connection, cfg.Connection))
 	if connName == "" {
 		return queuePlan{}, errNoConnection
 	}
@@ -267,7 +277,7 @@ func planQueue(env *Env, app loadedApp, req queueRequest) (queuePlan, error) {
 		}
 	}
 
-	command := app.cfg.Queue.Worker
+	command := cfg.Worker
 	if command == nil {
 		command = laravel.ArtisanCommand(app.php)
 	}

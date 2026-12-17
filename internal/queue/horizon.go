@@ -53,7 +53,39 @@ var (
 // that queue groups are detected from.
 func HorizonConfigFile() string { return laravel.ConfigFilePaths(horizonConfigName).App }
 
-// WithHorizonGroups is cfg, and when cfg sets no groups but the app has
+// DetectedGroups is an app's queue configuration with the groups DetectGroups
+// found for it, or the error finding them gave. Config is its only reader, so
+// nothing runs the groups without facing that error.
+type DetectedGroups struct {
+	cfg  devconfig.Queue
+	from string
+	err  error
+}
+
+// DetectGroups is cfg with the groups of the app's Horizon supervisors when
+// cfg sets none, as withHorizonGroups derives them. A Horizon config it cannot
+// map is not an error here but in Config, so only what runs the queue fails.
+func DetectGroups(project *laravel.Project, cfg devconfig.Queue) DetectedGroups {
+	resolved, from, err := withHorizonGroups(project, cfg)
+	if err != nil {
+		return DetectedGroups{
+			cfg:  devconfig.Queue{Connection: "", Worker: nil, Wake: false, Groups: nil},
+			from: "",
+			err:  fmt.Errorf("detect the queue groups: %w", err),
+		}
+	}
+
+	return DetectedGroups{cfg: resolved, from: from, err: nil}
+}
+
+// Config is the queue configuration to run and detectedFrom, HorizonConfigFile
+// when its groups came from Horizon and empty otherwise, or the error
+// detecting the groups gave.
+func (d DetectedGroups) Config() (devconfig.Queue, string, error) {
+	return d.cfg, d.from, d.err
+}
+
+// withHorizonGroups is cfg, and when cfg sets no groups but the app has
 // laravel/horizon and a config/horizon.php, cfg with one group per Horizon
 // supervisor of the app's environment, read statically: the supervisors of
 // horizon.environments.<app.env> merged over horizon.defaults as Horizon
@@ -64,7 +96,7 @@ func HorizonConfigFile() string { return laravel.ConfigFilePaths(horizonConfigNa
 // and every other key, such as balance, is ignored. Its connection becomes
 // cfg's connection when cfg sets none. detectedFrom is HorizonConfigFile when
 // the groups came from Horizon, empty when cfg is returned as it is.
-func WithHorizonGroups(project *laravel.Project, cfg devconfig.Queue) (devconfig.Queue, string, error) {
+func withHorizonGroups(project *laravel.Project, cfg devconfig.Queue) (devconfig.Queue, string, error) {
 	if len(cfg.Groups) > 0 || !project.HasPackage(HorizonPackage) {
 		return cfg, "", nil
 	}

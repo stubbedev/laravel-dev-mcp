@@ -186,7 +186,7 @@ func TestUpGivesPortToServeOnlyAndWSItsOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		parts, err := stack.Plan(loaded.project, loaded.cfg, []string{serveName, wsName}, nil)
+		parts, err := stack.Plan(loaded.project, loaded.cfg, loaded.groups, []string{serveName, wsName}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

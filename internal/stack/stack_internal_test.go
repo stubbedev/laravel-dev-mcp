@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
+	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/serve"
 )
 
@@ -37,6 +38,14 @@ func withGroups(names ...string) devconfig.Config {
 	}
 
 	return cfg
+}
+
+func planApp(t *testing.T, files laraveltest.Files, cfg devconfig.Config, only, except []string) ([]Part, error) {
+	t.Helper()
+
+	project := laraveltest.Project(t, files)
+
+	return Plan(project, cfg, queue.DetectGroups(project, cfg.Queue), only, except)
 }
 
 func withProcess(cfg devconfig.Config, name string, run ...string) devconfig.Config {
@@ -112,7 +121,7 @@ func TestPlan(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			parts, err := Plan(laraveltest.Project(t, test.files), test.cfg, test.only, test.except)
+			parts, err := planApp(t, test.files, test.cfg, test.only, test.except)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +139,7 @@ func TestPlanDetails(t *testing.T) {
 
 	files := laraveltest.Files{queueConfig: redisQueue, packageJSON: devPackage, pnpmLockfile: ""}
 
-	parts, err := Plan(laraveltest.Project(t, files), withGroups(mailGroup), nil, nil)
+	parts, err := planApp(t, files, withGroups(mailGroup), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +168,7 @@ func TestOnlyServeInheritsThePort(t *testing.T) {
 	}
 	cfg := withProcess(withGroups(mailGroup), horizonName, "php", "artisan", horizonName)
 
-	parts, err := Plan(laraveltest.Project(t, files), cfg, nil, nil)
+	parts, err := planApp(t, files, cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +193,7 @@ func TestPlanRejectsUnknownNamesWithTheList(t *testing.T) {
 	cfg := withProcess(withGroups(mailGroup, bulkGroup), horizonName, "php", "artisan", horizonName)
 
 	for _, selection := range [][2][]string{{{"nope"}, nil}, {nil, {"queue:nope"}}, {{ServeName}, {"qeue"}}} {
-		_, err := Plan(laraveltest.Project(t, files), cfg, selection[0], selection[1])
+		_, err := planApp(t, files, cfg, selection[0], selection[1])
 		if !errors.Is(err, ErrUnknownPart) {
 			t.Fatalf("%q: %v, want ErrUnknownPart", selection, err)
 		}
@@ -199,14 +208,46 @@ func TestPlanRejectsUnknownNamesWithTheList(t *testing.T) {
 func TestPlanRejectsAProcessNamedLikeABuiltIn(t *testing.T) {
 	t.Parallel()
 
-	_, err := Plan(
-		laraveltest.Project(t, laraveltest.Files{}),
-		withProcess(devconfig.Defaults(), ServeName, "php", "-S"),
-		nil,
-		nil,
-	)
+	_, err := planApp(t, laraveltest.Files{}, withProcess(devconfig.Defaults(), ServeName, "php", "-S"), nil, nil)
 	if !errors.Is(err, errDuplicatePart) {
 		t.Fatalf("got %v, want errDuplicatePart", err)
+	}
+}
+
+func TestPlanFailsWithTheHorizonErrorOnlyWhenItRunsTheQueue(t *testing.T) {
+	t.Parallel()
+
+	files := laraveltest.Files{
+		laravel.ComposerLockFile: `{"packages": [{"name": "` + queue.HorizonPackage + `", "version": "v5.30.0"}]}`,
+		queue.HorizonConfigFile(): `<?php return ['defaults' => [
+			'a' => ['connection' => 'redis'], 'b' => ['connection' => 'redis-long']]];`,
+		queueConfig: redisQueue,
+		packageJSON: devPackage,
+	}
+
+	cases := []struct {
+		only, except []string
+		want         []string
+	}{
+		{only: nil, except: nil, want: nil},
+		{only: []string{QueueName}, except: nil, want: nil},
+		{only: []string{QueuePartName(mailGroup)}, except: nil, want: nil},
+		{only: []string{ServeName}, except: []string{QueuePartName(mailGroup)}, want: nil},
+		{only: nil, except: []string{QueueName}, want: []string{ServeName, ViteName}},
+		{only: []string{ServeName, ViteName}, except: nil, want: []string{ServeName, ViteName}},
+	}
+
+	for _, test := range cases {
+		parts, err := planApp(t, files, devconfig.Defaults(), test.only, test.except)
+
+		switch {
+		case test.want == nil && (err == nil || !strings.Contains(err.Error(), queue.HorizonConfigFile())):
+			t.Errorf("only %q except %q: parts %q, %v; want the error of %s", test.only, test.except,
+				Names(parts), err, queue.HorizonConfigFile())
+		case test.want != nil && (err != nil || !slices.Equal(Names(parts), test.want)):
+			t.Errorf("only %q except %q: parts %q, %v; want %q", test.only, test.except, Names(parts), err, test.want)
+		default:
+		}
 	}
 }
 

@@ -148,7 +148,7 @@ func printConfig(env *Env) error {
 	effective := effectiveConfig{
 		Config: app.cfg,
 		Serve:  detectServe(env, app),
-		Queue:  detectedQueue{Queue: app.cfg.Queue, detection: newDetection(app.queueFrom, nil)},
+		Queue:  detectQueue(app),
 		WS:     detectWS(env, app),
 		Files:  append([]string{}, app.files...),
 	}
@@ -170,6 +170,15 @@ func detectServe(env *Env, app loadedApp) detectedServe {
 		Server:    plan.profile.Name,
 		Port:      plan.options.Port,
 	}
+}
+
+func detectQueue(app loadedApp) detectedQueue {
+	cfg, from, err := app.groups.Config()
+	if err != nil {
+		return detectedQueue{Queue: app.cfg.Queue, detection: newDetection("", err)}
+	}
+
+	return detectedQueue{Queue: cfg, detection: newDetection(from, nil)}
 }
 
 func detectWS(env *Env, app loadedApp) detectedWS {

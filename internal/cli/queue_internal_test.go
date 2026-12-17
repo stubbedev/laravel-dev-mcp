@@ -454,12 +454,17 @@ func runQueueOn(ctx context.Context, env *Env, clk clock.Clock) error {
 		return err
 	}
 
-	groups, err := selectGroups([]string{adHocGroup}, app.cfg.Queue)
+	cfg, err := app.queueConfig()
 	if err != nil {
 		return err
 	}
 
-	plan, err := planQueue(env, app, queueRequest{connection: "", groups: groups, grace: time.Second, wake: true})
+	groups, err := selectGroups([]string{adHocGroup}, cfg)
+	if err != nil {
+		return err
+	}
+
+	plan, err := planQueue(env, app, cfg, queueRequest{connection: "", groups: groups, grace: time.Second, wake: true})
 	if err != nil {
 		return err
 	}

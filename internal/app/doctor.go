@@ -103,10 +103,10 @@ func newDoctorProbes(proj *laravel.Project, configured devconfig.Queue) doctorPr
 }
 
 func backlogOf(proj *laravel.Project, configured devconfig.Queue) backlogReader {
-	resolved, _, err := queue.WithHorizonGroups(proj, configured)
+	resolved, _, err := queue.DetectGroups(proj, configured).Config()
 	if err != nil {
 		return func(context.Context) (queueBacklog, error) {
-			return queueBacklog{}, fmt.Errorf("detect the queue groups: %w", err)
+			return queueBacklog{}, fmt.Errorf("plan the backlog probe: %w", err)
 		}
 	}
 

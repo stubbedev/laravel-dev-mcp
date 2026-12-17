@@ -75,13 +75,34 @@ type Part struct {
 // processes.vite replaces it. only keeps the parts it names, except drops
 // them; a name also selects the parts named <name>:<anything>, so queue
 // selects every group. A name that selects nothing wraps ErrUnknownPart.
-func Plan(project *laravel.Project, cfg devconfig.Config, only, except []string) ([]Part, error) {
-	parts, err := detect(project, cfg)
+// When groups holds an error, Plan fails with it if the plan would run the
+// queue or only or except names a queue group.
+func Plan(
+	project *laravel.Project,
+	cfg devconfig.Config,
+	groups queue.DetectedGroups,
+	only, except []string,
+) ([]Part, error) {
+	queued, queueErr := queueParts(project, groups)
+	if queueErr != nil && slices.ContainsFunc(slices.Concat(only, except), IsQueuePart) {
+		return nil, queueErr
+	}
+
+	parts, err := detect(project, cfg, queued)
 	if err != nil {
 		return nil, err
 	}
 
-	return selectParts(parts, only, except)
+	selected, err := selectParts(parts, only, except)
+	if err != nil {
+		return nil, err
+	}
+
+	if queueErr != nil && slices.ContainsFunc(selected, func(part Part) bool { return part.Kind == Queue }) {
+		return nil, queueErr
+	}
+
+	return selected, nil
 }
 
 // Inherits says whether p runs with the variable key of laraveld's
@@ -101,16 +122,8 @@ func IsQueuePart(name string) bool {
 	return strings.HasPrefix(name, QueueName+nameSeparator)
 }
 
-func detect(project *laravel.Project, cfg devconfig.Config) ([]Part, error) {
-	parts := []Part{builtIn(ServeName, Serve)}
-
-	if queue.Queued(project, queue.ConnectionName(project, cfg.Queue.Connection)) {
-		for _, group := range cfg.Queue.GroupNames() {
-			part := builtIn(QueuePartName(group), Queue)
-			part.Group = group
-			parts = append(parts, part)
-		}
-	}
+func detect(project *laravel.Project, cfg devconfig.Config, queued []Part) ([]Part, error) {
+	parts := append([]Part{builtIn(ServeName, Serve)}, queued...)
 
 	hasWS, err := websockets(project, cfg.WS)
 	if err != nil {
@@ -142,6 +155,27 @@ func detect(project *laravel.Project, cfg devconfig.Config) ([]Part, error) {
 
 	if found {
 		parts = append(parts, processPart(ViteName, vite))
+	}
+
+	return parts, nil
+}
+
+func queueParts(project *laravel.Project, groups queue.DetectedGroups) ([]Part, error) {
+	cfg, _, err := groups.Config()
+	if err != nil {
+		return []Part{builtIn(QueueName, Queue)}, fmt.Errorf("%s: %w", QueueName, err)
+	}
+
+	if !queue.Queued(project, queue.ConnectionName(project, cfg.Connection)) {
+		return nil, nil
+	}
+
+	parts := make([]Part, 0, len(cfg.GroupNames()))
+
+	for _, group := range cfg.GroupNames() {
+		part := builtIn(QueuePartName(group), Queue)
+		part.Group = group
+		parts = append(parts, part)
 	}
 
 	return parts, nil

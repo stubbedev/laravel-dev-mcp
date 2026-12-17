@@ -91,7 +91,7 @@ func TestWithHorizonGroupsReadsTheStubForTheAppEnvironment(t *testing.T) {
 	cases := map[string]int{"local": 3, "production": 10, "staging": 1}
 
 	for appEnv, maxProcesses := range cases {
-		got, from, err := WithHorizonGroups(horizonProject(t, appEnv, horizonStubPHP, nil), noQueueConfig())
+		got, from, err := withHorizonGroups(horizonProject(t, appEnv, horizonStubPHP, nil), noQueueConfig())
 		if err != nil {
 			t.Fatalf("%s: %v", appEnv, err)
 		}
@@ -130,7 +130,7 @@ func TestWithHorizonGroupsKeepsWhatItDoesNotApplyTo(t *testing.T) {
 	}
 
 	for name, test := range cases {
-		got, from, err := WithHorizonGroups(test.project, test.cfg)
+		got, from, err := withHorizonGroups(test.project, test.cfg)
 		if err != nil || from != "" || !reflect.DeepEqual(got, test.cfg) {
 			t.Errorf("%s: %+v from %q, %v; want the configuration unchanged", name, got, from, err)
 		}
@@ -154,7 +154,7 @@ func TestWithHorizonGroupsMergesAsHorizonDoes(t *testing.T) {
     ],
 ];`, nil)
 
-	got, _, err := WithHorizonGroups(project, noQueueConfig())
+	got, _, err := withHorizonGroups(project, noQueueConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestWithHorizonGroupsKeepsAnExplicitConnection(t *testing.T) {
 	cfg := noQueueConfig()
 	cfg.Connection = "redis-long"
 
-	got, _, err := WithHorizonGroups(horizonProject(t, "local", horizonStubPHP, nil), cfg)
+	got, _, err := withHorizonGroups(horizonProject(t, "local", horizonStubPHP, nil), cfg)
 	if err != nil || got.Connection != cfg.Connection || len(got.Groups) != 1 {
 		t.Errorf("connection %q, groups %v, %v; want %s and the stub's group", got.Connection, got.Groups, err,
 			cfg.Connection)
@@ -218,7 +218,7 @@ func TestWithHorizonGroupsRejectsWhatItCannotRun(t *testing.T) {
 	}
 
 	for name, test := range cases {
-		_, _, err := WithHorizonGroups(horizonProject(t, "local", test.horizonPHP, nil), noQueueConfig())
+		_, _, err := withHorizonGroups(horizonProject(t, "local", test.horizonPHP, nil), noQueueConfig())
 		if err == nil || (test.want != nil && !errors.Is(err, test.want)) {
 			t.Errorf("%s: %v, want %v", name, err, test.want)
 
@@ -230,5 +230,22 @@ func TestWithHorizonGroupsRejectsWhatItCannotRun(t *testing.T) {
 				t.Errorf("%s: error %q does not name %s", name, err, part)
 			}
 		}
+	}
+}
+
+func TestDetectGroupsKeepsTheErrorForConfig(t *testing.T) {
+	t.Parallel()
+
+	project := horizonProject(t, "local", `<?php return ['defaults' => [
+		'a' => ['connection' => 'redis'], 'b' => ['connection' => 'redis-long']]];`, nil)
+
+	cfg, from, err := DetectGroups(project, noQueueConfig()).Config()
+	if !errors.Is(err, errHorizonConnections) || from != "" || len(cfg.Groups) != 0 {
+		t.Errorf("Config() = %+v, %q, %v; want no groups and %v", cfg, from, err, errHorizonConnections)
+	}
+
+	cfg, from, err = DetectGroups(horizonProject(t, "local", horizonStubPHP, nil), noQueueConfig()).Config()
+	if err != nil || from != HorizonConfigFile() || !reflect.DeepEqual(cfg.Groups[horizonSupervisor], stubGroup(3)) {
+		t.Errorf("Config() = %+v, %q, %v; want %s from %s", cfg, from, err, horizonSupervisor, HorizonConfigFile())
 	}
 }

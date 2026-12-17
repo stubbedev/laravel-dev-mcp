@@ -80,14 +80,14 @@ func (e *Env) Root() (string, error) {
 }
 
 type loadedApp struct {
-	root      string
-	cfg       devconfig.Config
-	files     []string
-	queueFrom string
-	php       devconfig.Command
-	project   *laravel.Project
-	include   []string
-	env       func(string) string
+	root    string
+	cfg     devconfig.Config
+	files   []string
+	groups  queue.DetectedGroups
+	php     devconfig.Command
+	project *laravel.Project
+	include []string
+	env     func(string) string
 }
 
 // Output is where the command writes, as the global flags and the process's
@@ -121,6 +121,15 @@ func (e *Env) Output() Output {
 
 func (a loadedApp) watching() watchSet {
 	return watchSet{include: a.include, exclude: a.cfg.Watch.Exclude}
+}
+
+func (a loadedApp) queueConfig() (devconfig.Queue, error) {
+	cfg, _, err := a.groups.Config()
+	if err != nil {
+		return cfg, fmt.Errorf("plan the queue: %w", err)
+	}
+
+	return cfg, nil
 }
 
 func (e *Env) registerFlags(flags *pflag.FlagSet) {
@@ -164,22 +173,15 @@ func (e *Env) loadApp() (loadedApp, error) {
 
 	project := laravel.New(root, laravel.Options{EnvName: e.envName, PHP: php, Cache: nil})
 
-	var queueFrom string
-
-	cfg.Queue, queueFrom, err = queue.WithHorizonGroups(project, cfg.Queue)
-	if err != nil {
-		return loadedApp{}, fmt.Errorf("detect the queue groups: %w", err)
-	}
-
 	return loadedApp{
-		root:      root,
-		cfg:       cfg,
-		files:     files,
-		queueFrom: queueFrom,
-		php:       php,
-		project:   project,
-		include:   withEnvOverlay(cfg.Watch.Include, e.envName),
-		env:       appEnv(e.process.getenv, project),
+		root:    root,
+		cfg:     cfg,
+		files:   files,
+		groups:  queue.DetectGroups(project, cfg.Queue),
+		php:     php,
+		project: project,
+		include: withEnvOverlay(cfg.Watch.Include, e.envName),
+		env:     appEnv(e.process.getenv, project),
 	}, nil
 }
 

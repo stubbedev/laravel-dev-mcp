@@ -7,6 +7,7 @@ import (
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
+	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/testwait"
 	"github.com/stubbedev/laraveld/internal/ws"
@@ -93,14 +94,14 @@ func TestWSHostAndPortPrecedence(t *testing.T) {
 
 	for _, precedence := range cases {
 		app := loadedApp{
-			root:      "",
-			cfg:       devconfig.Defaults(),
-			files:     nil,
-			queueFrom: "",
-			php:       devconfig.Command{"php"},
-			project:   nil,
-			include:   nil,
-			env:       func(key string) string { return precedence.env[key] },
+			root:    "",
+			cfg:     devconfig.Defaults(),
+			files:   nil,
+			groups:  queue.DetectedGroups{},
+			php:     devconfig.Command{"php"},
+			project: nil,
+			include: nil,
+			env:     func(key string) string { return precedence.env[key] },
 		}
 
 		got, err := precedence.request.options(app)
