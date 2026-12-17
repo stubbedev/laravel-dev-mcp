@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
@@ -44,22 +45,24 @@ const (
 const DefaultPort = 8000
 
 const (
-	octaneServerKey = "octane.server"
-	octaneServerEnv = "OCTANE_SERVER"
-	octanePortKey   = "octane.port"
-	octanePortEnv   = "OCTANE_PORT"
-	octaneHostKey   = "octane.host"
-	octaneHostEnv   = "OCTANE_HOST"
-	octaneDefault   = roadRunner
-	serverPortEnv   = "SERVER_PORT"
-	frankenPHPBin   = "frankenphp"
-	caddyfile       = "Caddyfile"
-	publicDir       = "public"
-	inPhrase        = " in "
-	octaneStart     = "octane:start"
-	artisanServe    = "serve"
-	runKey          = "serve.run"
-	reloadKey       = "serve.reload"
+	octaneConfigName = "octane"
+	octaneServerKey  = octaneConfigName + ".server"
+	octaneServerEnv  = "OCTANE_SERVER"
+	octanePortKey    = octaneConfigName + ".port"
+	octanePortEnv    = "OCTANE_PORT"
+	octaneHostKey    = octaneConfigName + ".host"
+	octaneHostEnv    = "OCTANE_HOST"
+	octaneDefault    = roadRunner
+	serverPortEnv    = "SERVER_PORT"
+	frankenPHPBin    = "frankenphp"
+	caddyfile        = "Caddyfile"
+	publicDir        = "public"
+	inPhrase         = " in "
+	overPhrase       = " over "
+	octaneStart      = "octane:start"
+	artisanServe     = "serve"
+	runKey           = "serve.run"
+	reloadKey        = "serve.reload"
 )
 
 // InComposerLock is the reason naming pkg as found in composer.lock.
@@ -443,7 +446,12 @@ func readOctaneServer(project *laravel.Project) (octaneServer, string, error) {
 
 	switch {
 	case fromConfig && (!envSet || name != envValue):
-		reason = octaneServerKey + "=" + name
+		sources, err := project.ConfigSources(octaneConfigName)
+		if err != nil {
+			return "", "", fmt.Errorf("find the %s config files: %w", octaneConfigName, err)
+		}
+
+		reason = octaneServerKey + "=" + name + inPhrase + strings.Join(sources, overPhrase)
 	case fromConfig || envSet:
 		name, reason = envValue, octaneServerEnv+"="+envValue
 	default:
