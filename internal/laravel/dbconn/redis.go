@@ -61,7 +61,7 @@ func OpenRedis(proj *laravel.Project, connection string) (Redis, error) {
 	}
 
 	if configured {
-		return openServer(client, options, value)
+		return openServer(client, options, value, envFallback(proj))
 	}
 
 	cluster, found, err := clusterConfig(proj, connection)
@@ -70,7 +70,7 @@ func OpenRedis(proj *laravel.Project, connection string) (Redis, error) {
 	}
 
 	if !found {
-		return openServer(client, options, stockRedisSettings(proj))
+		return openServer(client, options, stockRedisSettings(proj), nil)
 	}
 
 	seeds, err := cluster.seeds(client)
@@ -109,10 +109,26 @@ func stockRedisSettings(proj *laravel.Project) map[string]any {
 	}
 }
 
-func openServer(client string, options map[string]any, value any) (Redis, error) {
+// envFallback are the settings of the stock default connection that a
+// configured connection takes where it leaves them empty, as laraveld has
+// always read them.
+func envFallback(proj *laravel.Project) map[string]any {
+	stock := stockRedisSettings(proj)
+	delete(stock, keyURL)
+
+	return stock
+}
+
+func openServer(client string, options map[string]any, value any, fallback map[string]any) (Redis, error) {
 	settings, err := parseRedisConfig(value)
 	if err != nil {
 		return Redis{}, err
+	}
+
+	for key, stock := range fallback {
+		if laravel.ScalarString(settings[key]) == "" {
+			settings[key] = stock
+		}
 	}
 
 	prefix, err := serverPrefix(options, settings)
@@ -248,12 +264,9 @@ func redisEndpoint(client string, settings map[string]any) (resp.Network, string
 
 	switch {
 	case scheme == schemeUnix:
-		path := cmp.Or(laravel.ScalarString(settings[keyPath]), host)
-		if path == "" {
-			return "", "", fmt.Errorf("%w: a unix socket needs a %s", ErrRedisConfig, keyPath)
-		}
+		path, err := socketPath(settings, host)
 
-		return resp.NetworkUnix, path, nil
+		return resp.NetworkUnix, path, err
 	case scheme != "" && scheme != schemeTCP:
 		return "", "", fmt.Errorf("%w: scheme %q; %s", ErrRedisConfig, scheme, plainOnly)
 	case strings.HasPrefix(host, "/"):
@@ -263,6 +276,20 @@ func redisEndpoint(client string, settings map[string]any) (resp.Network, string
 
 		return resp.NetworkTCP, net.JoinHostPort(cmp.Or(host, stockHost), port), nil
 	}
+}
+
+// socketPath is the unix socket a connection's path names, else its host
+// when that is a path.
+func socketPath(settings map[string]any, host string) (string, error) {
+	if path := laravel.ScalarString(settings[keyPath]); path != "" {
+		return path, nil
+	}
+
+	if strings.HasPrefix(host, "/") {
+		return host, nil
+	}
+
+	return "", fmt.Errorf("%w: a unix socket needs a %s", ErrRedisConfig, keyPath)
 }
 
 // schemedHost is the scheme a server's settings name, lower-cased, and its

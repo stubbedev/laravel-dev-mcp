@@ -208,15 +208,16 @@ func TestOpenRedisRefusesServersItCannotConnectTo(t *testing.T) {
 	}
 }
 
-func TestOpenRedisTakesAConnectionsCredentialsFromItsConfigOnly(t *testing.T) {
+func TestOpenRedisFillsWhatAConnectionLeavesEmptyFromTheEnv(t *testing.T) {
 	t.Parallel()
 
 	proj := laraveltest.Project(t, laraveltest.Files{
-		laravel.DotEnv: "REDIS_USERNAME=env\nREDIS_PASSWORD=secret\n",
-		databaseConfig: phpReturn + "['redis' => ['default' => ['host' => '10.0.0.5']]];",
+		laravel.DotEnv: "REDIS_URL=redis://10.0.0.9:1\nREDIS_PASSWORD=secret\nREDIS_DB=2\n",
+		databaseConfig: phpReturn + "['redis' => ['default' => ['host' => '10.0.0.5', 'port' => 6380]]];",
 	})
 
-	if got := primary(t, mustOpenRedis(t, proj)); got.Username != "" || got.Password != "" {
-		t.Errorf("credentials = %q, %q; want none, as the connection sets none", got.Username, got.Password)
+	want := resp.Target{Network: resp.NetworkTCP, Addr: testServerAddr, Username: "", Password: "secret", DB: 2}
+	if got := primary(t, mustOpenRedis(t, proj)); got != want {
+		t.Errorf("target = %+v, want %+v", got, want)
 	}
 }
