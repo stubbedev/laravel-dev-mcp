@@ -19,6 +19,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
+	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
@@ -51,7 +52,7 @@ func TestStateQueueCountsDelayedRedisJobsDueByTheClockAsPending(t *testing.T) {
     'redis' => ['driver' => 'redis', 'connection' => 'default', 'queue' => 'default'],
 ]];`)
 	testfs.Write(t, filepath.Join(dir, "config", "database.php"), `<?php return ['redis' => [
-    'default' => ['host' => '127.0.0.1', 'port' => '`+srv.Port()+`'],
+    'default' => ['host' => '`+serve.DefaultHost+`', 'port' => '`+srv.Port()+`'],
 ]];`)
 
 	proj := laraveltest.New(t, dir, laravel.Options{EnvName: "", PHP: nil, Cache: nil, ProcessEnv: nil})
@@ -513,7 +514,7 @@ func TestStateCacheUsesTheStorePrefixBeforeCachePrefix(t *testing.T) {
 ]];`,
 					testConfigFile("database"): `<?php return [
     'connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` + path + `']],
-    'redis' => ['cache' => ['host' => '127.0.0.1', 'port' => '` + srv.Port() + `']],
+    'redis' => ['cache' => ['host' => '` + serve.DefaultHost + `', 'port' => '` + srv.Port() + `']],
 ];`,
 				})
 
@@ -549,7 +550,7 @@ func TestStateCacheKeepsAnEmptyCachePrefix(t *testing.T) {
 ]];`,
 				testConfigFile("database"): `<?php return [
     'connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` + path + `']],
-    'redis' => ['cache' => ['host' => '127.0.0.1', 'port' => '` + srv.Port() + `']],
+    'redis' => ['cache' => ['host' => '` + serve.DefaultHost + `', 'port' => '` + srv.Port() + `']],
 ];`,
 			})
 
