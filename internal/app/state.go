@@ -41,7 +41,7 @@ var identRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 // state tool kinds.
 const (
 	stateKindCache = "cache"
-	stateKindQueue = keyQueue
+	stateKindQueue = "queue"
 )
 
 const (
@@ -52,6 +52,8 @@ const (
 	stateKeyStore = "store"
 	// stateArgKey is the state tool's argument naming the cache key to read.
 	stateArgKey = "key"
+	// stateArgQueue is the state tool's argument naming the queues to sample.
+	stateArgQueue = "queue"
 	// stateKeyFile is the result key naming a file-cache entry's path.
 	stateKeyFile = "file"
 	// stateCacheSampleKeys caps the key sample a cache overview lists.
@@ -329,7 +331,7 @@ func stateQueue(ctx context.Context, proj *laravel.Project, args map[string]any)
 
 	switch driver {
 	case queue.DriverDatabase, queue.DriverRedis:
-		maps.Copy(out, stateQueueJobs(ctx, proj, conn, argString(args, keyQueue)))
+		maps.Copy(out, stateQueueJobs(ctx, proj, conn, argString(args, stateArgQueue)))
 	case queue.DriverSync:
 		out[keyNote] = "sync driver runs jobs inline; nothing is queued"
 	default:
@@ -515,7 +517,7 @@ func queueSampleDatabase(
 	res, err := readTable(ctx, proj, tableRead{
 		conn:   conn.DatabaseConnection(),
 		table:  conn.JobsTable(),
-		filter: &tableFilter{col: keyQueue, vals: names},
+		filter: &tableFilter{col: jobQueueColumn, vals: names},
 		order:  sortKey{col: jobIDColumn, dir: sortAscending},
 		limit:  stateQueueSampleSize,
 	})
@@ -562,7 +564,10 @@ func queueSampleRedis(
 		}
 
 		for _, item := range items {
-			sample = append(sample, map[string]any{keyQueue: names[idx], "payload": decodeMaybe(fmt.Sprint(item))})
+			sample = append(
+				sample,
+				map[string]any{jobQueueColumn: names[idx], "payload": decodeMaybe(fmt.Sprint(item))},
+			)
 		}
 	}
 
@@ -605,11 +610,13 @@ const (
 	sortDescending sortDirection = "DESC"
 )
 
-// Columns of Laravel's own tables the samples order by: the primary key of
-// the jobs and failed_jobs tables and of the cache table.
+// Columns of Laravel's own tables the samples filter and order by: the primary
+// key of the jobs and failed_jobs tables and of the cache table, and the queue
+// a job waits on.
 const (
 	jobIDColumn    = "id"
 	cacheKeyColumn = "key"
+	jobQueueColumn = "queue"
 )
 
 // readTable returns the rows read asks for.

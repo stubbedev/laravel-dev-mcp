@@ -169,7 +169,7 @@ func runStateQueue(t *testing.T, proj *laravel.Project, connection string) state
 
 	res, err := stateQueue(stateCallAt(t, stateNow()), proj, map[string]any{
 		laravel.ConnectionKey: connection,
-		keyQueue:              testOtherQueue + "," + testDefaultQueue,
+		stateArgQueue:         testOtherQueue + "," + testDefaultQueue,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -589,7 +589,7 @@ func stateQueryPlanCases(t *testing.T) []stateQueryPlanCase {
 			query: sqliteSampleQuery(t, testJobsTable, tableRead{
 				conn:   "",
 				table:  testJobsTable,
-				filter: &tableFilter{col: keyQueue, vals: []string{testOtherQueue, testDefaultQueue}},
+				filter: &tableFilter{col: jobQueueColumn, vals: []string{testOtherQueue, testDefaultQueue}},
 				order:  sortKey{col: jobIDColumn, dir: sortAscending},
 				limit:  stateQueueSampleSize,
 			}),

@@ -69,5 +69,4 @@ const (
 	keyDatabase = "database"
 	keyPassword = "password"
 	keyPath     = "path"
-	keyQueue    = "queue"
 )

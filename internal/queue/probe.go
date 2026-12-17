@@ -57,7 +57,6 @@ const (
 	connectionEnv  = "QUEUE_CONNECTION"
 	connectionsKey = "queue.connections."
 	keyRetryAfter  = "retry_after"
-	keyQueue       = "queue"
 	// defaultQueue is the queue Laravel pushes to when a connection names
 	// none.
 	defaultQueue = "default"
@@ -181,7 +180,7 @@ func LoadConnection(p *laravel.Project, name string) (Connection, error) {
 	return Connection{
 		name:   name,
 		driver: driver,
-		queue:  cmp.Or(laravel.ScalarString(cfg[keyQueue]), defaultQueue),
+		queue:  cmp.Or(laravel.ScalarString(cfg[laravel.QueueKey]), defaultQueue),
 		config: cfg,
 		cut:    cutoffs{retryAfter: retryAfter, staleAfter: staleAfter},
 		spec:   spec,

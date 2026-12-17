@@ -356,6 +356,9 @@ const (
 	// TableKey is the setting that names the database table an entry stores
 	// its rows in.
 	TableKey = "table"
+	// QueueKey is the setting that names the queue a queue connection pushes
+	// to by default, or the queues a Horizon supervisor works.
+	QueueKey = "queue"
 )
 
 // configFile is one file LoadConfiguration::getConfigurationFiles loads: its
