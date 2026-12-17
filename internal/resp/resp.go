@@ -296,6 +296,28 @@ func (c *Conn) Int(ctx context.Context, args ...string) (int64, error) {
 	return num, nil
 }
 
+// RunID is the server's run_id, from INFO server: it names one run of one
+// server, whatever address reaches it.
+func (c *Conn) RunID(ctx context.Context) (string, error) {
+	reply, err := c.Cmd(ctx, CommandInfo, InfoServer)
+	if err != nil {
+		return "", err
+	}
+
+	info, isString := reply.(string)
+	if !isString {
+		return "", fmt.Errorf("%w: %s %s replied %T, want text", errReplyType, CommandInfo, InfoServer, reply)
+	}
+
+	for line := range strings.Lines(info) {
+		if id, found := strings.CutPrefix(strings.TrimRight(line, "\r\n"), InfoRunID+":"); found && id != "" {
+			return id, nil
+		}
+	}
+
+	return "", fmt.Errorf("%w: %s %s has no %s", errReplyType, CommandInfo, InfoServer, InfoRunID)
+}
+
 // GlobEscape escapes the glob metacharacters of literal, so a pattern built
 // on it, as by SCAN MATCH or PSUBSCRIBE, matches it only as it is.
 func GlobEscape(literal string) string {

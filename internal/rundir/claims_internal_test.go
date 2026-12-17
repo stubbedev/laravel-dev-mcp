@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	testEndpoint = "127.0.0.1:6379"
+	testServer   = "0123456789abcdef0123456789abcdef01234567"
 	raisedSuffix = "+"
 	testOriginal = "orig"
 )
@@ -131,7 +131,7 @@ func startOf(t *testing.T, pid int) procstate.StartTime {
 func raise(t *testing.T, claims Claims, setting Setting) {
 	t.Helper()
 
-	err := claims.Raise(t.Context(), testEndpoint, setting, raiseOnce)
+	err := claims.Raise(t.Context(), testServer, setting, raiseOnce)
 	if err != nil {
 		t.Fatalf("Raise: %v", err)
 	}
@@ -140,7 +140,7 @@ func raise(t *testing.T, claims Claims, setting Setting) {
 func release(t *testing.T, claims Claims, setting Setting) Release {
 	t.Helper()
 
-	rel, err := claims.Release(t.Context(), testEndpoint, setting)
+	rel, err := claims.Release(t.Context(), testServer, setting)
 	if err != nil {
 		t.Fatalf("Release: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestClaimsCountAClaimWithoutAStartTimeAsDead(t *testing.T) {
 	home := t.TempDir()
 	setting := &memorySetting{mu: sync.Mutex{}, value: testOriginal + raisedSuffix, busy: false, overlap: false}
 
-	held, err := claimsOf(t, home, os.Getppid()).hold(testEndpoint)
+	held, err := claimsOf(t, home, os.Getppid()).hold(testServer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestClaimsDoNotClaimASettingTheyLeaveAsItIs(t *testing.T) {
 	}
 }
 
-func TestClaimsTakeTurnsOnOneEndpoint(t *testing.T) {
+func TestClaimsTakeTurnsOnOneServer(t *testing.T) {
 	t.Parallel()
 
 	home := t.TempDir()
@@ -298,8 +298,8 @@ func TestClaimsTakeTurnsOnOneEndpoint(t *testing.T) {
 
 		claiming.Go(func() {
 			for range 20 {
-				_ = claims.Raise(context.Background(), testEndpoint, setting, raiseOnce)
-				_, _ = claims.Release(context.Background(), testEndpoint, setting)
+				_ = claims.Raise(context.Background(), testServer, setting, raiseOnce)
+				_, _ = claims.Release(context.Background(), testServer, setting)
 			}
 		})
 	}
@@ -332,14 +332,14 @@ func TestClaimsNotMadeByNewClaimsFailAndWriteNothing(t *testing.T) {
 
 	var unmade Claims
 
-	err := unmade.Raise(t.Context(), testEndpoint, setting, raiseOnce)
+	err := unmade.Raise(t.Context(), testServer, setting, raiseOnce)
 	if !errors.Is(err, ErrNoClaims) || setting.current() != testOriginal {
 		t.Errorf("Raise on claims not made by NewClaims = %v leaving %q, want ErrNoClaims and %q untouched",
 			err, setting.current(), testOriginal)
 	}
 
-	_, err = os.Stat(escapeName(testEndpoint))
+	_, err = os.Stat(escapeName(testServer))
 	if !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("claims not made by NewClaims touched %s in the working directory: %v", escapeName(testEndpoint), err)
+		t.Errorf("claims not made by NewClaims touched %s in the working directory: %v", escapeName(testServer), err)
 	}
 }

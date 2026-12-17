@@ -40,6 +40,10 @@ var (
 	ErrWakeUnavailable = errors.New("redis keyspace notifications unavailable")
 	errConfigReply     = errors.New("unexpected CONFIG GET reply")
 	errListened        = errors.New("redis subscription lost")
+	// errServerRestarted is a server whose keyspace notifications were
+	// claimed under a run_id it no longer reports: they are left as they
+	// are, since they may now be another laraveld's.
+	errServerRestarted = errors.New("the redis server restarted since laraveld claimed its keyspace notifications")
 )
 
 // WakeDeps are a Wake's effects.
@@ -67,7 +71,7 @@ type Wake struct {
 	keyPattern string
 	queues     []string
 	byKey      map[string]int
-	claimed    map[string]resp.Target
+	claimed    map[string]claimedServer
 	deps       WakeDeps
 	wakes      chan []string
 }
@@ -107,7 +111,7 @@ func wakeOn(store resp.Store, keys RedisKeys, queues []string, deps WakeDeps) *W
 		keyPattern: keys.ListPattern(),
 		queues:     unique,
 		byKey:      byKey,
-		claimed:    map[string]resp.Target{},
+		claimed:    map[string]claimedServer{},
 		deps:       deps,
 		wakes:      make(chan []string, 1),
 	}
@@ -193,8 +197,6 @@ func (w *Wake) subscribe(ctx context.Context) (err error) {
 	}
 
 	for _, target := range primaries {
-		w.claimed[target.Addr] = target
-
 		err = w.enableNotifications(ctx, target)
 		if err != nil {
 			return err
@@ -362,11 +364,25 @@ func (w *Wake) publish(queues []string) {
 	}
 }
 
+// claimedServer is a primary the wake claimed keyspace notifications on,
+// and the run_id it claimed them under.
+type claimedServer struct {
+	target resp.Target
+	server string
+}
+
 func (w *Wake) enableNotifications(ctx context.Context, target resp.Target) (err error) {
-	setting := &keyspaceSetting{target: target, conn: nil}
+	setting := &keyspaceSetting{target: target, server: "", conn: nil}
 	defer func() { err = errors.Join(err, setting.Close()) }()
 
-	return w.deps.Claims.Raise(ctx, target.Addr, setting, withAllFlags) //nolint:wrapcheck // Raise names the endpoint
+	err = setting.connect(ctx)
+	if err != nil {
+		return err
+	}
+
+	w.claimed[target.Addr] = claimedServer{target: target, server: setting.server}
+
+	return w.deps.Claims.Raise(ctx, setting.server, setting, withAllFlags) //nolint:wrapcheck // Raise names the server
 }
 
 func (w *Wake) release(ctx context.Context) {
@@ -378,22 +394,24 @@ func (w *Wake) release(ctx context.Context) {
 	}
 }
 
-func (w *Wake) releaseOn(ctx context.Context, target resp.Target) {
-	setting := &keyspaceSetting{target: target, conn: nil}
-	rel, err := w.deps.Claims.Release(ctx, target.Addr, setting)
+func (w *Wake) releaseOn(ctx context.Context, claimed claimedServer) {
+	setting := &keyspaceSetting{target: claimed.target, server: claimed.server, conn: nil}
+	rel, err := w.deps.Claims.Release(ctx, claimed.server, setting)
 
 	err = errors.Join(err, setting.Close())
 	if err != nil {
 		w.deps.Lost(fmt.Errorf("turn keyspace notifications back off: %w", err))
 	}
 
+	addr := claimed.target.Addr
+
 	if rel.Outcome == rundir.ReleaseRestored {
-		w.deps.Released(fmt.Sprintf("restored %s on %s to %q", resp.NotifyKeyspaceEvents, rel.Endpoint, rel.Original))
+		w.deps.Released(fmt.Sprintf("restored %s on %s to %q", resp.NotifyKeyspaceEvents, addr, rel.Original))
 	}
 
 	if rel.Outcome == rundir.ReleaseChanged {
 		w.deps.Released(fmt.Sprintf("left %s on %s at %q: it changed since laraveld turned keyspace notifications on "+
-			"(it was %q before)", resp.NotifyKeyspaceEvents, rel.Endpoint, rel.Current, rel.Original))
+			"(it was %q before)", resp.NotifyKeyspaceEvents, addr, rel.Current, rel.Original))
 	}
 }
 
@@ -401,10 +419,13 @@ func withAllFlags(current string) string {
 	return current + missingFlags(current)
 }
 
-// keyspaceSetting is a server's NotifyKeyspaceEvents, read and changed over a
-// connection made on first use.
+// keyspaceSetting is the NotifyKeyspaceEvents of the server with the run_id
+// server, read and changed over a connection made on first use. The run_id
+// names the server whatever address reaches it; an empty one is learnt on
+// connecting, and a server that reports another one is not the server.
 type keyspaceSetting struct {
 	target resp.Target
+	server string
 	conn   *resp.Conn
 }
 
@@ -437,38 +458,63 @@ func (s *keyspaceSetting) Close() error {
 }
 
 func (s *keyspaceSetting) config(ctx context.Context, subcommand string, args ...string) (any, error) {
-	if s.conn == nil {
-		conn, err := resp.Dial(ctx, s.target)
-		if err != nil {
-			return nil, fmt.Errorf("connect to change keyspace notifications: %w", err)
-		}
-
-		s.conn = conn
+	err := s.connect(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	reply, err := s.conn.Cmd(ctx, append([]string{resp.CommandConfig, subcommand}, args...)...)
 	if err != nil {
-		return nil, configFailed(s.target.Addr, subcommand, err)
+		return nil, commandFailed(
+			s.target.Addr,
+			[]string{resp.CommandConfig, subcommand},
+			resp.NotifyKeyspaceEvents,
+			err,
+		)
 	}
 
 	return reply, nil
 }
 
-func configFailed(addr, subcommand string, err error) error {
-	if _, refused := errors.AsType[*resp.ReplyError](err); !refused {
-		return fmt.Errorf(
-			"%s %s %s (%s): %w",
-			resp.CommandConfig,
-			subcommand,
-			resp.NotifyKeyspaceEvents,
-			addr,
-			err,
+func (s *keyspaceSetting) connect(ctx context.Context) error {
+	if s.conn != nil {
+		return nil
+	}
+
+	conn, err := resp.Dial(ctx, s.target)
+	if err != nil {
+		return fmt.Errorf("connect to change keyspace notifications: %w", err)
+	}
+
+	server, err := conn.RunID(ctx)
+	if err != nil {
+		return errors.Join(
+			commandFailed(s.target.Addr, []string{resp.CommandInfo, resp.InfoServer}, resp.InfoRunID, err),
+			conn.Close(),
 		)
 	}
 
-	return fmt.Errorf("%w: %s %s refused (%w); set %s to include %q on %s to start workers as jobs are pushed",
-		ErrWakeUnavailable, resp.CommandConfig, subcommand, err,
-		resp.NotifyKeyspaceEvents, resp.EventsKeyspace+classFlags, addr)
+	if s.server != "" && server != s.server {
+		return errors.Join(fmt.Errorf("%w: %s reports %s %s, not %s", errServerRestarted, s.target.Addr,
+			resp.InfoRunID, server, s.server), conn.Close())
+	}
+
+	s.server, s.conn = server, conn
+
+	return nil
+}
+
+// commandFailed is why command failed to read or change subject on the
+// server at addr; a command the server refuses makes the wake unavailable.
+func commandFailed(addr string, command []string, subject string, err error) error {
+	words := strings.Join(command, " ")
+
+	if _, refused := errors.AsType[*resp.ReplyError](err); !refused {
+		return fmt.Errorf("%s %s (%s): %w", words, subject, addr, err)
+	}
+
+	return fmt.Errorf("%w: %s refused (%w); set %s to include %q on %s to start workers as jobs are pushed",
+		ErrWakeUnavailable, words, err, resp.NotifyKeyspaceEvents, resp.EventsKeyspace+classFlags, addr)
 }
 
 func configValue(reply any) (string, error) {

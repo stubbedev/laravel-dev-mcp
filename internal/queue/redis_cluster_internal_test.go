@@ -214,7 +214,7 @@ func (s *redisClusterServer) primaries(t *testing.T) []resp.Target {
 func keyspaceEventsOn(t *testing.T, target resp.Target) string {
 	t.Helper()
 
-	setting := &keyspaceSetting{target: target, conn: nil}
+	setting := &keyspaceSetting{target: target, server: "", conn: nil}
 	defer func() { _ = setting.Close() }()
 
 	value, err := setting.Get(t.Context())
@@ -229,7 +229,7 @@ func (s *redisClusterServer) clearKeyspaceEvents(t *testing.T) {
 	t.Helper()
 
 	for _, target := range s.primaries(t) {
-		setting := &keyspaceSetting{target: target, conn: nil}
+		setting := &keyspaceSetting{target: target, server: "", conn: nil}
 
 		original, err := setting.Get(t.Context())
 		if err == nil {
@@ -246,7 +246,7 @@ func (s *redisClusterServer) clearKeyspaceEvents(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), testWait)
 			defer cancel()
 
-			restore := &keyspaceSetting{target: target, conn: nil}
+			restore := &keyspaceSetting{target: target, server: "", conn: nil}
 			defer func() { _ = restore.Close() }()
 
 			err := restore.Set(ctx, original)

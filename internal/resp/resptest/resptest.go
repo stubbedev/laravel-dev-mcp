@@ -9,6 +9,7 @@ package resptest
 import (
 	"bufio"
 	"cmp"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +41,7 @@ type Server struct {
 	roundTrips int
 	cluster    *clusterState
 	node       int
+	runID      string
 }
 
 // database is one numbered keyspace of the server.
@@ -124,6 +126,7 @@ func commands() map[string]command {
 		resp.CommandConfig:        atLeast(1, (*database).configCmd),
 		resp.CommandZRangeByScore: keyed(atLeast(keyRangeArgs, (*database).zrangebyscore)),
 		resp.CommandCluster:       exactly(1, (*database).clusterCmd),
+		resp.CommandInfo:          exactly(1, (*database).info),
 	}
 }
 
@@ -165,6 +168,7 @@ func startNode(tb testing.TB, cluster *clusterState, node int) *Server {
 		roundTrips: 0,
 		cluster:    cluster,
 		node:       node,
+		runID:      rand.Text(),
 	}
 
 	for index := range srv.dbs {
@@ -186,6 +190,24 @@ func startNode(tb testing.TB, cluster *clusterState, node int) *Server {
 	go srv.accept()
 
 	return srv
+}
+
+// RunID is the run_id the server reports in INFO server.
+func (s *Server) RunID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.runID
+}
+
+// Restart gives the server a new run_id and resets its settings, as a
+// restarted Redis has, keeping its keys and its connections.
+func (s *Server) Restart() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.runID = rand.Text()
+	s.config = map[string]string{resp.NotifyKeyspaceEvents: ""}
 }
 
 // Addr is the host:port the server listens on.
@@ -750,6 +772,14 @@ func (d *database) zcount(args []string) string {
 	}
 
 	return integer(count)
+}
+
+func (d *database) info(args []string) string {
+	if !strings.EqualFold(args[0], resp.InfoServer) {
+		return errReply(syntaxError)
+	}
+
+	return bulk("# Server" + crlf + resp.InfoRunID + ":" + d.srv.runID + crlf)
 }
 
 func (d *database) configCmd(args []string) string {

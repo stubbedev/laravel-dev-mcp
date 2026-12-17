@@ -41,9 +41,10 @@ type Setting interface {
 
 // Claims are the claims of one laraveld process on the settings it raised,
 // kept with those of every other laraveld process of the user: below the
-// state root, one directory per server endpoint, locked while a claim is
-// made or released, holding one file per claiming process with the value the
-// setting had before laraveld first raised it.
+// state root, one directory per server, named by the identity the server
+// reports, so every address that reaches it shares its claims, locked while
+// a claim is made or released, holding one file per claiming process with
+// the value the setting had before laraveld first raised it.
 type Claims struct {
 	root  string
 	pid   int
@@ -70,10 +71,10 @@ const (
 )
 
 // Release is the outcome of releasing the claim on the setting of one
-// endpoint. Original is the value before laraveld raised it and Current the
+// server. Original is the value before laraveld raised it and Current the
 // value Release found, both set for ReleaseRestored and ReleaseChanged.
 type Release struct {
-	Endpoint string
+	Server   string
 	Outcome  ReleaseOutcome
 	Original string
 	Current  string
@@ -99,7 +100,7 @@ type pidClaim struct {
 	claim claim
 }
 
-// heldClaims are the claims on one endpoint while its lock is held.
+// heldClaims are the claims on one server while its lock is held.
 type heldClaims struct {
 	dir    string
 	pid    int
@@ -128,45 +129,45 @@ func NewClaims(stateHome string, pid int) (Claims, error) {
 	return Claims{root: filepath.Join(stateHome, version.Name, claimsDir), pid: pid, start: start}, nil
 }
 
-// Raise sets the setting of endpoint to raise(current) when that differs
-// from its current value, and claims it with the value the server then
-// reports, which may spell it differently: so the setting is restored once
-// every process that claims it has released it. When the setting already
+// Raise sets the setting of server, the identity the server reports, to
+// raise(current) when that differs from its current value, and claims it
+// with the value the server then reports, which may spell it differently: so
+// the setting is restored once every process that claims it has released it. When the setting already
 // holds a value laraveld raised, the claim keeps that claim's original, even
 // when its process died, and claims of dead processes are dropped. A setting
 // raise leaves as it is and no laraveld raised is not claimed. Claims not
 // made by NewClaims fail with ErrNoClaims.
-func (c Claims) Raise(ctx context.Context, endpoint string, setting Setting, raise func(current string) string) error {
-	held, err := c.hold(endpoint)
+func (c Claims) Raise(ctx context.Context, server string, setting Setting, raise func(current string) string) error {
+	held, err := c.hold(server)
 	if err != nil {
 		return err
 	}
 
 	err = held.raise(ctx, setting, raise)
 	if err != nil {
-		err = fmt.Errorf("claim the setting of %s: %w", endpoint, err)
+		err = fmt.Errorf("claim the setting of %s: %w", server, err)
 	}
 
 	return errors.Join(err, held.unlock())
 }
 
-// Release drops the process's claim on the setting of endpoint. When no
+// Release drops the process's claim on the setting of server. When no
 // other live process claims it, the setting is set back to its original if
 // it still holds the value laraveld raised, and left alone otherwise. A
 // claim whose setting could not be read or restored is kept, so the next
 // laraveld to claim the setting inherits it. Claims not made by NewClaims
 // fail with ErrNoClaims.
-func (c Claims) Release(ctx context.Context, endpoint string, setting Setting) (Release, error) {
-	held, err := c.hold(endpoint)
+func (c Claims) Release(ctx context.Context, server string, setting Setting) (Release, error) {
+	held, err := c.hold(server)
 	if err != nil {
-		return Release{Endpoint: endpoint, Outcome: ReleaseUnclaimed, Original: "", Current: ""}, err
+		return Release{Server: server, Outcome: ReleaseUnclaimed, Original: "", Current: ""}, err
 	}
 
 	rel, err := held.release(ctx, setting)
-	rel.Endpoint = endpoint
+	rel.Server = server
 
 	if err != nil {
-		err = fmt.Errorf("release the setting of %s: %w", endpoint, err)
+		err = fmt.Errorf("release the setting of %s: %w", server, err)
 	}
 
 	return rel, errors.Join(err, held.unlock())
@@ -175,7 +176,7 @@ func (c Claims) Release(ctx context.Context, endpoint string, setting Setting) (
 func (h *heldClaims) raise(ctx context.Context, setting Setting, raise func(string) string) error {
 	current, err := setting.Get(ctx)
 	if err != nil {
-		return err //nolint:wrapcheck // Raise names the endpoint
+		return err //nolint:wrapcheck // Raise names the server
 	}
 
 	original, inherited := h.originalOf(current)
@@ -196,7 +197,7 @@ func (h *heldClaims) raise(ctx context.Context, setting Setting, raise func(stri
 }
 
 func (h *heldClaims) release(ctx context.Context, setting Setting) (Release, error) {
-	rel := Release{Endpoint: "", Outcome: ReleaseUnclaimed, Original: "", Current: ""}
+	rel := Release{Server: "", Outcome: ReleaseUnclaimed, Original: "", Current: ""}
 
 	if h.own == nil {
 		return rel, nil
@@ -210,7 +211,7 @@ func (h *heldClaims) release(ctx context.Context, setting Setting) (Release, err
 
 	current, err := setting.Get(ctx)
 	if err != nil {
-		return rel, err //nolint:wrapcheck // Release names the endpoint
+		return rel, err //nolint:wrapcheck // Release names the server
 	}
 
 	rel.Original, rel.Current, rel.Outcome = h.own.Original, current, ReleaseChanged
@@ -218,7 +219,7 @@ func (h *heldClaims) release(ctx context.Context, setting Setting) (Release, err
 	if current == h.own.Raised {
 		err = setting.Set(ctx, h.own.Original)
 		if err != nil {
-			return rel, err //nolint:wrapcheck // Release names the endpoint
+			return rel, err //nolint:wrapcheck // Release names the server
 		}
 
 		rel.Outcome = ReleaseRestored
@@ -230,18 +231,18 @@ func (h *heldClaims) release(ctx context.Context, setting Setting) (Release, err
 func settle(ctx context.Context, setting Setting, value string) (string, error) {
 	err := setting.Set(ctx, value)
 	if err != nil {
-		return "", err //nolint:wrapcheck // the caller names the endpoint
+		return "", err //nolint:wrapcheck // the caller names the server
 	}
 
-	return setting.Get(ctx) //nolint:wrapcheck // the caller names the endpoint
+	return setting.Get(ctx) //nolint:wrapcheck // the caller names the server
 }
 
-func (c Claims) hold(endpoint string) (*heldClaims, error) {
+func (c Claims) hold(server string) (*heldClaims, error) {
 	if c.root == "" {
 		return nil, ErrNoClaims
 	}
 
-	dir := filepath.Join(c.root, escapeName(endpoint))
+	dir := filepath.Join(c.root, escapeName(server))
 
 	err := os.MkdirAll(dir, dirMode)
 	if err != nil {

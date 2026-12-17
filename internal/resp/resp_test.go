@@ -3,6 +3,7 @@ package resp_test
 import (
 	"context"
 	"errors"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
@@ -190,5 +191,29 @@ func TestIntRefusesAReplyOfAnotherType(t *testing.T) {
 	size, err := conn.Int(t.Context(), resp.CommandDBSize)
 	if err != nil || size != 0 {
 		t.Fatalf("Int(DBSIZE) = %d, %v; want 0", size, err)
+	}
+}
+
+func TestRunIDNamesTheServerWhateverAddressReachesIt(t *testing.T) {
+	t.Parallel()
+
+	srv, other := resptest.Start(t), resptest.Start(t)
+
+	for _, addr := range []string{srv.Addr(), net.JoinHostPort("localhost", srv.Port())} {
+		conn, err := resp.Dial(t.Context(), resp.Target{Addr: addr, Username: "", Password: "", DB: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		id, err := conn.RunID(t.Context())
+		if err != nil || id != srv.RunID() {
+			t.Errorf("RunID via %s = %q, %v; want %q", addr, id, err, srv.RunID())
+		}
+
+		_ = conn.Close()
+	}
+
+	if srv.RunID() == other.RunID() {
+		t.Errorf("two servers share the run_id %q", srv.RunID())
 	}
 }

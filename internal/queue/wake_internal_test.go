@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"slices"
@@ -179,13 +180,28 @@ func TestWakeRestoresKeyspaceEventsOnExit(t *testing.T) {
 func TestWakeRestoresKeyspaceEventsOnlyOnceTheLastLaraveldExits(t *testing.T) {
 	t.Parallel()
 
-	srv := resptest.Start(t)
+	for name, secondAddr := range map[string]func(*resptest.Server) string{
+		"same address":    (*resptest.Server).Addr,
+		"another address": func(srv *resptest.Server) string { return net.JoinHostPort("localhost", srv.Port()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := resptest.Start(t)
+			wantRestoredByTheLast(t, srv, srv.Addr(), secondAddr(srv))
+		})
+	}
+}
+
+func wantRestoredByTheLast(t *testing.T, srv *resptest.Server, firstAddr, secondAddr string) {
+	t.Helper()
+
 	home := t.TempDir()
 
-	first := startWakeClaiming(t, srv.Addr(), clock.System{}, testClaims(t, home, os.Getpid()))
+	first := startWakeClaiming(t, firstAddr, clock.System{}, testClaims(t, home, os.Getpid()))
 	first.wantWake(t, watchedQueues())
 
-	second := startWakeClaiming(t, srv.Addr(), clock.System{}, testClaims(t, home, os.Getppid()))
+	second := startWakeClaiming(t, secondAddr, clock.System{}, testClaims(t, home, os.Getppid()))
 	second.wantWake(t, watchedQueues())
 
 	first.stop(t)
@@ -199,6 +215,32 @@ func TestWakeRestoresKeyspaceEventsOnlyOnceTheLastLaraveldExits(t *testing.T) {
 	second.stop(t)
 	second.wantReleased(t, "restored")
 	wantKeyspaceEvents(t, srv, "")
+}
+
+func TestWakeLeavesKeyspaceEventsOfARestartedServerAlone(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	run := startWake(t, srv.Addr(), clock.System{})
+	run.wantWake(t, watchedQueues())
+
+	raised := srv.Config(resp.NotifyKeyspaceEvents)
+
+	srv.Restart()
+	srv.SetConfig(resp.NotifyKeyspaceEvents, raised)
+
+	run.stop(t)
+
+	select {
+	case err := <-run.lost:
+		if !errors.Is(err, errServerRestarted) {
+			t.Errorf("lost %v on release, want errServerRestarted", err)
+		}
+	default:
+		t.Error("nothing lost on release, want errServerRestarted")
+	}
+
+	wantKeyspaceEvents(t, srv, raised)
 }
 
 func TestWakeLeavesKeyspaceEventsSomeoneElseChanged(t *testing.T) {
@@ -220,7 +262,11 @@ func TestWakeRestoresKeyspaceEventsACrashedLaraveldTurnedOn(t *testing.T) {
 
 	srv := resptest.Start(t)
 	home := t.TempDir()
-	setting := &keyspaceSetting{target: resp.Target{Addr: srv.Addr(), Username: "", Password: "", DB: 0}, conn: nil}
+	setting := &keyspaceSetting{
+		target: resp.Target{Addr: srv.Addr(), Username: "", Password: "", DB: 0},
+		server: "",
+		conn:   nil,
+	}
 
 	crashing := exec.CommandContext(t.Context(), "sleep", "60")
 
@@ -230,7 +276,7 @@ func TestWakeRestoresKeyspaceEventsACrashedLaraveldTurnedOn(t *testing.T) {
 	}
 
 	err = errors.Join(
-		testClaims(t, home, crashing.Process.Pid).Raise(t.Context(), srv.Addr(), setting, withAllFlags),
+		testClaims(t, home, crashing.Process.Pid).Raise(t.Context(), srv.RunID(), setting, withAllFlags),
 		setting.Close(),
 		crashing.Process.Kill(),
 	)

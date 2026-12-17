@@ -9,6 +9,7 @@ const (
 	CommandDBSize        = "DBSIZE"
 	CommandExec          = "EXEC"
 	CommandGet           = "GET"
+	CommandInfo          = "INFO"
 	CommandLLen          = "LLEN"
 	CommandLRange        = "LRANGE"
 	CommandMulti         = "MULTI"
@@ -27,6 +28,13 @@ const (
 const (
 	ConfigGet = "GET"
 	ConfigSet = "SET"
+)
+
+// InfoServer is the section of CommandInfo that describes the server
+// process, and InfoRunID the field of it that names one run of the server.
+const (
+	InfoServer = "server"
+	InfoRunID  = "run_id"
 )
 
 // ClusterSlots is the subcommand of CommandCluster that maps each range of
