@@ -21,11 +21,11 @@ func TestEnvFileIsChosenAsLaravelChoosesIt(t *testing.T) {
 
 	dir := t.TempDir()
 	testfs.WriteTree(t, dir, map[string]string{
-		DotEnv:                 "DB_DATABASE=" + liveDatabase + "\nDB_USERNAME=root\n",
-		EnvOverlay(testingEnv): "DB_DATABASE=app_testing\n",
-		EnvOverlay(stagingEnv): "DB_DATABASE=app_staging\n",
-		EnvOverlay("1"):        "DB_DATABASE=app_true\n",
-		"phpunit.xml":          `<phpunit><php><env name="DB_HOST" value="127.0.0.1"/></php></phpunit>`,
+		DotEnv:                      "DB_DATABASE=" + liveDatabase + "\nDB_USERNAME=root\n",
+		SpecificEnvFile(testingEnv): "DB_DATABASE=app_testing\n",
+		SpecificEnvFile(stagingEnv): "DB_DATABASE=app_staging\n",
+		SpecificEnvFile("1"):        "DB_DATABASE=app_true\n",
+		"phpunit.xml":               `<phpunit><php><env name="DB_HOST" value="127.0.0.1"/></php></phpunit>`,
 	})
 
 	cache := NewCache()
@@ -51,11 +51,9 @@ func TestEnvFileIsChosenAsLaravelChoosesIt(t *testing.T) {
 			return testCase.appEnv, key == appEnvKey && testCase.appEnv != ""
 		}
 
-		env := newProject(
-			t,
-			dir,
-			Options{EnvName: testCase.envName, PHP: nil, Cache: cache, ProcessEnv: process},
-		).env.files
+		project := newProject(t, dir, Options{EnvName: testCase.envName, PHP: nil, Cache: cache, ProcessEnv: process})
+
+		env := project.env.files
 		if env["DB_DATABASE"] != testCase.database {
 			t.Errorf("%s: DB_DATABASE = %q, want %q", testCase.name, env["DB_DATABASE"], testCase.database)
 		}
@@ -63,8 +61,10 @@ func TestEnvFileIsChosenAsLaravelChoosesIt(t *testing.T) {
 		if username, set := env["DB_USERNAME"]; set != (testCase.database == liveDatabase) ||
 			set && username != "root" {
 			t.Errorf("%s: DB_USERNAME = %q, %v; want it only from .env, which %s replaces",
-				testCase.name, username, set, EnvOverlay("<env>"))
+				testCase.name, username, set, SpecificEnvFile("<env>"))
 		}
+
+		checkEnvFileName(t, testCase.name, project, SelectEnvFile(dir, testCase.envName, process), testCase.database)
 	}
 
 	underTests := newProject(t, dir, Options{EnvName: testingEnv, PHP: nil, Cache: cache, ProcessEnv: nil}).env.files
@@ -73,12 +73,26 @@ func TestEnvFileIsChosenAsLaravelChoosesIt(t *testing.T) {
 	}
 }
 
+func checkEnvFileName(t *testing.T, name string, project *Project, selected, database string) {
+	t.Helper()
+
+	named, err := project.EnvFile(project.EnvFileName())
+	if err != nil || named["DB_DATABASE"] != database {
+		t.Errorf("%s: EnvFileName %s holds DB_DATABASE = %q, %v; want %q",
+			name, project.EnvFileName(), named["DB_DATABASE"], err, database)
+	}
+
+	if selected != project.EnvFileName() {
+		t.Errorf("%s: SelectEnvFile = %s, want the Project's %s", name, selected, project.EnvFileName())
+	}
+}
+
 func TestEnvFileIsNotADirectory(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	testfs.Write(t, filepath.Join(dir, DotEnv), "DB_DATABASE="+liveDatabase+"\n")
-	testfs.Mkdir(t, filepath.Join(dir, EnvOverlay(stagingEnv)))
+	testfs.Mkdir(t, filepath.Join(dir, SpecificEnvFile(stagingEnv)))
 
 	env := newProject(t, dir, Options{EnvName: stagingEnv, PHP: nil, Cache: nil, ProcessEnv: nil}).env.files
 	if env["DB_DATABASE"] != liveDatabase {
@@ -100,13 +114,13 @@ func TestNewFailsOnTheEnvFilePhpdotenvRejects(t *testing.T) {
 		{name: ".env", files: map[string]string{DotEnv: invalid}, envName: "", invalid: DotEnv},
 		{
 			name:    "the --env file",
-			files:   map[string]string{DotEnv: "APP_NAME=Acme\n", EnvOverlay(stagingEnv): invalid},
+			files:   map[string]string{DotEnv: "APP_NAME=Acme\n", SpecificEnvFile(stagingEnv): invalid},
 			envName: stagingEnv,
-			invalid: EnvOverlay(stagingEnv),
+			invalid: SpecificEnvFile(stagingEnv),
 		},
 		{
 			name:    "not the .env the --env file replaces",
-			files:   map[string]string{DotEnv: invalid, EnvOverlay(stagingEnv): "APP_NAME=Acme\n"},
+			files:   map[string]string{DotEnv: invalid, SpecificEnvFile(stagingEnv): "APP_NAME=Acme\n"},
 			envName: stagingEnv,
 			invalid: "",
 		},

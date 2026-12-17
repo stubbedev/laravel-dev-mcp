@@ -236,33 +236,34 @@ func TestRunWatchSet(t *testing.T) {
 	t.Parallel()
 
 	defaults := watch.LaravelDefaults.Include
+	staging := laravel.SpecificEnvFile(stagingEnv)
 	cases := []struct {
 		flags   runFlags
-		envName string
+		envFile string
 		want    []string
 	}{
-		{flags: runFlags{watch: nil, noWatch: false, name: "", grace: 0}, envName: "", want: defaults},
+		{flags: runFlags{watch: nil, noWatch: false, name: "", grace: 0}, envFile: laravel.DotEnv, want: defaults},
 		{
 			flags:   runFlags{watch: nil, noWatch: false, name: "", grace: 0},
-			envName: stagingEnv,
-			want:    append(slices.Clone(defaults), laravel.EnvOverlay(stagingEnv)),
+			envFile: staging,
+			want:    append(slices.Clone(defaults), staging),
 		},
 		{
 			flags:   runFlags{watch: []string{appDir}, noWatch: false, name: "", grace: 0},
-			envName: stagingEnv,
+			envFile: staging,
 			want:    []string{appDir},
 		},
-		{flags: runFlags{watch: nil, noWatch: true, name: "", grace: 0}, envName: stagingEnv, want: nil},
+		{flags: runFlags{watch: nil, noWatch: true, name: "", grace: 0}, envFile: staging, want: nil},
 	}
 
 	for _, tc := range cases {
-		if got := tc.flags.include(tc.envName); !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
-			t.Errorf("%+v with --env %q watches %q, want %q", tc.flags, tc.envName, got, tc.want)
+		if got := tc.flags.include(tc.envFile); !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
+			t.Errorf("%+v with %s selected watches %q, want %q", tc.flags, tc.envFile, got, tc.want)
 		}
 	}
 
 	if !slices.Equal(watch.LaravelDefaults.Include, defaults) ||
-		slices.Contains(defaults, laravel.EnvOverlay(stagingEnv)) {
+		slices.Contains(defaults, staging) {
 		t.Fatalf("the default watch set was modified: %q", watch.LaravelDefaults.Include)
 	}
 }

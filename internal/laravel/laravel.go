@@ -31,9 +31,9 @@ const EnvExample = DotEnv + ".example"
 // ComposerLockFile is the app's composer lock file.
 const ComposerLockFile = "composer.lock"
 
-// EnvOverlay is the env file Laravel loads instead of DotEnv for the
+// SpecificEnvFile is the env file Laravel loads instead of DotEnv for the
 // environment envName, when it exists.
-func EnvOverlay(envName string) string { return DotEnv + "." + envName }
+func SpecificEnvFile(envName string) string { return DotEnv + "." + envName }
 
 // appEnvKey is the variable that names the app's environment.
 const appEnvKey = "APP_ENV"
@@ -76,10 +76,11 @@ type Options struct {
 // data and an edited file is re-read. A Project is immutable and safe for
 // concurrent use.
 type Project struct {
-	root  string
-	php   []string
-	cache *Cache
-	env   environment
+	root    string
+	php     []string
+	cache   *Cache
+	envFile string
+	env     environment
 }
 
 // New returns the Project for the app rooted at root, with the environment
@@ -101,7 +102,13 @@ func New(root string, opts Options) (*Project, error) {
 		processEnv = noProcessEnv
 	}
 
-	project := &Project{root: root, php: php, cache: cache, env: environment{process: processEnv, files: nil}}
+	project := &Project{
+		root:    root,
+		php:     php,
+		cache:   cache,
+		envFile: SelectEnvFile(root, opts.EnvName, processEnv),
+		env:     environment{process: processEnv, files: nil},
+	}
 
 	files, err := project.envFiles(opts.EnvName)
 	if err != nil {
@@ -161,6 +168,10 @@ func isFile(path string) bool {
 
 // Root is the absolute filesystem path of the app.
 func (p *Project) Root() string { return p.root }
+
+// EnvFileName is the env file Laravel loads for the Project's environment,
+// as SelectEnvFile chose it, relative to the app root.
+func (p *Project) EnvFileName() string { return p.envFile }
 
 // Path joins rel onto the app root.
 func (p *Project) Path(rel ...string) string {
@@ -340,7 +351,7 @@ func (p *Project) PHPVersion(ctx context.Context) string {
 // phpunit.xml's <env> entries over it, mirroring how Laravel resolves config
 // under tests.
 func (p *Project) envFiles(envName string) (map[string]string, error) {
-	files, err := p.EnvFile(p.envFileName(envName))
+	files, err := p.EnvFile(p.envFile)
 	if err != nil {
 		return nil, err
 	}
@@ -352,17 +363,20 @@ func (p *Project) envFiles(envName string) (map[string]string, error) {
 	return files, nil
 }
 
-// envFileName is the env file Laravel's LoadEnvironmentVariables loads for
-// envName: .env.<envName> when it exists, else .env.<APP_ENV> of the process
-// environment when APP_ENV is truthy and that file exists, else .env.
-func (p *Project) envFileName(envName string) string {
-	if envName != "" && isFile(p.Path(EnvOverlay(envName))) {
-		return EnvOverlay(envName)
+// SelectEnvFile is the env file, relative to root, that Laravel's
+// LoadEnvironmentVariables loads for the app at root under envName:
+// SpecificEnvFile(envName) when it exists, else SpecificEnvFile of the
+// APP_ENV processEnv sets when that is truthy and its file exists, else
+// DotEnv. processEnv reads the process environment, with the shape of
+// os.LookupEnv.
+func SelectEnvFile(root, envName string, processEnv func(string) (string, bool)) string {
+	if envName != "" && isFile(filepath.Join(root, SpecificEnvFile(envName))) {
+		return SpecificEnvFile(envName)
 	}
 
-	appEnv, _ := lookupEnv(environment{process: p.env.process, files: nil}, appEnvKey)
-	if phpTruthy(appEnv) && isFile(p.Path(EnvOverlay(phpString(appEnv)))) {
-		return EnvOverlay(phpString(appEnv))
+	appEnv, _ := lookupEnv(environment{process: processEnv, files: nil}, appEnvKey)
+	if phpTruthy(appEnv) && isFile(filepath.Join(root, SpecificEnvFile(phpString(appEnv)))) {
+		return SpecificEnvFile(phpString(appEnv))
 	}
 
 	return DotEnv

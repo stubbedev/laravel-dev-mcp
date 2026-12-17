@@ -173,7 +173,7 @@ func (e *Env) loadApp() (loadedApp, error) {
 	}
 
 	project, err := laravel.New(root, laravel.Options{
-		EnvName: e.envName, PHP: php, Cache: nil, ProcessEnv: environLookup(e.process.environ()),
+		EnvName: e.envName, PHP: php, Cache: nil, ProcessEnv: e.processEnv(),
 	})
 	if err != nil {
 		return loadedApp{}, fmt.Errorf("load the Laravel app: %w", err)
@@ -186,7 +186,7 @@ func (e *Env) loadApp() (loadedApp, error) {
 		groups:  queue.DetectGroups(project, cfg.Queue),
 		php:     php,
 		project: project,
-		include: withEnvOverlay(cfg.Watch.Include, e.envName),
+		include: withEnvFile(cfg.Watch.Include, project.EnvFileName()),
 		env:     appEnv(project),
 	}, nil
 }
@@ -215,6 +215,8 @@ func (e *Env) outputMode() outputMode {
 		return modePlain
 	}
 }
+
+func (e *Env) processEnv() func(string) (string, bool) { return environLookup(e.process.environ()) }
 
 func environLookup(environ []string) func(string) (string, bool) {
 	vars := make(map[string]string, len(environ))

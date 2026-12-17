@@ -34,7 +34,7 @@ func classifyPath(p string) Kind {
 	switch {
 	case p == laravel.ComposerLockFile:
 		return Dependencies
-	case p == laravel.DotEnv || strings.HasPrefix(p, laravel.EnvOverlay("")):
+	case p == laravel.DotEnv || strings.HasPrefix(p, laravel.SpecificEnvFile("")):
 		return Env
 	default:
 		return Code

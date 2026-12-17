@@ -230,7 +230,7 @@ laraveld restart queue:default ws
 Run a command in the Laravel app's root as its own process group and keep it running: restart it when the app's files change, and after a crash with a growing delay.
 After repeated crashes it waits for the next change, or without watching exits 1.
 
-The command gets the caller's environment plus LARAVELD=1. By default it watches app, bootstrap, config, database, lang, resources/views, routes, composer.lock, .env, and .env.\<name\> with --env.
+The command gets the caller's environment plus LARAVELD=1. By default it watches app, bootstrap, config, database, lang, resources/views, routes, composer.lock, .env, and the .env.\<name\> that --env or $APP\_ENV selects.
 SIGINT or SIGTERM stops the whole group, waiting --grace before SIGKILL, and exits 0.
 
 Usage:

@@ -86,8 +86,8 @@ func newRunCmd(env *Env) *cobra.Command {
 		"when the app's files change, and after a crash with a growing delay.\n" +
 		"After repeated crashes it waits for the next change, or without watching exits 1.\n\n" +
 		"The command gets the caller's environment plus " + childMarker + ". By default it watches " +
-		strings.Join(watch.LaravelDefaults.Include, ", ") + ", and " + laravel.EnvOverlay("<name>") +
-		" with --env.\nSIGINT or SIGTERM stops the whole group, waiting --" + graceFlag +
+		strings.Join(watch.LaravelDefaults.Include, ", ") + ", and the " + laravel.SpecificEnvFile("<name>") +
+		" that --env or $APP_ENV selects.\nSIGINT or SIGTERM stops the whole group, waiting --" + graceFlag +
 		" before SIGKILL, and exits 0."
 	cmd.Example = "  " + version.Name + " run -- php artisan schedule:work\n" +
 		"  " + version.Name + " run -- php artisan horizon\n" +
@@ -129,19 +129,20 @@ func (f *runFlags) run(cmd *cobra.Command, env *Env, argv []string) error {
 		onChange: nil,
 		grace:    f.grace,
 	}
-	watching := watchSet{include: f.include(env.EnvName()), exclude: watch.LaravelDefaults.Exclude}
+	envFile := laravel.SelectEnvFile(root, env.EnvName(), env.processEnv())
+	watching := watchSet{include: f.include(envFile), exclude: watch.LaravelDefaults.Exclude}
 
 	return runPart(cmd.Context(), env, partRun{root: root, command: runName, watching: watching, part: command.part()})
 }
 
-func (f *runFlags) include(envName string) []string {
+func (f *runFlags) include(envFile string) []string {
 	switch {
 	case f.noWatch:
 		return nil
 	case len(f.watch) > 0:
 		return f.watch
 	default:
-		return withEnvOverlay(watch.LaravelDefaults.Include, envName)
+		return withEnvFile(watch.LaravelDefaults.Include, envFile)
 	}
 }
 
@@ -153,12 +154,12 @@ func childCommandArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func withEnvOverlay(include []string, envName string) []string {
-	if envName == "" {
+func withEnvFile(include []string, envFile string) []string {
+	if envFile == laravel.DotEnv || slices.Contains(include, envFile) {
 		return include
 	}
 
-	return append(slices.Clip(include), laravel.EnvOverlay(envName))
+	return append(slices.Clip(include), envFile)
 }
 
 func processCommand(env *Env, root, name string, process devconfig.Process) supervisedCommand {

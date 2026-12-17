@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,5 +28,24 @@ func TestLoadAppFailsOnAnEnvFilePhpdotenvRejects(t *testing.T) {
 	got := runWith(t, testHost(t, false, nil, new(fakeServer).serve), "-C", root, configName)
 	if got.exit != exitFailure || !strings.Contains(got.stderr, want) {
 		t.Errorf("config: exit = %d, stderr = %q; want exit %d with %q", got.exit, got.stderr, exitFailure, want)
+	}
+}
+
+func TestLoadAppWatchesTheEnvFileAppEnvSelects(t *testing.T) {
+	t.Parallel()
+
+	staging := laravel.SpecificEnvFile(stagingEnv)
+	root := laraveltest.App(t, laraveltest.Files{laravel.DotEnv: "APP_NAME=Acme\n", staging: "APP_NAME=Staging\n"})
+
+	env := newEnv(testHost(t, false, map[string]string{"APP_ENV": stagingEnv}, new(fakeServer).serve))
+	env.dir = root
+
+	app, err := env.loadApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Contains(app.include, staging) {
+		t.Errorf("watches %q, want %s, which APP_ENV selects", app.include, staging)
 	}
 }
