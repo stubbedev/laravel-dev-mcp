@@ -64,8 +64,10 @@ func TestWSHostAndPortPrecedence(t *testing.T) {
 	t.Parallel()
 
 	unset := configuredWS()
+	underUp := stackWS()
 	reverbEnv := map[string]string{ws.HostEnv: anyHost, ws.PortEnv: "6001"}
 	withPort := map[string]string{ws.HostEnv: anyHost, ws.PortEnv: "6001", serve.PortVar: "7000"}
+	onlyPort := map[string]string{serve.PortVar: "7000"}
 
 	cases := []struct {
 		name     string
@@ -77,7 +79,16 @@ func TestWSHostAndPortPrecedence(t *testing.T) {
 		{"defaults", unset, nil, defaultHost, ws.DefaultPort},
 		{"reverb keys", unset, reverbEnv, anyHost, 6001},
 		{"$PORT over the reverb port", unset, withPort, anyHost, 7000},
-		{"flags over everything", wsRequest{host: "::1", port: 9000, debug: false, extra: nil}, withPort, "::1", 9000},
+		{"$PORT alone", unset, onlyPort, defaultHost, 7000},
+		{"under up the reverb port over $PORT", underUp, withPort, anyHost, 6001},
+		{"under up $PORT is not ws's", underUp, onlyPort, defaultHost, ws.DefaultPort},
+		{
+			"flags over everything",
+			wsRequest{host: "::1", port: 9000, portKeys: wsPortKeys(), debug: false, extra: nil},
+			withPort,
+			"::1",
+			9000,
+		},
 	}
 
 	for _, precedence := range cases {

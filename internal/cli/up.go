@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -14,8 +15,10 @@ import (
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/rundir"
+	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/watch"
+	"github.com/stubbedev/laraveld/internal/ws"
 	"github.com/stubbedev/laraveld/version"
 )
 
@@ -53,7 +56,9 @@ func newUpCmd(env *Env) *cobra.Command {
 		stack.ViteName + ", the package.json dev script with the package manager of the lockfile, unless " +
 		"processes." + stack.ViteName + " replaces it.\n\n" +
 		"--" + onlyFlag + " and --" + exceptFlag + " take part names; " + queueName + " selects every group. " +
-		"Every port is resolved before anything starts, and two parts on one port is an error. " +
+		"Every port is resolved before anything starts, and two parts on one port is an error. $" + serve.PortVar +
+		" is the app's public port and sets " + serveName + "'s port only; " + wsName + " listens on " + ws.PortEnv +
+		", else " + strconv.Itoa(ws.DefaultPort) + ". " +
 		"A part that gives up stays down until the next change while the others run.\n" +
 		"Output is prefixed with the part's name; with --" + jsonFlag + ", lifecycle events are JSON lines on stdout and " +
 		"the parts' output goes to stderr.\nSIGINT or SIGTERM stops every part and exits 0; a second one " +
@@ -140,7 +145,7 @@ func planUnit(env *Env, app loadedApp, parts []stack.Part) (plannedPart, error) 
 	case stack.Queue:
 		return planQueueUnit(env, app, parts)
 	case stack.WebSocket:
-		plan, err := planWS(env, app, configuredWS())
+		plan, err := planWS(env, app, stackWS())
 		if err != nil {
 			return plannedPart{}, err
 		}

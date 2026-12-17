@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/supervise"
 	"github.com/stubbedev/laraveld/internal/testfs"
 	"github.com/stubbedev/laraveld/internal/testwait"
+	"github.com/stubbedev/laraveld/internal/ws"
 	"github.com/stubbedev/laraveld/version"
 )
 
@@ -143,6 +145,7 @@ func TestUpPortClashFailsBeforeAnyProcessStarts(t *testing.T) {
 	t.Parallel()
 
 	app := stackApp(t, reverbLockJSON)
+	app.environ[ws.PortEnv] = app.environ[serve.PortVar]
 
 	got := runWith(t, testHost(t, false, app.environ, new(fakeServer).serve), "-C", app.root, upName)
 	if got.exit != exitFailure || !strings.Contains(got.stderr, errPortClash.Error()) {
@@ -152,6 +155,64 @@ func TestUpPortClashFailsBeforeAnyProcessStarts(t *testing.T) {
 	_, err := os.Stat(app.log)
 	if err == nil {
 		t.Fatalf("a server was started: %q", app.logLines(t))
+	}
+}
+
+func TestUpGivesPortToServeOnlyAndWSItsOwn(t *testing.T) {
+	t.Parallel()
+
+	const appPort, reverbPort = 8000, 6001
+
+	cases := []struct {
+		name   string
+		env    map[string]string
+		wantWS int
+	}{
+		{"default ws port", map[string]string{}, ws.DefaultPort},
+		{"reverb port", map[string]string{ws.PortEnv: strconv.Itoa(reverbPort)}, reverbPort},
+	}
+
+	for _, planned := range cases {
+		app := stackApp(t, reverbLockJSON)
+		app.environ[serve.PortVar] = strconv.Itoa(appPort)
+		maps.Copy(app.environ, planned.env)
+
+		env := newEnv(testHost(t, false, app.environ, new(fakeServer).serve))
+		env.dir = app.root
+
+		loaded, err := env.loadApp()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		parts, err := stack.Plan(loaded.project, loaded.cfg, []string{serveName, wsName}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		units, err := planUnits(env, loaded, stack.Bundle(parts))
+		if err != nil {
+			t.Fatalf("%s: plan the units: %v", planned.name, err)
+		}
+
+		ports := map[string]int{}
+
+		for _, unit := range units {
+			for _, part := range unit.plannedPart.parts {
+				ports[part.Name] = part.Port
+			}
+		}
+
+		want := map[string]int{serveName: appPort, wsName: planned.wantWS}
+		if !maps.Equal(ports, want) {
+			t.Errorf("%s: up planned ports %v, want %v", planned.name, ports, want)
+		}
+
+		standalone, err := planWS(env, loaded, configuredWS())
+		if err != nil || standalone.options.Port != appPort {
+			t.Errorf("%s: standalone ws port %d, %v; want $%s %d", planned.name, standalone.options.Port, err,
+				serve.PortVar, appPort)
+		}
 	}
 }
 
