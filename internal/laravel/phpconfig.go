@@ -22,6 +22,8 @@ import (
 	phperrors "github.com/VKCOM/php-parser/pkg/errors"
 	"github.com/VKCOM/php-parser/pkg/parser"
 	phpver "github.com/VKCOM/php-parser/pkg/version"
+	"github.com/VKCOM/php-parser/pkg/visitor"
+	"github.com/VKCOM/php-parser/pkg/visitor/traverser"
 
 	"github.com/stubbedev/laraveld/internal/truncate"
 )
@@ -180,30 +182,258 @@ func ConfigFilePaths(name string) ConfigPaths {
 	}
 }
 
-// readConfigFile resolves the config file name the way Laravel's
+// readConfigFile resolves the top-level config name the way Laravel's
 // LoadConfiguration does: config/<name>.php merged over the framework's
-// vendor/laravel/framework/config/<name>.php, either one alone when the other
-// is absent. An error wrapping fs.ErrNotExist means neither exists.
+// vendor/laravel/framework/config/<name>.php (unless bootstrap/app.php turns
+// that merge off), either one alone when the other is absent, then each
+// config/<name>.<key>.php and config/<name>/<key>.php set at its dotted key.
+// Without config/<name>.php the framework's file is set last, so it replaces
+// what the nested files set. An error wrapping fs.ErrNotExist means none of
+// these files exists.
 func (p *Project) readConfigFile(name string) (ConfigValue, error) {
-	paths := ConfigFilePaths(name)
-	app, appErr := p.evalConfigFile(paths.App)
-	base, baseErr := p.evalConfigFile(paths.Framework)
-	appMissing, baseMissing := errors.Is(appErr, fs.ErrNotExist), errors.Is(baseErr, fs.ErrNotExist)
-
-	switch {
-	case appErr != nil && !appMissing:
-		return notFoundConfig(false), appErr
-	case baseErr != nil && !baseMissing:
-		return notFoundConfig(false), baseErr
-	case appMissing && baseMissing:
-		return notFoundConfig(false), appErr
-	case baseMissing:
-		return app, nil
-	case appMissing:
-		return base, nil
-	default:
-		return mergeFrameworkConfig(name, base, app), nil
+	base, hasBase, err := p.frameworkConfig(name)
+	if err != nil {
+		return notFoundConfig(false), err
 	}
+
+	files, err := p.appConfigFilesOf(name)
+	if err != nil {
+		return notFoundConfig(false), err
+	}
+
+	if len(files) == 0 || files[0].key != name {
+		if hasBase {
+			return base, nil
+		}
+
+		if len(files) == 0 {
+			return notFoundConfig(false), fmt.Errorf("read config %q: %w", name, fs.ErrNotExist)
+		}
+
+		return p.setNestedConfig(name, notFoundConfig(false), files)
+	}
+
+	app, err := p.evalConfigFile(files[0].path)
+	if err != nil {
+		return notFoundConfig(false), err
+	}
+
+	if hasBase {
+		app = mergeFrameworkConfig(name, base, app)
+	}
+
+	return p.setNestedConfig(name, app, files[1:])
+}
+
+// setNestedConfig is Repository::set of each nested file's value at its key
+// below name, in key order, over the value config name already has.
+func (p *Project) setNestedConfig(name string, value ConfigValue, files []configFile) (ConfigValue, error) {
+	for _, file := range files {
+		nested, err := p.evalConfigFile(file.path)
+		if err != nil {
+			return notFoundConfig(false), err
+		}
+
+		value.Lossy = value.Lossy || nested.Lossy
+		if !nested.Found {
+			continue
+		}
+
+		path := strings.Split(strings.TrimPrefix(file.key, name+configKeySep), configKeySep)
+		value.Value = phpArraySet(value.Value, path, nested.Value)
+		value.Found = true
+	}
+
+	return value, nil
+}
+
+// phpArraySet is Laravel's Arr::set(target, path, val) on a copy of target:
+// every container on the way that is not an array becomes an empty one.
+func phpArraySet(target any, path []string, val any) any {
+	if len(path) == 0 {
+		return val
+	}
+
+	var arr map[string]any
+
+	switch typed := target.(type) {
+	case map[string]any:
+		arr = maps.Clone(typed)
+	case []any:
+		arr = make(map[string]any, len(typed)+1)
+		for i, elem := range typed {
+			arr[strconv.Itoa(i)] = elem
+		}
+	default:
+		arr = map[string]any{}
+	}
+
+	arr[path[0]] = phpArraySet(arr[path[0]], path[1:], val)
+
+	return arr
+}
+
+// configKeySep separates the segments of a dotted config key.
+const configKeySep = "."
+
+// configFile is one file LoadConfiguration::getConfigurationFiles loads: its
+// key, the directory path below config/ and the base name joined by dots, and
+// its path relative to the app root.
+type configFile struct {
+	key  string
+	path string
+}
+
+// appConfigFiles lists the app's config/**/*.php the way
+// LoadConfiguration::getConfigurationFiles does, skipping dot files and
+// directories as its Finder does, sorted by key so that each file comes
+// before those nested below its key. An error wrapping fs.ErrNotExist means
+// the app has no config directory.
+func (p *Project) appConfigFiles() ([]configFile, error) {
+	dir := p.Path(laravelConfigDir)
+
+	var files []configFile
+
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if path != dir && hiddenConfigEntry(entry) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+
+			return nil
+		}
+
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), PHPExt) {
+			return nil
+		}
+
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return fmt.Errorf("config file %s: %w", path, err)
+		}
+
+		key := strings.ReplaceAll(filepath.ToSlash(strings.TrimSuffix(rel, PHPExt)), "/", configKeySep)
+		files = append(files, configFile{key: key, path: filepath.Join(laravelConfigDir, rel)})
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list config files: %w", err)
+	}
+
+	slices.SortStableFunc(files, func(a, b configFile) int { return cmp.Compare(a.key, b.key) })
+
+	return files, nil
+}
+
+// appConfigFilesOf is appConfigFiles under the top-level config name: none
+// when the app has no config directory.
+func (p *Project) appConfigFilesOf(name string) ([]configFile, error) {
+	files, err := p.appConfigFiles()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(files, func(file configFile) bool {
+		top, _, _ := strings.Cut(file.key, configKeySep)
+
+		return top != name
+	}), nil
+}
+
+// frameworkConfig is the framework's config file name as LoadConfiguration
+// merges it under the app's; hasBase is false when the app turns the merge
+// off or the framework has no such file. It is Lossy when bootstrap/app.php
+// was only partly parsed, since the dropped part may turn the merge off.
+func (p *Project) frameworkConfig(name string) (ConfigValue, bool, error) {
+	merge, err := p.frameworkConfigMerge()
+	if err != nil || !merge.enabled {
+		return notFoundConfig(false), false, err
+	}
+
+	base, err := p.evalConfigFile(ConfigFilePaths(name).Framework)
+	if errors.Is(err, fs.ErrNotExist) {
+		return notFoundConfig(false), false, nil
+	}
+
+	if err != nil {
+		return notFoundConfig(false), false, err
+	}
+
+	base.Lossy = base.Lossy || merge.lossy
+
+	return base, true, nil
+}
+
+// bootstrapAppFile is the app's bootstrap script, relative to the app root,
+// that builds the Application (Laravel 11+).
+const bootstrapAppFile = "bootstrap/app.php"
+
+// dontMergeFrameworkConfigMethod is the Application method that turns off
+// LoadConfiguration's merge of the framework's config files.
+const dontMergeFrameworkConfigMethod = "dontMergeFrameworkConfiguration"
+
+// frameworkConfigMerge is whether LoadConfiguration merges the framework's
+// config files: enabled unless bootstrap/app.php calls
+// dontMergeFrameworkConfiguration, lossy when that file was only partly
+// parsed and the call may be in the dropped part.
+type frameworkConfigMerge struct {
+	enabled bool
+	lossy   bool
+}
+
+// frameworkConfigMerge reads bootstrap/app.php for a
+// dontMergeFrameworkConfiguration call; an app without that file (Laravel 10
+// and older) keeps the merge on, as Application does by default.
+func (p *Project) frameworkConfigMerge() (frameworkConfigMerge, error) {
+	file, err := p.parseFileAST(p.Path(bootstrapAppFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return frameworkConfigMerge{enabled: true, lossy: false}, nil
+	}
+
+	if err != nil {
+		return frameworkConfigMerge{enabled: true, lossy: false}, err
+	}
+
+	finder := &methodCallFinder{Null: visitor.Null{}, method: dontMergeFrameworkConfigMethod, found: false}
+	traverser.NewTraverser(finder).Traverse(file.root)
+
+	if finder.found {
+		return frameworkConfigMerge{enabled: false, lossy: false}, nil
+	}
+
+	return frameworkConfigMerge{enabled: true, lossy: file.partial}, nil
+}
+
+// methodCallFinder records whether an AST calls method (case-insensitive, as
+// PHP method names are) on any object.
+type methodCallFinder struct {
+	visitor.Null
+
+	method string
+	found  bool
+}
+
+// ExprMethodCall matches $obj->method(...).
+func (f *methodCallFinder) ExprMethodCall(call *ast.ExprMethodCall) {
+	f.match(call.Method)
+}
+
+// ExprNullsafeMethodCall matches $obj?->method(...).
+func (f *methodCallFinder) ExprNullsafeMethodCall(call *ast.ExprNullsafeMethodCall) {
+	f.match(call.Method)
+}
+
+func (f *methodCallFinder) match(method ast.Vertex) {
+	f.found = f.found || strings.EqualFold(identString(method), f.method)
 }
 
 // evalConfigFile evaluates the value the config file at rel (relative to the
@@ -282,12 +512,14 @@ func mergeFrameworkConfig(name string, base, app ConfigValue) ConfigValue {
 
 // phpArrayMerge is PHP's array_merge(base, over) for evaluated arrays: keyed
 // entries of over replace base's, list entries append. It is nil for the
-// argument shapes array_merge rejects or that the evaluator cannot combine.
+// argument shapes array_merge rejects or that the evaluator cannot combine,
+// which includes keyed arrays with integer keys: array_merge renumbers those
+// in insertion order, which an evaluated map does not keep.
 func phpArrayMerge(base, over any) any {
 	switch baseArr := base.(type) {
 	case map[string]any:
 		overArr, isMap := over.(map[string]any)
-		if !isMap {
+		if !isMap || hasPHPIntKey(baseArr) || hasPHPIntKey(overArr) {
 			return nil
 		}
 
@@ -305,6 +537,19 @@ func phpArrayMerge(base, over any) any {
 	default:
 		return nil
 	}
+}
+
+// hasPHPIntKey reports whether arr has a key PHP stores as an integer: a
+// decimal integer string without leading zeros or a plus sign.
+func hasPHPIntKey(arr map[string]any) bool {
+	for key := range arr {
+		num, err := strconv.ParseInt(key, 10, 64)
+		if err == nil && strconv.FormatInt(num, 10) == key {
+			return true
+		}
+	}
+
+	return false
 }
 
 // ConfigViaPHP resolves a config key by booting the app via artisan and
@@ -347,10 +592,10 @@ func preview(s string) string {
 	return truncate.UTF8(s, configPreviewLen) + "…"
 }
 
-// Config statically resolves a dotted config key (file.path.into.array): the
-// first segment is the config file, the rest navigate the returned structure.
+// Config statically resolves a dotted config key (name.path.into.array): the
+// first segment is the top-level config name, the rest navigate its value.
 func (p *Project) Config(key string) (ConfigValue, error) {
-	segs := strings.Split(key, ".")
+	segs := strings.Split(key, configKeySep)
 
 	file, err := p.readConfigFile(segs[0])
 	if err != nil || !file.Found {
@@ -402,44 +647,70 @@ func (p *Project) ConfigMap(key string) map[string]any {
 	return obj
 }
 
-// ConfigFiles lists the config file names (without .php) Config resolves,
-// sorted: the app's and the framework's merged under them. An error wrapping
-// fs.ErrNotExist means the app has neither directory.
+// ConfigFiles lists the config names Config resolves, sorted: the app's
+// config/**/*.php keyed as LoadConfiguration keys them (config/services/foo.php
+// is services.foo), and the framework's merged under them unless
+// bootstrap/app.php turns that merge off. An error wrapping fs.ErrNotExist
+// means the app has no config directory and no framework one to merge.
 func (p *Project) ConfigFiles() ([]string, error) {
-	dirs := []string{laravelConfigDir, FrameworkConfigDir}
-
-	var (
-		out     []string
-		missing []error
-	)
-
-	for _, dir := range dirs {
-		entries, err := os.ReadDir(p.Path(dir))
-		if errors.Is(err, fs.ErrNotExist) {
-			missing = append(missing, err)
-
-			continue
-		}
-
-		if err != nil {
-			return nil, fmt.Errorf("list config files: %w", err)
-		}
-
-		for _, entry := range entries {
-			name, isPHP := strings.CutSuffix(entry.Name(), PHPExt)
-			if isPHP && !entry.IsDir() {
-				out = append(out, name)
-			}
-		}
+	merge, err := p.frameworkConfigMerge()
+	if err != nil {
+		return nil, err
 	}
 
-	if len(missing) == len(dirs) {
-		return nil, fmt.Errorf("list config files: %w", errors.Join(missing...))
+	files, appErr := p.appConfigFiles()
+	if appErr != nil && !errors.Is(appErr, fs.ErrNotExist) {
+		return nil, appErr
 	}
 
+	out := make([]string, 0, len(files))
+	for _, file := range files {
+		out = append(out, file.key)
+	}
+
+	if !merge.enabled {
+		return out, appErr
+	}
+
+	names, baseErr := p.frameworkConfigNames()
+	if baseErr != nil && !errors.Is(baseErr, fs.ErrNotExist) {
+		return nil, baseErr
+	}
+
+	if appErr != nil && baseErr != nil {
+		return nil, errors.Join(appErr, baseErr)
+	}
+
+	out = append(out, names...)
 	slices.Sort(out)
 
 	return slices.Compact(out), nil
+}
+
+// frameworkConfigNames are the names of the framework's config files. An
+// error wrapping fs.ErrNotExist means it ships none (Laravel 10 and older).
+func (p *Project) frameworkConfigNames() ([]string, error) {
+	entries, err := os.ReadDir(p.Path(FrameworkConfigDir))
+	if err != nil {
+		return nil, fmt.Errorf("list framework config files: %w", err)
+	}
+
+	names := make([]string, 0, len(entries))
+
+	for _, entry := range entries {
+		name, isPHP := strings.CutSuffix(entry.Name(), PHPExt)
+		if isPHP && !entry.IsDir() && !hiddenConfigEntry(entry) {
+			names = append(names, name)
+		}
+	}
+
+	return names, nil
+}
+
+// hiddenConfigEntry reports a dot file or directory, which the Finder
+// LoadConfiguration lists config files with ignores.
+func hiddenConfigEntry(entry fs.DirEntry) bool {
+	return strings.HasPrefix(entry.Name(), ".")
 }
 
 // evalScalar evaluates literal scalar nodes, returning ok=false for non-scalars.
