@@ -72,8 +72,9 @@ type Part struct {
 
 // Plan decides what runs for the app: serve always; one queue:<group> part
 // per queue group unless the queue connection is unset or its driver runs
-// no worker, as queue.Resolve tells; ws when the
-// app has a websocket server; each of cfg.Processes; and vite, the
+// no worker, as queue.Resolve tells, and for a failover connection one
+// queue:<group>:<connection> per connection it lists that runs workers; ws
+// when the app has a websocket server; each of cfg.Processes; and vite, the
 // package.json dev script run with the package manager of the lockfile, unless
 // processes.vite replaces it. serve, queue and ws are reserved whatever the
 // app has: a process named like one of them, or <name>:<anything>, is an
@@ -123,6 +124,18 @@ func (p Part) Inherits(key string) bool {
 // QueuePartName is the name of the part running group.
 func QueuePartName(group string) string {
 	return QueueName + nameSeparator + group
+}
+
+// QueuePartOn is the name of the part running group on conn, one of the
+// connections of resolved: QueuePartName(group), or that and
+// :<connection> when resolved stands for several connections, as a failover
+// connection does.
+func QueuePartOn(resolved queue.Resolved, group string, conn queue.Connection) string {
+	if !resolved.Expanded() {
+		return QueuePartName(group)
+	}
+
+	return QueuePartName(group) + nameSeparator + conn.Name()
 }
 
 // IsQueuePart says whether the part called name runs a queue group.
@@ -189,12 +202,14 @@ func queueParts(project *laravel.Project, groups queue.DetectedGroups) ([]Part, 
 		return nil, nil
 	}
 
-	parts := make([]Part, 0, len(cfg.GroupNames()))
+	parts := make([]Part, 0, len(cfg.GroupNames())*len(resolved.Workers()))
 
 	for _, group := range cfg.GroupNames() {
-		part := builtIn(QueuePartName(group), Queue)
-		part.Group = group
-		parts = append(parts, part)
+		for _, conn := range resolved.Workers() {
+			part := builtIn(QueuePartOn(resolved, group, conn), Queue)
+			part.Group = group
+			parts = append(parts, part)
+		}
 	}
 
 	return parts, nil

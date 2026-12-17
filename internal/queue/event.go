@@ -29,14 +29,16 @@ const (
 	EventPaused EventKind = "paused"
 )
 
-// Status is a group's numbers at one moment. Draining workers count in
-// Workers. Backlog is nil when laraveld cannot read the connection's backlog.
+// Status is a group's numbers at one moment, on the queue connection its
+// workers run on. Draining workers count in Workers. Backlog is nil when
+// laraveld cannot read the connection's backlog.
 type Status struct {
 	*Backlog
 
-	Scaling  scaling.Mode `json:"scaling"`
-	Workers  int          `json:"workers"`
-	Draining int          `json:"draining"`
+	Connection string       `json:"connection"`
+	Scaling    scaling.Mode `json:"scaling"`
+	Workers    int          `json:"workers"`
+	Draining   int          `json:"draining"`
 }
 
 // Backlog is a group's jobs at one moment.
@@ -103,7 +105,8 @@ func (s *Status) Idle() bool {
 }
 
 func (s *Status) equal(other *Status) bool {
-	return other != nil && s.Scaling == other.Scaling && s.Workers == other.Workers &&
+	return other != nil && s.Connection == other.Connection && s.Scaling == other.Scaling &&
+		s.Workers == other.Workers &&
 		s.Draining == other.Draining && (s.Backlog == nil) == (other.Backlog == nil) &&
 		(s.Backlog == nil || *s.Backlog == *other.Backlog)
 }

@@ -219,6 +219,53 @@ func TestStateQueueSaysWhyItReadsNoBacklog(t *testing.T) {
 	}
 }
 
+func TestStateQueueReportsEachConnectionOfAFailoverConnection(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	srv.RPush("queues:"+testDefaultQueue, `{"job":"a"}`, `{"job":"b"}`)
+
+	path, _ := sqliteDB(t, createJobsTable(testJobsTable)...)
+	proj := laraveltest.Project(t, laraveltest.Files{
+		testConfigFile("queue"): `<?php return ['connections' => [
+    'failover' => ['driver' => 'failover', 'connections' => ['redis', 'database', 'sync']],
+    'redis' => ['driver' => 'redis', 'connection' => 'default'],
+    'database' => ['driver' => 'database', 'connection' => 'sqlite', 'table' => '` + testJobsTable + `'],
+    'sync' => ['driver' => 'sync'],
+]];`,
+		testConfigFile("database"): `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
+			path + `']], 'redis' => ['default' => ['host' => '` + serve.DefaultHost + `', 'port' => '` + srv.Port() + `']]];`,
+	})
+
+	res, err := stateQueue(stateCallAt(t, stateNow()), proj, map[string]any{laravel.ConnectionKey: "failover"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out struct {
+		Driver      queue.Driver       `json:"driver"`
+		Connections []stateQueueResult `json:"connections"`
+	}
+
+	err = json.Unmarshal([]byte(res.Content[0].Text), &out)
+	if err != nil {
+		t.Fatalf("decode %s: %v", res.Content[0].Text, err)
+	}
+
+	got := make([]string, len(out.Connections))
+	for i, conn := range out.Connections {
+		got[i] = string(conn.Driver) + " " + string(conn.Scaling)
+		if len(conn.Queues) == 1 {
+			got[i] += " " + strconv.FormatInt(conn.Queues[0].Pending, 10)
+		}
+	}
+
+	want := []string{"redis autoscaled 2", "database autoscaled 0", "sync none"}
+	if out.Driver != queue.DriverFailover || !slices.Equal(got, want) {
+		t.Fatalf("state queue failover = %s %q, want failover %q\n%s", out.Driver, got, want, res.Content[0].Text)
+	}
+}
+
 func TestStateQueueReportsAnUnconfiguredConnection(t *testing.T) {
 	t.Parallel()
 

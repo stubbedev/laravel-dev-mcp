@@ -160,6 +160,18 @@ pending, reserved or delayed counts. `max`, `jobs_per_worker`, `poll` and
 `cooldown` have no effect there: a group that sets them gets a warning naming
 them, not an error.
 
+**A failover connection runs workers on each connection it lists.** Laravel's
+`failover` driver pushes a job to the first connection in its `connections`
+that takes it, and `queue:work failover` pops only from the first, so jobs
+that failed over would wait forever. laraveld instead runs every group on
+each listed connection, as that connection's driver allows (autoscaled, fixed,
+or none for `sync` and the like), with workers started as `queue:work
+<connection>`; a group without `queues` listens on that connection's own
+default queue. Each runs as the part `queue:<group>:<connection>` (`--only
+queue:<group>` still selects all of them), so `status` shows the expansion,
+and `laraveld config` lists it under `queue.routes`. A connection listed twice
+runs once; a loop of failover connections is an error.
+
 **Some drivers need no worker.** `sync` runs each job as it is pushed, `null`
 discards it, `deferred` runs it after the response is sent and `background` in
 a PHP process started after the response. On such a connection (or one named
@@ -293,7 +305,9 @@ Runs every part of the stack at once, each as its own command would:
 
 - `serve`;
 - `queue:<group>` per queue group, unless the queue connection is unset or its
-  driver runs no worker (`sync`, `null`, `deferred`, `background`);
+  driver runs no worker (`sync`, `null`, `deferred`, `background`); on a
+  `failover` connection, `queue:<group>:<connection>` per listed connection
+  that runs workers;
 - `ws` when the app has a websocket server;
 - each entry of `processes` in `laraveld.yaml`;
 - `vite`: the `package.json` `dev` script with the package manager of the
@@ -349,7 +363,9 @@ laraveld -C ../shop stop
 
 Prints the configuration every command runs with as JSON: `laraveld.yaml` and
 its overlays merged over the defaults, the server `serve` and `ws` would pick
-and what decided it, the resolved ports, the queue groups derived from
+and what decided it, the resolved ports, the queue connections the queue's
+jobs run on (`queue.routes`: itself, or each connection of a `failover`
+connection), the queue groups derived from
 `config/horizon.php` (or Horizon's own config when it is not published) and
 the files read. Nothing is
 started. `--check` only validates the files and exits 0, or 2 with the file,

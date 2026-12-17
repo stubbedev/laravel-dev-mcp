@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/serve"
@@ -53,7 +54,8 @@ func newUpCmd(env *Env) *cobra.Command {
 	cmd.Short = "Run the whole stack in one foreground command"
 	cmd.Long = "Run every part of the app's local stack at once, each as its own command would: " + serveName +
 		"; " + queueName + ":<group> per queue group unless the queue connection's driver runs no worker (" +
-		driversWith(scaling.None) + "); " + wsName +
+		driversWith(scaling.None) + "), and on a " + string(queue.DriverFailover) + " connection " + queueName +
+		":<group>:<connection> per group and listed connection that runs workers; " + wsName +
 		" when the app has a websocket server; each of processes in " + devconfig.FileName + "; and " +
 		stack.ViteName + ", the package.json dev script with the package manager of the lockfile, unless " +
 		"processes." + stack.ViteName + " replaces it.\n\n" +
@@ -196,6 +198,7 @@ func planQueueUnit(env *Env, app loadedApp, parts []stack.Part) (plannedPart, er
 	plan, err := planQueue(env, app, cfg, queueRequest{
 		connection: "",
 		groups:     groups,
+		parts:      stack.Names(parts),
 		grace:      queueGrace,
 		wake:       cfg.Wake,
 	})

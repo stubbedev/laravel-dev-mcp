@@ -57,13 +57,15 @@ func TestStatusProcessColumnShowsTheQueueGroupsScaling(t *testing.T) {
 		{
 			counts: rundir.QueueCounts{
 				QueueBacklog: &rundir.QueueBacklog{Pending: 7, Reserved: 1, Delayed: 0},
-				Scaling:      scaling.Auto, Workers: 2, Draining: 0,
+				Connection:   testRedisConfig, Scaling: scaling.Auto, Workers: 2, Draining: 0,
 			},
 			want: "2 workers, 7 pending",
 		},
 		{
-			counts: rundir.QueueCounts{QueueBacklog: nil, Scaling: scaling.Fixed, Workers: 1, Draining: 0},
-			want:   "1 workers, fixed",
+			counts: rundir.QueueCounts{
+				QueueBacklog: nil, Connection: "rabbit", Scaling: scaling.Fixed, Workers: 1, Draining: 0,
+			},
+			want: "1 workers, fixed",
 		},
 	}
 

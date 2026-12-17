@@ -254,6 +254,7 @@ func queueChange(event groupEvent) (partChange, bool) {
 	case event.Status != nil:
 		counts := rundir.QueueCounts{
 			QueueBacklog: nil,
+			Connection:   event.Connection,
 			Scaling:      event.Scaling,
 			Workers:      event.Workers,
 			Draining:     event.Draining,

@@ -543,10 +543,11 @@ func TestStatusLine(t *testing.T) {
 
 	event := Event{
 		Status: &Status{
-			Backlog:  &Backlog{Pending: 37, Running: 2, Delayed: 5},
-			Scaling:  scaling.Auto,
-			Workers:  2,
-			Draining: 1,
+			Backlog:    &Backlog{Pending: 37, Running: 2, Delayed: 5},
+			Connection: testConnName,
+			Scaling:    scaling.Auto,
+			Workers:    2,
+			Draining:   1,
 		},
 		Exit:  nil,
 		At:    time.Unix(testNow, 0),

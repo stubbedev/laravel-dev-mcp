@@ -26,6 +26,9 @@ const (
 	deferredQueue = `<?php return ['default' => 'later', 'connections' => ['later' => ['driver' => 'deferred']]];`
 	forkedQueue   = `<?php return ['default' => 'forked', 'connections' => ['forked' => ['driver' => 'background']]];`
 	sqsQueue      = `<?php return ['default' => 'sqs', 'connections' => ['sqs' => ['driver' => 'sqs']]];`
+	failoverQueue = `<?php return ['default' => 'failover', 'connections' => [` +
+		`'failover' => ['driver' => 'failover', 'connections' => ['redis', 'database', 'sync']], ` +
+		`'redis' => ['driver' => 'redis'], 'database' => ['driver' => 'database'], 'sync' => ['driver' => 'sync']]];`
 	missingQueue  = `<?php return ['default' => 'redis', 'connections' => []];`
 	devPackage    = `{"scripts": {"dev": "vite", "build": "vite build"}}`
 	buildPackage  = `{"scripts": {"build": "vite build"}}`
@@ -345,6 +348,42 @@ func TestPlanReportsEveryIndependentError(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPlanRunsEachGroupOnEveryConnectionOfAFailoverConnection(t *testing.T) {
+	t.Parallel()
+
+	files := laraveltest.Files{queueConfig: failoverQueue}
+	cfg := withGroups(mailGroup, bulkGroup)
+	mailRedis, mailDatabase := QueuePartName(mailGroup)+":redis", QueuePartName(mailGroup)+":database"
+
+	cases := []struct {
+		only []string
+		want []string
+	}{
+		{only: nil, want: []string{
+			ServeName,
+			QueuePartName(bulkGroup) + ":redis",
+			QueuePartName(bulkGroup) + ":database",
+			mailRedis,
+			mailDatabase,
+		}},
+		{only: []string{QueuePartName(mailGroup)}, want: []string{mailRedis, mailDatabase}},
+		{only: []string{mailDatabase}, want: []string{mailDatabase}},
+	}
+
+	for _, test := range cases {
+		parts, err := planApp(t, files, cfg, test.only, nil)
+		if err != nil || !slices.Equal(Names(parts), test.want) {
+			t.Errorf("only %q: parts %q, %v; want %q", test.only, Names(parts), err, test.want)
+		}
+
+		for _, part := range parts {
+			if part.Kind == Queue && !strings.HasPrefix(part.Name, QueuePartName(part.Group)+nameSeparator) {
+				t.Errorf("part %s runs group %q", part.Name, part.Group)
+			}
+		}
 	}
 }
 

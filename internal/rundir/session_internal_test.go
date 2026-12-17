@@ -64,6 +64,7 @@ func TestEveryStateFileReadIsComplete(t *testing.T) {
 	for update := range testUpdates {
 		counts := QueueCounts{
 			QueueBacklog: &QueueBacklog{Pending: int64(update), Reserved: 0, Delayed: 0},
+			Connection:   "redis",
 			Scaling:      scaling.Auto,
 			Workers:      0,
 			Draining:     0,

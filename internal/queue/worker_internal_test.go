@@ -17,7 +17,6 @@ const (
 	testPHP                = "php"
 	testArtisan            = "artisan"
 	testConnName           = "conn"
-	testHighQueue          = "high"
 	testLowQueue           = "low"
 	testMemoryOption       = "--memory=256"
 	testWorkerOptions      = "--sleep=1 --tries=1 --timeout=60 " + testMemoryOption

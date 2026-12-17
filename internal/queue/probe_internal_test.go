@@ -32,6 +32,9 @@ const (
 	testOtherQueue   = "other"
 	testRedisConn    = "redis"
 	testDatabaseConn = "database"
+	testUnprobed     = Driver("sqs")
+	testFailover     = string(DriverFailover)
+	testHighQueue    = "high"
 	jobsQueueIndex   = "jobs_queue_index"
 	createJobsTable  = `CREATE TABLE "jobs" ("id" integer primary key autoincrement not null, ` +
 		`"queue" varchar not null, "payload" text not null, "attempts" integer not null, "reserved_at" integer, ` +
@@ -261,7 +264,7 @@ func TestResolveClassifiesTheFrameworkDrivers(t *testing.T) {
 		DriverBackground: scaling.None,
 		DriverRedis:      scaling.Auto,
 		DriverDatabase:   scaling.Auto,
-		"sqs":            scaling.Fixed,
+		testUnprobed:     scaling.Fixed,
 	}
 
 	for driver, want := range cases {
@@ -339,7 +342,7 @@ func TestLoadConnectionRejectsAConnectionWithoutWorkers(t *testing.T) {
 func TestResolveRunsFixedWorkersOnADriverWithoutAProbe(t *testing.T) {
 	t.Parallel()
 
-	for _, driver := range []Driver{"sqs", "beanstalkd", "rabbitmq"} {
+	for _, driver := range []Driver{testUnprobed, "beanstalkd", "rabbitmq"} {
 		wantResolved(t, driver, scaling.Fixed)
 
 		project := newProject(t, `['connections' => ['jobs' => ['driver' => '`+string(driver)+`']]]`, `[]`)
@@ -519,5 +522,103 @@ func TestDatabaseDepthQueryUsesJobsQueueIndex(t *testing.T) {
 
 	if !usesIndex || scans {
 		t.Errorf("plan %q does not search %s", plan, jobsQueueIndex)
+	}
+}
+
+func failoverProject(t *testing.T, connections string) *laravel.Project {
+	t.Helper()
+
+	return newProject(t, `['connections' => [
+		'failover' => ['driver' => 'failover', 'connections' => `+connections+`],
+		'backup' => ['driver' => 'failover', 'connections' => ['database', 'failover']],
+		'redis' => ['driver' => 'redis', 'queue' => '`+testHighQueue+`'],
+		'database' => ['driver' => 'database'],
+		'sync' => ['driver' => 'sync'],
+		'aws' => ['driver' => 'sqs'],
+	]]`, `[]`)
+}
+
+func TestResolveExpandsAFailoverConnectionToItsConnections(t *testing.T) {
+	t.Parallel()
+
+	resolved, err := Resolve(
+		failoverProject(t, `['redis', 'database', 'redis', 'aws', 'sync']`),
+		testFailover,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantRoutes(t, resolved)
+
+	workers := resolved.Workers()
+	if !resolved.Expanded() || resolved.Driver() != DriverFailover || len(workers) != 3 || resolved.Idle() != "" ||
+		workers[0].Queue() != testHighQueue || workers[1].Queue() != defaultQueue {
+		t.Fatalf("resolved %+v, want the failover connection expanded to three worker connections on their own queues",
+			resolved)
+	}
+}
+
+func wantRoutes(t *testing.T, resolved Resolved) {
+	t.Helper()
+
+	want := []Route{
+		{Connection: testRedisConn, Driver: DriverRedis, Scaling: scaling.Auto, why: "", probed: nil},
+		{Connection: testDatabaseConn, Driver: DriverDatabase, Scaling: scaling.Auto, why: "", probed: nil},
+		{Connection: "aws", Driver: testUnprobed, Scaling: scaling.Fixed, why: "", probed: nil},
+		{Connection: string(DriverSync), Driver: DriverSync, Scaling: scaling.None, why: "", probed: nil},
+	}
+
+	routes := resolved.Routes()
+	if !slices.EqualFunc(routes, want, func(got, want Route) bool {
+		return got.Connection == want.Connection && got.Driver == want.Driver && got.Scaling == want.Scaling
+	}) {
+		t.Fatalf("routes %+v, want %+v", routes, want)
+	}
+}
+
+func TestResolveFailoverErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		connections, name string
+		want              error
+		says              string
+	}{
+		"a loop": {
+			connections: `['redis', 'backup']`,
+			name:        testFailover,
+			want:        errFailoverLoop,
+			says:        "failover -> backup -> failover",
+		},
+		"no connections": {
+			connections: `[]`,
+			name:        testFailover,
+			want:        errFailoverList,
+			says:        "queue.connections.failover.connections",
+		},
+		"not a list": {connections: `'redis'`, name: testFailover, want: errFailoverList, says: `"failover"`},
+		"an unconfigured member": {
+			connections: `['redis', 'gone']`,
+			name:        testFailover,
+			want:        errNotConfigured,
+			says:        `"gone"`,
+		},
+	}
+
+	for name, test := range cases {
+		_, err := Resolve(failoverProject(t, test.connections), test.name)
+		if !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.says) {
+			t.Errorf("%s: Resolve = %v, want %v saying %s", name, err, test.want, test.says)
+		}
+	}
+}
+
+func TestLoadConnectionNamesWhereAFailoverConnectionsJobsRun(t *testing.T) {
+	t.Parallel()
+
+	_, err := LoadConnection(failoverProject(t, `['redis', 'database']`), testFailover)
+	if !errors.Is(err, errNoWorkers) || !strings.Contains(err.Error(), "its jobs run on redis, database") {
+		t.Fatalf("LoadConnection(failover) = %v, want errNoWorkers naming redis and database", err)
 	}
 }

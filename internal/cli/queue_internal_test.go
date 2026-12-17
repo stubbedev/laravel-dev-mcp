@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -16,10 +17,12 @@ import (
 	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/laravel/dbconn"
 	"github.com/stubbedev/laraveld/internal/queue"
 	"github.com/stubbedev/laraveld/internal/queue/scaling"
 	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
+	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/testfs"
@@ -43,13 +46,14 @@ const (
 )
 
 type queueEvent struct {
-	Event    queue.EventKind `json:"event"`
-	Scaling  scaling.Mode    `json:"scaling"`
-	Workers  *int            `json:"workers"`
-	Draining int             `json:"draining"`
-	Pending  *int64          `json:"pending"`
-	Delayed  int64           `json:"delayed"`
-	Name     string          `json:"name"`
+	Event      queue.EventKind `json:"event"`
+	Connection string          `json:"connection"`
+	Scaling    scaling.Mode    `json:"scaling"`
+	Workers    *int            `json:"workers"`
+	Draining   int             `json:"draining"`
+	Pending    *int64          `json:"pending"`
+	Delayed    int64           `json:"delayed"`
+	Name       string          `json:"name"`
 }
 
 func queueApp(t *testing.T, redisPort string) string {
@@ -599,5 +603,188 @@ func TestQueueWakesAgainAfterTheSubscriptionIsLostAndTheBackoffPasses(t *testing
 
 	if exit := live.stop(); exit != exitOK {
 		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
+	}
+}
+
+const testFailoverConfig = "failover"
+
+// failoverQueueApp is an app whose queue connection fails over from redis,
+// on the server at redisPort, to the database queue of an sqlite file with
+// dbJobs jobs on the default queue, then to sync.
+func failoverQueueApp(t *testing.T, redisPort string, dbJobs int) string {
+	t.Helper()
+
+	root := queueAppPolling(t, redisPort, testQueuePoll)
+	path := filepath.Join(t.TempDir(), "database.sqlite")
+
+	jobs, err := sql.Open(string(dbconn.SQLite), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = jobs.Close() })
+
+	stmts := make([]string, 0, 1+dbJobs)
+	stmts = append(stmts,
+		`CREATE TABLE "jobs" ("id" integer primary key autoincrement not null, "queue" varchar not null, `+
+			`"payload" text not null, "attempts" integer not null, "reserved_at" integer, `+
+			`"available_at" integer not null, "created_at" integer not null)`,
+	)
+
+	for range dbJobs {
+		stmts = append(stmts, `INSERT INTO "jobs" ("queue", "payload", "attempts", "available_at", "created_at") `+
+			`VALUES ('`+adHocGroup+`', '{}', 0, 0, 0)`)
+	}
+
+	for _, stmt := range stmts {
+		_, err = jobs.ExecContext(t.Context(), stmt)
+		if err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+
+	testfs.Write(t, filepath.Join(root, "config", "queue.php"), `<?php return ['default' => '`+testFailoverConfig+
+		`', 'connections' => ['`+testFailoverConfig+`' => ['driver' => 'failover', 'connections' => ['`+
+		testRedisConfig+`', 'database', 'sync']], '`+testRedisConfig+`' => ['driver' => 'redis', `+
+		`'connection' => 'default', 'queue' => '`+adHocGroup+`'], 'database' => ['driver' => 'database', `+
+		`'connection' => 'sqlite'], 'sync' => ['driver' => 'sync']]];`)
+	testfs.Write(t, filepath.Join(root, "config", "database.php"),
+		`<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '`+path+`']], `+
+			`'redis' => ['default' => ['host' => '`+serve.DefaultHost+`', 'port' => '`+redisPort+`']]];`)
+
+	return root
+}
+
+// connectionTarget is the autoscaled workers and pending jobs a part on
+// connection reaches.
+type connectionTarget struct {
+	connection string
+	workers    int
+	pending    int64
+}
+
+func (c connectionTarget) reached(t *testing.T, event queueEvent) bool {
+	t.Helper()
+
+	if event.Event != queue.EventStatus || *event.Workers != c.workers || *event.Pending != c.pending {
+		return false
+	}
+
+	if event.Connection != c.connection || event.Scaling != scaling.Auto {
+		t.Fatalf("status %+v, want autoscaled workers on %s", event, c.connection)
+	}
+
+	return true
+}
+
+func TestQueueRunsAFailoverConnectionsGroupsOnEachOfItsConnections(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	srv.RefuseConfigSet()
+	srv.RPush(testRedisList, slices.Repeat([]string{"{}"}, testJobs)...)
+
+	app := fakeApp{
+		root: failoverQueueApp(t, srv.Port(), 1), log: "",
+		environ: map[string]string{pathVar: os.Getenv(pathVar), rundir.StateHomeEnv: testfs.ShortTempDir(t)},
+	}
+	live := startRunWith(t, app.environ, "-C", app.root, jsonArg, queueName, adHocGroup, "--"+noWatchFlag, testGrace)
+
+	want := map[string]connectionTarget{
+		stack.QueuePartName(adHocGroup) + ":" + testRedisConfig: {testRedisConfig, testMaxWorkers, testJobs},
+		stack.QueuePartName(adHocGroup) + ":database":           {"database", 1, 1},
+	}
+
+	for done := map[string]bool{}; len(done) < len(want); {
+		event := live.queueEvent()
+
+		expect, ok := want[event.Name]
+		if !ok {
+			t.Fatalf("event of part %q, want one of %v", event.Name, want)
+		}
+
+		if expect.reached(t, event) {
+			done[event.Name] = true
+		}
+	}
+
+	for _, part := range app.status(t) {
+		if expect := want[part.Name]; part.QueueCounts == nil || part.Connection != expect.connection {
+			t.Errorf("status of %s = %+v, want its connection %q", part.Name, part.QueueCounts, expect.connection)
+		}
+	}
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
+	}
+
+	for _, conn := range []string{testRedisConfig, "database"} {
+		if want := " queue:work " + conn + " --queue=" + adHocGroup + " "; !strings.Contains(
+			live.stderr.String(),
+			want,
+		) {
+			t.Errorf("stderr %q has no worker started as %q", live.stderr, want)
+		}
+	}
+}
+
+type configRoutes struct {
+	Queue routedQueue `json:"queue"`
+}
+
+type routedQueue struct {
+	Routes []queue.Route `json:"routes"`
+}
+
+func TestConfigReportsTheConnectionsOfAFailoverConnection(t *testing.T) {
+	t.Parallel()
+
+	got := runFake(t, "-C", failoverQueueApp(t, "1", 0), jsonArg, configName)
+	if got.exit != exitOK {
+		t.Fatalf("exit = %d, stderr = %s", got.exit, got.stderr)
+	}
+
+	var out configRoutes
+
+	err := json.Unmarshal([]byte(got.stdout), &out)
+	if err != nil {
+		t.Fatalf("decode %s: %v", got.stdout, err)
+	}
+
+	want := []string{testRedisConfig + ":redis:autoscaled", "database:database:autoscaled", "sync:sync:none"}
+
+	routes := make([]string, len(out.Queue.Routes))
+	for i, route := range out.Queue.Routes {
+		routes[i] = route.Connection + ":" + string(route.Driver) + ":" + string(route.Scaling)
+	}
+
+	if !slices.Equal(routes, want) {
+		t.Fatalf("routes %q, want %q", routes, want)
+	}
+}
+
+func TestUpRunsOnlyTheSelectedConnectionOfAFailoverGroup(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	srv.RefuseConfigSet()
+
+	part := stack.QueuePartName(adHocGroup) + ":database"
+	live := startRun(t, "-C", failoverQueueApp(t, srv.Port(), 1), jsonArg, upName, "--"+onlyFlag, part)
+
+	live.untilStatus(func(e queueEvent) bool {
+		if e.Name != part {
+			t.Fatalf("event of part %q, want only %s", e.Name, part)
+		}
+
+		return *e.Workers == 1
+	})
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
+	}
+
+	if strings.Contains(live.stderr.String(), "queue:work "+testRedisConfig) {
+		t.Fatalf("stderr %q starts a redis worker, want only the database part", live.stderr)
 	}
 }

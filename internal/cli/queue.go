@@ -71,8 +71,10 @@ type namedGroup struct {
 type queueRequest struct {
 	connection string
 	groups     []namedGroup
-	grace      time.Duration
-	wake       bool
+	// parts keeps only the parts of these names; nil keeps every part.
+	parts []string
+	grace time.Duration
+	wake  bool
 }
 
 type queuePlan struct {
@@ -85,12 +87,13 @@ type queuePlan struct {
 	clock   clock.Clock
 }
 
-// connectionPlan is the groups that run on one queue connection and how
-// their workers start.
+// connectionPlan is the groups that run on one queue connection of
+// resolved and how their workers start.
 type connectionPlan struct {
-	groups  []queue.Group
-	workers queue.Workers
-	spec    procgroup.Spec
+	resolved queue.Resolved
+	groups   []queue.Group
+	workers  queue.Workers
+	spec     procgroup.Spec
 }
 
 type groupEvent struct {
@@ -117,7 +120,10 @@ func newQueueCmd(env *Env) *cobra.Command {
 		) + "; not for sqs, beanstalkd or a package's driver) runs each group's min workers, at " +
 		"least one, without autoscaling or wake, says so once at start, and marks its status " +
 		strconv.Quote(string(scaling.Fixed)) + "; " + strings.Join(devconfig.AutoscalingKeys(), ", ") +
-		" have no effect there, and a group that sets them is warned about.\n" +
+		" have no effect there, and a group that sets them is warned about. A " + string(queue.DriverFailover) +
+		" connection pushes to the first of its connections that takes a job, so each group runs on every " +
+		"connection it lists, as that connection's driver allows, as the part " + queueName +
+		":<group>:<connection>.\n" +
 		"Every group setting is a flag too (" + flagList(flags.adHoc) + "); any of them defines one ad-hoc group " +
 		strconv.Quote(adHocGroup) + " instead, the settings it does not give at their defaults.\n\n" +
 		"With the redis driver, a push to a watched queue starts the first worker at once and idle groups read " +
@@ -272,6 +278,7 @@ func (f *queueFlags) request(cfg devconfig.Queue, named []namedGroup) queueReque
 	return queueRequest{
 		connection: f.connection,
 		groups:     named,
+		parts:      nil,
 		grace:      f.grace,
 		wake:       cfg.Wake && !f.noWake,
 	}
@@ -304,14 +311,9 @@ func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (
 		command = laravel.ArtisanCommand(app.php)
 	}
 
-	conns := make([]connectionPlan, len(resolved.Workers()))
-	for i, conn := range resolved.Workers() {
-		conns[i], err = planConnection(env, app.root, queue.Workers{
-			Command: command, Connection: conn, EnvName: env.EnvName(),
-		}, req.groups)
-		if err != nil {
-			return queuePlan{}, err
-		}
+	conns, err := planConnections(env, app.root, resolved, command, req)
+	if err != nil {
+		return queuePlan{}, err
 	}
 
 	stateHome, err := rundir.StateHome(env.process.getenv)
@@ -335,27 +337,69 @@ func planQueue(env *Env, app loadedApp, cfg devconfig.Queue, req queueRequest) (
 	}, nil
 }
 
-func planConnection(env *Env, root string, workers queue.Workers, named []namedGroup) (connectionPlan, error) {
-	groups := make([]queue.Group, len(named))
+// planConnections is one plan per connection of resolved that runs a part
+// req keeps.
+func planConnections(
+	env *Env,
+	root string,
+	resolved queue.Resolved,
+	command []string,
+	req queueRequest,
+) ([]connectionPlan, error) {
+	conns := make([]connectionPlan, 0, len(resolved.Workers()))
 
-	for i, group := range named {
-		var err error
+	for _, conn := range resolved.Workers() {
+		workers := queue.Workers{Command: command, Connection: conn, EnvName: env.EnvName()}
 
-		groups[i], err = queue.NewGroup(group.name, group.cfg, workers.Connection)
+		planned, err := planConnection(env, root, resolved, workers, req)
+		if err != nil {
+			return nil, err
+		}
+
+		if len(planned.groups) > 0 {
+			conns = append(conns, planned)
+		}
+	}
+
+	if len(conns) == 0 {
+		return nil, fmt.Errorf("%w: no queue part of %s is selected", errNothingToRun, strings.Join(req.parts, ", "))
+	}
+
+	return conns, nil
+}
+
+// planConnection is the groups of req on workers' connection whose parts req
+// keeps, and the spec their workers start with.
+func planConnection(
+	env *Env,
+	root string,
+	resolved queue.Resolved,
+	workers queue.Workers,
+	req queueRequest,
+) (connectionPlan, error) {
+	var groups []queue.Group
+
+	for _, named := range req.groups {
+		group, err := queue.NewGroup(named.name, named.cfg, workers.Connection)
 		if err != nil {
 			return connectionPlan{}, fmt.Errorf("%s: %w", devconfig.FileName, err)
+		}
+
+		if req.parts == nil ||
+			slices.Contains(req.parts, stack.QueuePartOn(resolved, group.Name(), workers.Connection)) {
+			groups = append(groups, group)
 		}
 	}
 
 	spec := childSpec(env, root, nil, nil)
 	spec.Env = workers.Env(spec.Env)
 
-	return connectionPlan{groups: groups, workers: workers, spec: spec}, nil
+	return connectionPlan{resolved: resolved, groups: groups, workers: workers, spec: spec}, nil
 }
 
 // partName is the name of the part running group.
-func (connectionPlan) partName(group queue.Group) string {
-	return stack.QueuePartName(group.Name())
+func (c connectionPlan) partName(group queue.Group) string {
+	return stack.QueuePartOn(c.resolved, group.Name(), c.workers.Connection)
 }
 
 func selectGroups(args []string, cfg devconfig.Queue) ([]namedGroup, error) {

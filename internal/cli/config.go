@@ -42,6 +42,11 @@ type effectiveConfig struct {
 type detectedQueue struct {
 	devconfig.Queue
 	detection
+
+	// Routes is the connections the queue connection's jobs run on: itself,
+	// or those a failover connection lists.
+	Routes      []queue.Route `json:"routes,omitzero"`
+	RoutesError string        `json:"routes_error,omitzero"`
 }
 
 type detectedServe struct {
@@ -73,7 +78,8 @@ func newConfigCmd(env *Env) *cobra.Command {
 	cmd.Short = "Print the effective " + devconfig.FileName + " with detection"
 	cmd.Long = "Print the configuration every command runs with, as JSON: " + devconfig.FileName + ", the --env " +
 		"overlay and the local overlay merged over the defaults, the server serve and ws would pick and what " +
-		"decided it, the queue groups of " + queue.HorizonConfigFile() + " merged over " +
+		"decided it, the queue connections the queue's jobs run on (itself, or each connection a failover connection " +
+		"lists, with how laraveld runs its workers), the queue groups of " + queue.HorizonConfigFile() + " merged over " +
 		queue.HorizonPackageConfigFile() + " (alone when the config is not published) when " + devconfig.FileName +
 		" sets none and the app has " + laravel.HorizonPackage + ", and the files read. Nothing is started.\n\n" +
 		"--" + checkFlag + " only validates the files and exits 0, or 2 with the file, line, column and JSON " +
@@ -177,10 +183,25 @@ func detectServe(env *Env, app loadedApp) detectedServe {
 func detectQueue(app loadedApp) detectedQueue {
 	cfg, from, err := app.groups.Config()
 	if err != nil {
-		return detectedQueue{Queue: app.cfg.Queue, detection: newDetection("", err)}
+		return withRoutes(app, detectedQueue{
+			Queue: app.cfg.Queue, detection: newDetection("", err), Routes: nil, RoutesError: "",
+		})
 	}
 
-	return detectedQueue{Queue: cfg, detection: newDetection(from, nil)}
+	return withRoutes(app, detectedQueue{Queue: cfg, detection: newDetection(from, nil), Routes: nil, RoutesError: ""})
+}
+
+func withRoutes(app loadedApp, detected detectedQueue) detectedQueue {
+	resolved, err := queue.Resolve(app.project, queue.ConnectionName(app.project, detected.Connection))
+	if err != nil {
+		detected.RoutesError = err.Error()
+
+		return detected
+	}
+
+	detected.Routes = resolved.Routes()
+
+	return detected
 }
 
 func detectWS(env *Env, app loadedApp) detectedWS {

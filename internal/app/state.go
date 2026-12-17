@@ -71,6 +71,9 @@ const (
 	// stateKeyConnectionError is the result key for a queue connection that
 	// does not resolve.
 	stateKeyConnectionError = "connection_error"
+	// stateKeyConnections is the result key listing the connections a
+	// failover queue connection stands for.
+	stateKeyConnections = "connections"
 	// stateKeyScaling is the result key for how laraveld runs a queue
 	// connection's workers.
 	stateKeyScaling = "scaling"
@@ -339,14 +342,27 @@ func stateQueue(ctx context.Context, proj *laravel.Project, args map[string]any)
 	if err != nil {
 		out[stateKeyConnectionError] = err.Error()
 	} else {
-		for _, route := range resolved.Routes() {
-			maps.Copy(out, stateQueueRoute(ctx, proj, route, argString(args, stateArgQueue)))
-		}
+		maps.Copy(out, stateQueueRoutes(ctx, proj, resolved, argString(args, stateArgQueue)))
 	}
 
 	maps.Copy(out, stateFailedJobs(ctx, proj))
 
 	return jsonResult(ctx, out), nil
+}
+
+// stateQueueRoutes is the state of the one connection resolved runs on, or,
+// when resolved stands for several, its driver and the state of each.
+func stateQueueRoutes(ctx context.Context, proj *laravel.Project, resolved queue.Resolved, arg string) map[string]any {
+	routes := make([]map[string]any, len(resolved.Routes()))
+	for i, route := range resolved.Routes() {
+		routes[i] = stateQueueRoute(ctx, proj, route, arg)
+	}
+
+	if !resolved.Expanded() {
+		return routes[0]
+	}
+
+	return map[string]any{laravel.DriverKey: resolved.Driver(), stateKeyConnections: routes}
 }
 
 // stateQueueRoute is the driver of route, how laraveld runs its workers and,

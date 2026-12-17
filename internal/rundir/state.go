@@ -51,14 +51,16 @@ var (
 	ErrUnknownPart = errors.New("no such part")
 )
 
-// QueueCounts are the numbers of a queue group's part. QueueBacklog is nil
-// when laraveld cannot read the backlog of the group's connection.
+// QueueCounts are the numbers of a queue group's part, on the queue
+// connection Connection. QueueBacklog is nil when laraveld cannot read the
+// backlog of the group's connection.
 type QueueCounts struct {
 	*QueueBacklog
 
-	Scaling  scaling.Mode `json:"scaling"`
-	Workers  int          `json:"workers"`
-	Draining int          `json:"draining"`
+	Connection string       `json:"connection"`
+	Scaling    scaling.Mode `json:"scaling"`
+	Workers    int          `json:"workers"`
+	Draining   int          `json:"draining"`
 }
 
 // QueueBacklog is the jobs of a queue group.

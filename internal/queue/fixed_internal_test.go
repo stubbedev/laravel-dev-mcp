@@ -13,8 +13,6 @@ import (
 	"github.com/stubbedev/laraveld/internal/queue/scaling"
 )
 
-const testUnprobed Driver = "sqs"
-
 func newFixedHarness(t *testing.T, edits ...func(*devconfig.Group)) (*harness, *Fixed) {
 	t.Helper()
 
@@ -45,7 +43,7 @@ func (h *harness) lastStatus() Status {
 
 	h.t.Fatalf("events %v have no status", h.kinds())
 
-	return Status{Backlog: nil, Scaling: "", Workers: 0, Draining: 0}
+	return Status{Backlog: nil, Connection: "", Scaling: "", Workers: 0, Draining: 0}
 }
 
 func TestFixedRunsMinWorkersAndAtLeastOne(t *testing.T) {
@@ -68,11 +66,11 @@ func TestFixedRunsMinWorkersAndAtLeastOne(t *testing.T) {
 func TestFixedWorkersListenOnEveryQueueWithoutMaxTime(t *testing.T) {
 	t.Parallel()
 
-	rig, fixed := newFixedHarness(t, func(g *devconfig.Group) { g.Queues = []string{"high", testQueue} })
+	rig, fixed := newFixedHarness(t, func(g *devconfig.Group) { g.Queues = []string{testHighQueue, testQueue} })
 	rig.fill(fixed)
 
 	argv := strings.Join(rig.argvs[0], " ")
-	if !strings.Contains(argv, "queue:work "+testConnName+" --queue=high,"+testQueue+" ") ||
+	if !strings.Contains(argv, "queue:work "+testConnName+" --queue="+testHighQueue+","+testQueue+" ") ||
 		strings.Contains(argv, "--max-time") {
 		t.Fatalf("argv %q, want every queue of the group and no --max-time", argv)
 	}

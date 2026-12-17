@@ -506,7 +506,13 @@ func (s *pool) status(mode scaling.Mode, backlog *Backlog) Status {
 		}
 	}
 
-	return Status{Backlog: backlog, Scaling: mode, Workers: len(s.live), Draining: draining}
+	return Status{
+		Backlog:    backlog,
+		Connection: s.workers.Connection.name,
+		Scaling:    mode,
+		Workers:    len(s.live),
+		Draining:   draining,
+	}
 }
 
 // publish emits status when it differs from the last one emitted.
