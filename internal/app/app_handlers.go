@@ -275,11 +275,17 @@ func projectConfigValue(ctx context.Context, proj *laravel.Project, key string) 
 // missingConfigFiles says that none of the files a config lookup consulted
 // exists.
 func missingConfigFiles(paths laravel.ConfigPaths) string {
-	if paths.Framework == "" {
-		return paths.App + " does not exist"
-	}
+	files := paths.Files()
+	last := len(files) - 1
 
-	return fmt.Sprintf("neither %s nor %s exists", paths.App, paths.Framework)
+	switch last {
+	case 0:
+		return files[0] + " does not exist"
+	case 1:
+		return fmt.Sprintf("neither %s nor %s exists", files[0], files[1])
+	default:
+		return fmt.Sprintf("none of %s or %s exists", strings.Join(files[:last], ", "), files[last])
+	}
 }
 
 // configListing answers with the app's config files and a note.

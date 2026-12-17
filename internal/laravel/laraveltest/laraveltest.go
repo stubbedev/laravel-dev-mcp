@@ -5,6 +5,7 @@ import (
 	"embed"
 	"maps"
 	"path"
+	"path/filepath"
 	"testing"
 
 	"github.com/stubbedev/laraveld/internal/laravel"
@@ -13,12 +14,12 @@ import (
 
 const artisanScript = "<?php\n"
 
-// frameworkConfigDir holds verbatim copies of laravel/framework's config
-// files.
-const frameworkConfigDir = "framework/config"
+// packagesDir holds verbatim copies of the config files composer packages
+// ship, at <package>/config/<name>.php as an app's own.
+const packagesDir = "packages"
 
-//go:embed framework/config
-var frameworkConfig embed.FS
+//go:embed packages
+var packageFiles embed.FS
 
 // Files are an app's files by path relative to its root, slash separated.
 type Files map[string]string
@@ -43,20 +44,29 @@ func Project(t *testing.T, files Files) *laravel.Project {
 	return laravel.New(App(t, files), laravel.Options{EnvName: "", PHP: nil, Cache: nil})
 }
 
-// FrameworkConfig is the named laravel/framework config files (without .php)
-// where a Laravel 11+ app has them, below laravel.FrameworkConfigDir.
+// FrameworkConfig is PackageConfig of laravel/framework (11+).
 func FrameworkConfig(t *testing.T, names ...string) Files {
+	t.Helper()
+
+	return PackageConfig(t, laravel.FrameworkPackage, names...)
+}
+
+// PackageConfig is the named config files (without .php) that the composer
+// package pkg ships, where an app with pkg installed has them below vendor.
+func PackageConfig(t *testing.T, pkg string, names ...string) Files {
 	t.Helper()
 
 	files := make(Files, len(names))
 
 	for _, name := range names {
-		src, err := frameworkConfig.ReadFile(path.Join(frameworkConfigDir, name+laravel.PHPExt))
+		configFile := path.Join(packagesDir, pkg, filepath.ToSlash(laravel.ConfigFilePaths(name).App))
+
+		src, err := packageFiles.ReadFile(configFile)
 		if err != nil {
-			t.Fatalf("framework config %s: %v", name, err)
+			t.Fatalf("%s config %s: %v", pkg, name, err)
 		}
 
-		files[path.Join(laravel.FrameworkConfigDir, name+laravel.PHPExt)] = string(src)
+		files[filepath.ToSlash(laravel.VendorConfigFile(pkg, name))] = string(src)
 	}
 
 	return files

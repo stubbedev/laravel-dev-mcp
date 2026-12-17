@@ -91,7 +91,7 @@ return [
 	wantConfig(t, proj, map[string]any{
 		queueDefault:                        "custom",
 		"queue.connections.custom.queue":    "emails",
-		"queue.connections.redis.driver":    "redis",
+		"queue.connections.redis.driver":    redisConnection,
 		"queue.connections.sync":            syncConnection(),
 		"queue.connections.database.driver": databaseQueue,
 		"queue.connections.database.table":  "app_jobs",
@@ -257,7 +257,7 @@ func TestConfigNestedFilesUnderMergedFile(t *testing.T) {
 	})
 
 	wantConfig(t, proj, map[string]any{
-		queueDefault:        "redis",
+		queueDefault:        redisConnection,
 		"queue.connections": map[string]any{"only": syncConnection()},
 		failedTableKey:      failedJobsTable,
 	})
@@ -301,7 +301,7 @@ func TestConfigLookupPathsFollowTheFrameworkMerge(t *testing.T) {
 		"merged": {files: laraveltest.Files{}, want: both},
 		"opted out": {
 			files: laraveltest.Files{laravel.BootstrapAppFile: createApp + "->dontMergeFrameworkConfiguration();"},
-			want:  laravel.ConfigPaths{App: both.App, Framework: ""},
+			want:  laravel.ConfigPaths{App: both.App, Framework: "", Package: ""},
 		},
 	}
 

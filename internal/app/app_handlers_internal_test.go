@@ -47,6 +47,18 @@ func TestConfigValueOfAMissingFileNamesTheAppAndFrameworkPaths(t *testing.T) {
 	}
 }
 
+func TestConfigValueOfAMissingPackageConfigNamesThePackagePath(t *testing.T) {
+	t.Parallel()
+
+	note := missingConfigNote(t, testProject(t.TempDir()), "horizon.defaults")
+
+	for _, path := range laravel.ConfigFilePaths("horizon").Files() {
+		if !strings.Contains(note, path) {
+			t.Errorf("note = %q, want it to name %s", note, path)
+		}
+	}
+}
+
 func TestConfigValueOfAMissingFileWithoutFrameworkMergeNamesOnlyTheAppPath(t *testing.T) {
 	t.Parallel()
 

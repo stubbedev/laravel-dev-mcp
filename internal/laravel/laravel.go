@@ -264,6 +264,15 @@ func (p *Project) ComposerLock() (*ComposerLock, error) {
 	})
 }
 
+// Composer packages whose installed files laraveld reads.
+const (
+	FrameworkPackage = "laravel/framework"
+	HorizonPackage   = "laravel/horizon"
+	OctanePackage    = "laravel/octane"
+	ReverbPackage    = "laravel/reverb"
+	TelescopePackage = "laravel/telescope"
+)
+
 // HasPackage reports whether the named composer package is installed.
 func (p *Project) HasPackage(name string) bool {
 	lock, err := p.ComposerLock()

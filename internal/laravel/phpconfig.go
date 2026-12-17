@@ -66,10 +66,29 @@ const (
 	laravelVendorDir  = "vendor"
 )
 
-// FrameworkConfigDir is where laravel/framework (11+) ships, relative to the
-// app root, the config files its LoadConfiguration bootstrapper merges under
-// the app's own.
-const FrameworkConfigDir = laravelVendorDir + "/laravel/framework/" + laravelConfigDir
+// vendorConfigDir is where the installed composer package pkg ships its config
+// files, relative to the app root.
+func vendorConfigDir(pkg string) string {
+	return filepath.Join(laravelVendorDir, pkg, laravelConfigDir)
+}
+
+// VendorConfigFile is the config file name that the installed composer
+// package pkg ships, relative to the app root.
+func VendorConfigFile(pkg, name string) string {
+	return filepath.Join(vendorConfigDir(pkg), name+PHPExt)
+}
+
+// packageConfigs are the config names whose file a package's service provider
+// merges under the app's with mergeConfigFrom, by the composer package that
+// ships it as config/<name>.php.
+func packageConfigs() map[string]string {
+	return map[string]string{
+		"horizon":   HorizonPackage,
+		"octane":    OctanePackage,
+		"reverb":    ReverbPackage,
+		"telescope": TelescopePackage,
+	}
+}
 
 // frameworkMergedOptions are the options of each config file whose entries
 // LoadConfiguration::mergeableOptions merges a second time, one level down, so
@@ -170,20 +189,67 @@ type ConfigPaths struct {
 	// Framework is laravel/framework's config/<name>.php below vendor, empty
 	// when the app turns off the framework merge.
 	Framework string
+	// Package is the config/<name>.php below vendor of the package whose
+	// service provider merges it under the app's with mergeConfigFrom, empty
+	// when no package does.
+	Package string
 }
 
-// ConfigFilePaths are the app's and laravel/framework's files for the config
-// file name, whether or not the app merges the framework's.
+// Files are the paths that are set: the app's, then those Config merges
+// under it.
+func (paths ConfigPaths) Files() []string {
+	return slices.DeleteFunc([]string{paths.App, paths.Framework, paths.Package}, func(file string) bool {
+		return file == ""
+	})
+}
+
+// ConfigFilePaths are the app's, laravel/framework's and a package's files
+// for the config file name, whether or not the app merges the framework's.
 func ConfigFilePaths(name string) ConfigPaths {
-	file := name + PHPExt
-
-	return ConfigPaths{
-		App:       filepath.Join(laravelConfigDir, file),
-		Framework: filepath.Join(FrameworkConfigDir, file),
+	paths := ConfigPaths{
+		App:       filepath.Join(laravelConfigDir, name+PHPExt),
+		Framework: VendorConfigFile(FrameworkPackage, name),
+		Package:   "",
 	}
+
+	if pkg, merged := packageConfigs()[name]; merged {
+		paths.Package = VendorConfigFile(pkg, name)
+	}
+
+	return paths
 }
 
-// readConfigFile resolves the top-level config name the way Laravel's
+// readConfigFile resolves the top-level config name the way a booted Laravel
+// app holds it: loaded by LoadConfiguration, then merged over the package's
+// file of ConfigFilePaths(name).Package as the package's service provider's
+// mergeConfigFrom does, array_merge(package, app) at the top level only. An
+// error wrapping fs.ErrNotExist means none of these files exists.
+func (p *Project) readConfigFile(name string) (ConfigValue, error) {
+	pkg, hasPkg, err := p.evalVendorConfigFile(ConfigFilePaths(name).Package)
+	if err != nil {
+		return notFoundConfig(false), err
+	}
+
+	loaded, err := p.loadConfiguration(name)
+	if !hasPkg {
+		return loaded, err
+	}
+
+	appMissing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !appMissing {
+		return notFoundConfig(false), err
+	}
+
+	if appMissing {
+		return pkg, nil
+	}
+
+	merged, _ := mergeConfigArrays(pkg, loaded)
+
+	return merged, nil
+}
+
+// loadConfiguration resolves the top-level config name the way Laravel's
 // LoadConfiguration does: config/<name>.php merged over the framework's
 // vendor/laravel/framework/config/<name>.php (unless bootstrap/app.php turns
 // that merge off), either one alone when the other is absent, then each
@@ -191,7 +257,7 @@ func ConfigFilePaths(name string) ConfigPaths {
 // Without config/<name>.php the framework's file is set last, so it replaces
 // what the nested files set. An error wrapping fs.ErrNotExist means none of
 // these files exists.
-func (p *Project) readConfigFile(name string) (ConfigValue, error) {
+func (p *Project) loadConfiguration(name string) (ConfigValue, error) {
 	base, hasBase, err := p.frameworkConfig(name)
 	if err != nil {
 		return notFoundConfig(false), err
@@ -360,12 +426,25 @@ func (p *Project) frameworkConfig(name string) (ConfigValue, bool, error) {
 		return notFoundConfig(false), false, err
 	}
 
-	framework := merge.paths(name).Framework
-	if framework == "" {
+	base, hasBase, err := p.evalVendorConfigFile(merge.paths(name).Framework)
+	if err != nil || !hasBase {
+		return notFoundConfig(false), false, err
+	}
+
+	base.Lossy = base.Lossy || merge.lossy
+
+	return base, true, nil
+}
+
+// evalVendorConfigFile is evalConfigFile of a config file a package ships
+// below vendor; found is false when rel is empty or the package is not
+// installed.
+func (p *Project) evalVendorConfigFile(rel string) (ConfigValue, bool, error) {
+	if rel == "" {
 		return notFoundConfig(false), false, nil
 	}
 
-	base, err := p.evalConfigFile(framework)
+	value, err := p.evalConfigFile(rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return notFoundConfig(false), false, nil
 	}
@@ -374,9 +453,7 @@ func (p *Project) frameworkConfig(name string) (ConfigValue, bool, error) {
 		return notFoundConfig(false), false, err
 	}
 
-	base.Lossy = base.Lossy || merge.lossy
-
-	return base, true, nil
+	return value, true, nil
 }
 
 // BootstrapAppFile is the app's bootstrap script, relative to the app root,
@@ -408,8 +485,9 @@ func (m frameworkConfigMerge) paths(name string) ConfigPaths {
 }
 
 // ConfigLookupPaths are the top-level files Config consults for the config
-// file name: the app's, and the framework's unless bootstrap/app.php turns
-// that merge off.
+// file name: the app's, the framework's unless bootstrap/app.php turns that
+// merge off, and the package's that a service provider merges with
+// mergeConfigFrom, which that setting does not affect.
 func (p *Project) ConfigLookupPaths(name string) (ConfigPaths, error) {
 	merge, err := p.frameworkConfigMerge()
 	if err != nil {
@@ -499,26 +577,37 @@ func notFoundConfig(lossy bool) ConfigValue {
 	return ConfigValue{Value: nil, Found: false, Lossy: lossy}
 }
 
-// mergeFrameworkConfig is LoadConfiguration::loadConfigurationFile's merge:
-// array_merge(base, app) per top-level key, then again one level down for
-// each of frameworkMergedOptions(name) the merged file sets. An unreadable
-// app value leaves the framework's, and shapes array_merge rejects leave the
-// app's; both are Lossy, since only PHP knows the booted value.
-func mergeFrameworkConfig(name string, base, app ConfigValue) ConfigValue {
-	lossy := base.Lossy || app.Lossy
+// mergeConfigArrays is array_merge(base, app) of two config file values,
+// and whether both were merged. An unreadable app value leaves base's, and
+// shapes array_merge rejects leave app's; both are Lossy, since only PHP
+// knows the booted value.
+func mergeConfigArrays(base, app ConfigValue) (ConfigValue, bool) {
 	if !app.Found {
-		return ConfigValue{Value: base.Value, Found: base.Found, Lossy: true}
+		return ConfigValue{Value: base.Value, Found: base.Found, Lossy: true}, false
 	}
 
 	if !base.Found {
-		return ConfigValue{Value: app.Value, Found: true, Lossy: true}
+		return ConfigValue{Value: app.Value, Found: true, Lossy: true}, false
 	}
 
+	merged := phpArrayMerge(base.Value, app.Value)
+	if merged == nil {
+		return ConfigValue{Value: app.Value, Found: true, Lossy: true}, false
+	}
+
+	return ConfigValue{Value: merged, Found: true, Lossy: base.Lossy || app.Lossy}, true
+}
+
+// mergeFrameworkConfig is LoadConfiguration::loadConfigurationFile's merge:
+// mergeConfigArrays(base, app), then array_merge again one level down for
+// each of frameworkMergedOptions(name) the merged file sets.
+func mergeFrameworkConfig(name string, base, app ConfigValue) ConfigValue {
+	top, mergedBoth := mergeConfigArrays(base, app)
 	baseMap, baseIsMap := base.Value.(map[string]any)
 
-	merged, isMap := phpArrayMerge(base.Value, app.Value).(map[string]any)
-	if !baseIsMap || !isMap {
-		return ConfigValue{Value: app.Value, Found: true, Lossy: true}
+	merged, isMap := top.Value.(map[string]any)
+	if !mergedBoth || !baseIsMap || !isMap {
+		return top
 	}
 
 	for _, option := range frameworkMergedOptions(name) {
@@ -528,7 +617,7 @@ func mergeFrameworkConfig(name string, base, app ConfigValue) ConfigValue {
 
 		sub := phpArrayMerge(baseMap[option], merged[option])
 		if sub == nil {
-			lossy = true
+			top.Lossy = true
 
 			continue
 		}
@@ -536,7 +625,7 @@ func mergeFrameworkConfig(name string, base, app ConfigValue) ConfigValue {
 		merged[option] = sub
 	}
 
-	return ConfigValue{Value: merged, Found: true, Lossy: lossy}
+	return top
 }
 
 // phpArrayMerge is PHP's array_merge(base, over) for evaluated arrays: keyed
@@ -694,10 +783,56 @@ func (p *Project) ConfigMap(key string) map[string]any {
 
 // ConfigFiles lists the config names Config resolves, sorted: the app's
 // config/**/*.php keyed as LoadConfiguration keys them (config/services/foo.php
-// is services.foo), and the framework's merged under them unless
-// bootstrap/app.php turns that merge off. An error wrapping fs.ErrNotExist
-// means the app has no config directory and no framework one to merge.
+// is services.foo), the framework's merged under them unless
+// bootstrap/app.php turns that merge off, and those installed packages merge
+// with mergeConfigFrom. An error wrapping fs.ErrNotExist means the app has no
+// config directory and nothing to merge under one.
 func (p *Project) ConfigFiles() ([]string, error) {
+	pkgNames, err := p.packageConfigNames()
+	if err != nil {
+		return nil, err
+	}
+
+	names, err := p.loadConfigurationNames()
+	if errors.Is(err, fs.ErrNotExist) && len(pkgNames) > 0 {
+		return pkgNames, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	names = append(names, pkgNames...)
+	slices.Sort(names)
+
+	return slices.Compact(names), nil
+}
+
+// packageConfigNames are the sorted names of the config files installed
+// packages merge with mergeConfigFrom.
+func (p *Project) packageConfigNames() ([]string, error) {
+	var names []string
+
+	for _, name := range slices.Sorted(maps.Keys(packageConfigs())) {
+		_, err := os.Stat(p.Path(ConfigFilePaths(name).Package))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("package config %s: %w", name, err)
+		}
+
+		names = append(names, name)
+	}
+
+	return names, nil
+}
+
+// loadConfigurationNames are the config names LoadConfiguration loads,
+// unsorted. An error wrapping fs.ErrNotExist means the app has no config
+// directory and no framework one to merge.
+func (p *Project) loadConfigurationNames() ([]string, error) {
 	merge, err := p.frameworkConfigMerge()
 	if err != nil {
 		return nil, err
@@ -726,16 +861,13 @@ func (p *Project) ConfigFiles() ([]string, error) {
 		return nil, errors.Join(appErr, baseErr)
 	}
 
-	out = append(out, names...)
-	slices.Sort(out)
-
-	return slices.Compact(out), nil
+	return append(out, names...), nil
 }
 
 // frameworkConfigNames are the names of the framework's config files. An
 // error wrapping fs.ErrNotExist means it ships none (Laravel 10 and older).
 func (p *Project) frameworkConfigNames() ([]string, error) {
-	entries, err := os.ReadDir(p.Path(FrameworkConfigDir))
+	entries, err := os.ReadDir(p.Path(vendorConfigDir(FrameworkPackage)))
 	if err != nil {
 		return nil, fmt.Errorf("list framework config files: %w", err)
 	}
