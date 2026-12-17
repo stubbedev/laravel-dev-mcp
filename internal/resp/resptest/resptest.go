@@ -79,6 +79,12 @@ const (
 	exclusivePre = "("
 	syntaxError  = "syntax error"
 	dbOutOfRange = "DB index is out of range"
+	// allClasses are the classes resp.EventsAllClasses stands for, and
+	// classOrder and keyOrder every flag of resp.NotifyKeyspaceEvents, in
+	// the order Redis spells them.
+	allClasses = resp.EventsGeneric + resp.EventsString + resp.EventsList + "sh" + resp.EventsZSet + "xetd"
+	classOrder = allClasses + "n"
+	keyOrder   = resp.EventsKeyspace + "Em"
 )
 
 var (
@@ -207,12 +213,75 @@ func (s *Server) Config(name string) string {
 	return s.config[name]
 }
 
-// SetConfig changes a server setting, as an operator would.
+// SetConfig changes a server setting, as an operator would; it panics for a
+// value the server would refuse, a mistake in the test.
 func (s *Server) SetConfig(name, value string) {
+	normal, valid := settingValue(name, value)
+	if !valid {
+		panic(fmt.Sprintf("resptest: %s %q is not a valid value", name, value))
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.config[name] = value
+	s.config[name] = normal
+}
+
+// KeyspaceEvents is flags spelled as Redis reports NotifyKeyspaceEvents once
+// set to them: every flag once, in Redis's order, with the classes that
+// make up resp.EventsAllClasses as that flag. It panics for flags Redis
+// refuses, a mistake in the test.
+func KeyspaceEvents(flags string) string {
+	normal, valid := parseKeyspaceEvents(flags)
+	if !valid {
+		panic(fmt.Sprintf("resptest: %q are not keyspace event flags", flags))
+	}
+
+	return normal
+}
+
+func settingValue(name, value string) (string, bool) {
+	if name != resp.NotifyKeyspaceEvents {
+		return value, true
+	}
+
+	return parseKeyspaceEvents(value)
+}
+
+func parseKeyspaceEvents(flags string) (string, bool) {
+	set := map[rune]bool{}
+
+	for _, flag := range flags {
+		switch {
+		case string(flag) == resp.EventsAllClasses:
+			for _, class := range allClasses {
+				set[class] = true
+			}
+		case strings.ContainsRune(classOrder+keyOrder, flag):
+			set[flag] = true
+		default:
+			return "", false
+		}
+	}
+
+	return spellKeyspaceEvents(set), true
+}
+
+func spellKeyspaceEvents(set map[rune]bool) string {
+	var spelled strings.Builder
+
+	all := !strings.ContainsFunc(allClasses, func(class rune) bool { return !set[class] })
+	if all {
+		spelled.WriteString(resp.EventsAllClasses)
+	}
+
+	for _, flag := range classOrder + keyOrder {
+		if set[flag] && (!all || !strings.ContainsRune(allClasses, flag)) {
+			spelled.WriteRune(flag)
+		}
+	}
+
+	return spelled.String()
 }
 
 // RefuseConfigSet makes every later CONFIG SET fail with a permission error,
@@ -607,7 +676,12 @@ func (d *database) configCmd(args []string) string {
 			return replyNoPerm
 		}
 
-		d.srv.config[params[0]] = params[1]
+		value, valid := settingValue(params[0], params[1])
+		if !valid {
+			return errReply(fmt.Sprintf("CONFIG SET failed (possibly related to argument '%s')", params[0]))
+		}
+
+		d.srv.config[params[0]] = value
 
 		return replyOK
 	default:

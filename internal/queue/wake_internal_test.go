@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/clock/clocktest"
 	"github.com/stubbedev/laraveld/internal/resp"
 	"github.com/stubbedev/laraveld/internal/resp/resptest"
+	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/testnet"
 )
 
@@ -20,46 +22,87 @@ const (
 	burstSize  = 10
 	wakeFlags  = "Ex"
 	wakeAlways = "AKE"
+	// pidOfNoProcess is above every system's pid range.
+	pidOfNoProcess = 1 << 30
 )
 
 func watchedQueues() []string { return []string{testQueue, testHashTagged} }
 
 type wakeRun struct {
-	wake *Wake
-	lost chan error
-	done chan error
+	wake     *Wake
+	lost     chan error
+	released chan string
+	done     chan error
+	cancel   context.CancelFunc
 }
 
 func startWake(t *testing.T, addr string, clk clock.Clock) wakeRun {
 	t.Helper()
 
+	return startWakeClaiming(t, addr, clk, testClaims(t, t.TempDir(), os.Getpid()))
+}
+
+func testClaims(t *testing.T, home string, pid int) rundir.Claims {
+	t.Helper()
+
+	claims, err := rundir.NewClaims(home, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return claims
+}
+
+func startWakeClaiming(t *testing.T, addr string, clk clock.Clock, claims rundir.Claims) wakeRun {
+	t.Helper()
+
 	target := resp.Target{Addr: addr, Username: "", Password: "", DB: 0}
 
-	return runWake(t, clk, func(deps WakeDeps) *Wake {
+	return runWake(t, clk, claims, func(deps WakeDeps) *Wake {
 		return wakeOn(target, RedisKeys{prefix: testRedisPrefix}, append(watchedQueues(), testQueue), deps)
 	})
 }
 
-func runWake(t *testing.T, clk clock.Clock, open func(WakeDeps) *Wake) wakeRun {
+func runWake(t *testing.T, clk clock.Clock, claims rundir.Claims, open func(WakeDeps) *Wake) wakeRun {
 	t.Helper()
 
-	run := wakeRun{wake: nil, lost: make(chan error, burstSize), done: make(chan error, 1)}
-	run.wake = open(WakeDeps{Clock: clk, Lost: func(err error) { run.lost <- err }})
-
 	ctx, cancel := context.WithCancel(t.Context())
+	run := wakeRun{
+		wake:     nil,
+		lost:     make(chan error, burstSize),
+		released: make(chan string, burstSize),
+		done:     make(chan error, 1),
+		cancel:   cancel,
+	}
+	run.wake = open(WakeDeps{
+		Clock:    clk,
+		Lost:     func(err error) { run.lost <- err },
+		Claims:   claims,
+		Released: func(msg string) { run.released <- msg },
+	})
 
 	go func() { run.done <- run.wake.Run(ctx) }()
 
-	t.Cleanup(func() {
-		cancel()
+	t.Cleanup(func() { run.stop(t) })
 
-		err := <-run.done
+	return run
+}
+
+func (r wakeRun) stop(t *testing.T) {
+	t.Helper()
+
+	r.cancel()
+
+	select {
+	case err := <-r.done:
+		r.done <- err
+
 		if err != nil && !errors.Is(err, ErrWakeUnavailable) {
 			t.Errorf("Run after cancel = %v, want nil", err)
 		}
-	})
-
-	return run
+	case <-time.After(testWait):
+		t.Fatal("Run kept going after its context ended")
+	}
 }
 
 func subscribed(t *testing.T, srv *resptest.Server, clk clock.Clock) wakeRun {
@@ -98,15 +141,109 @@ func (r wakeRun) wantNoWake(t *testing.T, within time.Duration) {
 	}
 }
 
+func (r wakeRun) wantReleased(t *testing.T, outcome string) {
+	t.Helper()
+
+	select {
+	case msg := <-r.released:
+		if !strings.HasPrefix(msg, outcome) {
+			t.Errorf("released: %q, want it to say %q", msg, outcome)
+		}
+	default:
+		t.Errorf("nothing said on release, want %q", outcome)
+	}
+}
+
+func wantKeyspaceEvents(t *testing.T, srv *resptest.Server, want string) {
+	t.Helper()
+
+	if got := srv.Config(resp.NotifyKeyspaceEvents); got != want {
+		t.Errorf("%s = %q, want %q", resp.NotifyKeyspaceEvents, got, want)
+	}
+}
+
+func TestWakeRestoresKeyspaceEventsOnExit(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	run := startWake(t, srv.Addr(), clock.System{})
+	run.wantWake(t, watchedQueues())
+	wantKeyspaceEvents(t, srv, resptest.KeyspaceEvents(resp.EventsKeyspace+classFlags))
+
+	run.stop(t)
+	run.wantReleased(t, "restored")
+	wantKeyspaceEvents(t, srv, "")
+}
+
+func TestWakeRestoresKeyspaceEventsOnlyOnceTheLastLaraveldExits(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	home := t.TempDir()
+
+	first := startWakeClaiming(t, srv.Addr(), clock.System{}, testClaims(t, home, os.Getpid()))
+	first.wantWake(t, watchedQueues())
+
+	second := startWakeClaiming(t, srv.Addr(), clock.System{}, testClaims(t, home, os.Getppid()))
+	second.wantWake(t, watchedQueues())
+
+	first.stop(t)
+
+	if len(first.released) != 0 {
+		t.Errorf("the first to exit said %q, want nothing while another laraveld needs the events", <-first.released)
+	}
+
+	wantKeyspaceEvents(t, srv, resptest.KeyspaceEvents(resp.EventsKeyspace+classFlags))
+
+	second.stop(t)
+	second.wantReleased(t, "restored")
+	wantKeyspaceEvents(t, srv, "")
+}
+
+func TestWakeLeavesKeyspaceEventsSomeoneElseChanged(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	run := startWake(t, srv.Addr(), clock.System{})
+	run.wantWake(t, watchedQueues())
+
+	srv.SetConfig(resp.NotifyKeyspaceEvents, wakeAlways)
+
+	run.stop(t)
+	run.wantReleased(t, "left")
+	wantKeyspaceEvents(t, srv, wakeAlways)
+}
+
+func TestWakeRestoresKeyspaceEventsACrashedLaraveldTurnedOn(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+	home := t.TempDir()
+	setting := &keyspaceSetting{target: resp.Target{Addr: srv.Addr(), Username: "", Password: "", DB: 0}, conn: nil}
+
+	err := errors.Join(
+		testClaims(t, home, pidOfNoProcess).Raise(t.Context(), srv.Addr(), setting, withAllFlags),
+		setting.Close(),
+	)
+	if err != nil {
+		t.Fatalf("claim as a laraveld that then crashed: %v", err)
+	}
+
+	run := startWakeClaiming(t, srv.Addr(), clock.System{}, testClaims(t, home, os.Getpid()))
+	run.wantWake(t, watchedQueues())
+
+	run.stop(t)
+	run.wantReleased(t, "restored")
+	wantKeyspaceEvents(t, srv, "")
+}
+
 func TestWakeTurnsKeyspaceNotificationsOn(t *testing.T) {
 	t.Parallel()
 
 	srv := resptest.Start(t)
 	subscribed(t, srv, clock.System{})
 
-	if got, want := srv.Config(resp.NotifyKeyspaceEvents), wakeFlags+resp.EventsKeyspace+classFlags; got != want {
-		t.Errorf("%s = %q, want %q", resp.NotifyKeyspaceEvents, got, want)
-	}
+	wantKeyspaceEvents(t, srv, resptest.KeyspaceEvents(wakeFlags+resp.EventsKeyspace+classFlags))
 }
 
 func TestWakeLeavesSufficientFlagsAlone(t *testing.T) {
@@ -267,4 +404,27 @@ func TestWakeBacksOffUpToThirtySeconds(t *testing.T) {
 			t.Fatalf("failure before the %v backoff was reported without a reason", want)
 		}
 	}
+}
+
+func TestWakeWithoutClaimsFailsAndLeavesKeyspaceEventsAlone(t *testing.T) {
+	t.Parallel()
+
+	srv := resptest.Start(t)
+
+	var unmade rundir.Claims
+
+	run := startWakeClaiming(t, srv.Addr(), clock.System{}, unmade)
+
+	select {
+	case err := <-run.done:
+		run.done <- nil
+
+		if !errors.Is(err, rundir.ErrNoClaims) {
+			t.Errorf("Run without claims = %v, want rundir.ErrNoClaims", err)
+		}
+	case <-time.After(testWait):
+		t.Fatal("Run without claims kept going")
+	}
+
+	wantKeyspaceEvents(t, srv, "")
 }

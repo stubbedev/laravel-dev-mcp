@@ -209,11 +209,18 @@ worker within a fraction of a second instead of at the next poll; idle groups
 then read their backlog only every 30 seconds, as a safety net. For that it
 reads `notify-keyspace-events` with `CONFIG GET` and, when `K`, `l` or `z` is
 missing, adds them with `CONFIG SET` (keeping the flags already set). This
-changes the running server's configuration until it restarts; it is not written
-to `redis.conf` and not reverted when `queue` exits. Where `CONFIG` is refused
-(managed Redis, ACLs), `queue` prints one line naming the setting to enable and
-polls instead. `--no-wake`, or `"queue": {"wake": false}`, turns it off and
-leaves the server's configuration alone. The `database` driver always polls.
+changes the running server's configuration, not `redis.conf`, and only while
+laraveld needs it: each laraveld that turns the flags on records the value it
+found in a claim under `$XDG_STATE_HOME/laraveld/claims/<host:port>/`, and on
+a clean exit the last laraveld still claiming that server sets
+`notify-keyspace-events` back to that value, as long as it still holds what
+laraveld set. If someone else changed it meanwhile, laraveld leaves it as they
+set it and says so. The claim of a laraveld that crashed is taken over by the
+next one to use the server, whose clean exit restores the value. Where `CONFIG`
+is refused (managed Redis, ACLs), `queue` prints one line naming the setting to
+enable and polls instead. `--no-wake`, or `"queue": {"wake": false}`, turns it
+off and leaves the server's configuration alone. The `database` driver always
+polls.
 
 **FrankenPHP as worker binary needs `GODEBUG=asyncpreemptoff=1`.** With
 `queue.worker` (or `php`, or `LARAVELD_PHP`) set to a `frankenphp` command such

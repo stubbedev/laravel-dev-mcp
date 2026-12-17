@@ -120,8 +120,8 @@ func TestConfigGetAndSetThroughCmd(t *testing.T) {
 	}
 
 	got, err := conn.Cmd(t.Context(), resp.CommandConfig, resp.ConfigGet, resp.NotifyKeyspaceEvents)
-	if err != nil || !reflect.DeepEqual(got, []any{resp.NotifyKeyspaceEvents, "Kl"}) {
-		t.Fatalf("CONFIG GET = %v, %v; want the name and Kl", got, err)
+	if err != nil || !reflect.DeepEqual(got, []any{resp.NotifyKeyspaceEvents, "lK"}) {
+		t.Fatalf("CONFIG GET = %v, %v; want the name and lK, as Redis spells Kl", got, err)
 	}
 }
 

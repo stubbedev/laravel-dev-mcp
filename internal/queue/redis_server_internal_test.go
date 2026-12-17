@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -195,7 +196,7 @@ func redisServerWake(t *testing.T, server redisServer, target resp.Target) wakeR
 		t.Fatal(err)
 	}
 
-	return runWake(t, clock.System{}, func(deps WakeDeps) *Wake {
+	return runWake(t, clock.System{}, testClaims(t, t.TempDir(), os.Getpid()), func(deps WakeDeps) *Wake {
 		wake, ok := NewWake(project, conn, watchedQueues(), deps)
 		if !ok {
 			t.Fatalf("NewWake(%s) = false, want a wake", testRedisConn)
@@ -226,6 +227,13 @@ func TestRedisServerWakeTurnsNotificationsOnAndSeesLaravelPushes(t *testing.T) {
 	server.pop(t, testQueue, 90)
 	server.push(t, testOtherQueue)
 	run.wantNoWake(t, 2*WakeCoalesce)
+
+	run.stop(t)
+	run.wantReleased(t, "restored")
+
+	if got := server.keyspaceEvents(t); got != "" {
+		t.Errorf("%s = %q after the wake ended, want it restored to %q", resp.NotifyKeyspaceEvents, got, "")
+	}
 }
 
 //nolint:paralleltest // sets the server-wide notify-keyspace-events and ACL users

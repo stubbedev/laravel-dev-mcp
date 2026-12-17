@@ -381,13 +381,19 @@ func statePath(dir string, pid int) string {
 }
 
 func isStateFile(name string) bool {
-	digits, hasPrefix := strings.CutPrefix(name, stateFilePrefix)
-	digits, hasSuffix := strings.CutSuffix(digits, stateFileSuffix)
-	pid, err := strconv.Atoi(digits)
+	_, ok := pidOfFileName(name, stateFilePrefix, stateFileSuffix)
 
-	return hasPrefix && hasSuffix && err == nil && pid > 0
+	return ok
 }
 
 func pidFileName(prefix string, pid int, suffix string) string {
 	return prefix + strconv.Itoa(pid) + suffix
+}
+
+func pidOfFileName(name, prefix, suffix string) (int, bool) {
+	digits, hasPrefix := strings.CutPrefix(name, prefix)
+	digits, hasSuffix := strings.CutSuffix(digits, suffix)
+	pid, err := strconv.Atoi(digits)
+
+	return pid, hasPrefix && hasSuffix && err == nil && pid > 0
 }

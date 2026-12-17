@@ -12,6 +12,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/clock"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/resp"
+	"github.com/stubbedev/laraveld/internal/rundir"
 )
 
 const (
@@ -26,6 +27,9 @@ const (
 	configPairLen = 2
 	// channelsPerQueue are a queue's list and its delayed set.
 	channelsPerQueue = 2
+	// releaseTimeout bounds giving keyspace notifications back as Run
+	// ends, when the server may be gone.
+	releaseTimeout = 5 * time.Second
 )
 
 var (
@@ -41,8 +45,16 @@ type WakeDeps struct {
 	// Clock times the coalescing window and the reconnect backoff.
 	Clock clock.Clock
 	// Lost is told why the subscription was lost or could not be made,
-	// before each wait to subscribe again.
+	// before each wait to subscribe again, and why keyspace notifications
+	// could not be given back as Run ends.
 	Lost func(error)
+	// Claims records that the wake turned keyspace notifications on, so the
+	// last laraveld that needs them turns them off again. It must come from
+	// rundir.NewClaims.
+	Claims rundir.Claims
+	// Released is told, as Run ends, how the wake left the keyspace
+	// notifications it turned on, when it was the last to need them.
+	Released func(string)
 }
 
 // Wake announces pushes to a set of redis queues as they happen, from the
@@ -108,13 +120,26 @@ func (w *Wake) Wakes() <-chan []string { return w.wakes }
 // is made again after clock.Backoff, counted afresh once a subscription was
 // made. When the server refuses to turn the notifications on, Run returns an
 // error wrapping ErrWakeUnavailable whose message names the setting to
-// enable.
+// enable, and WakeDeps without Claims made by rundir.NewClaims fail it with
+// rundir.ErrNoClaims. Before it returns, Run releases its claim on the
+// notifications, which turns them back off when no other laraveld needs them.
 func (w *Wake) Run(ctx context.Context) error {
+	err := w.watch(ctx)
+	if errors.Is(err, rundir.ErrNoClaims) {
+		return err
+	}
+
+	w.release(ctx)
+
+	return err
+}
+
+func (w *Wake) watch(ctx context.Context) error {
 	failures := 0
 
 	for {
 		err := w.subscribe(ctx)
-		if errors.Is(err, ErrWakeUnavailable) {
+		if errors.Is(err, ErrWakeUnavailable) || errors.Is(err, rundir.ErrNoClaims) {
 			return err
 		}
 
@@ -279,51 +304,110 @@ func (w *Wake) publish(queues []string) {
 }
 
 func (w *Wake) enableNotifications(ctx context.Context) (err error) {
-	conn, err := resp.Dial(ctx, w.target)
+	setting := w.setting()
+	defer func() { err = errors.Join(err, setting.Close()) }()
+
+	return w.deps.Claims.Raise(ctx, w.target.Addr, setting, withAllFlags) //nolint:wrapcheck // Raise names the endpoint
+}
+
+func (w *Wake) release(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+
+	setting := w.setting()
+	rel, err := w.deps.Claims.Release(ctx, w.target.Addr, setting)
+
+	err = errors.Join(err, setting.Close())
 	if err != nil {
-		return fmt.Errorf("connect to turn keyspace notifications on: %w", err)
+		w.deps.Lost(fmt.Errorf("turn keyspace notifications back off: %w", err))
 	}
 
-	defer func() { err = errors.Join(err, conn.Close()) }()
+	if rel.Outcome == rundir.ReleaseRestored {
+		w.deps.Released(fmt.Sprintf("restored %s on %s to %q", resp.NotifyKeyspaceEvents, rel.Endpoint, rel.Original))
+	}
 
-	reply, err := conn.Cmd(ctx, resp.CommandConfig, resp.ConfigGet, resp.NotifyKeyspaceEvents)
+	if rel.Outcome == rundir.ReleaseChanged {
+		w.deps.Released(fmt.Sprintf("left %s on %s at %q: it changed since laraveld turned keyspace notifications on "+
+			"(it was %q before)", resp.NotifyKeyspaceEvents, rel.Endpoint, rel.Current, rel.Original))
+	}
+}
+
+func withAllFlags(current string) string {
+	return current + missingFlags(current)
+}
+
+func (w *Wake) setting() *keyspaceSetting {
+	return &keyspaceSetting{target: w.target, conn: nil}
+}
+
+// keyspaceSetting is a server's NotifyKeyspaceEvents, read and changed over a
+// connection made on first use.
+type keyspaceSetting struct {
+	target resp.Target
+	conn   *resp.Conn
+}
+
+func (s *keyspaceSetting) Get(ctx context.Context) (string, error) {
+	reply, err := s.config(ctx, resp.ConfigGet, resp.NotifyKeyspaceEvents)
 	if err != nil {
-		return w.configFailed(resp.ConfigGet, err)
+		return "", err
 	}
 
 	current, err := configValue(reply)
 	if err != nil {
-		return fmt.Errorf("read %s (%s): %w", resp.NotifyKeyspaceEvents, w.target.Addr, err)
+		return "", fmt.Errorf("read %s (%s): %w", resp.NotifyKeyspaceEvents, s.target.Addr, err)
 	}
 
-	missing := missingFlags(current)
-	if missing == "" {
+	return current, nil
+}
+
+func (s *keyspaceSetting) Set(ctx context.Context, value string) error {
+	_, err := s.config(ctx, resp.ConfigSet, resp.NotifyKeyspaceEvents, value)
+
+	return err
+}
+
+func (s *keyspaceSetting) Close() error {
+	if s.conn == nil {
 		return nil
 	}
 
-	_, err = conn.Cmd(ctx, resp.CommandConfig, resp.ConfigSet, resp.NotifyKeyspaceEvents, current+missing)
-	if err != nil {
-		return w.configFailed(resp.ConfigSet, err)
-	}
-
-	return nil
+	return s.conn.Close() //nolint:wrapcheck // Close names what it closes
 }
 
-func (w *Wake) configFailed(subcommand string, err error) error {
+func (s *keyspaceSetting) config(ctx context.Context, subcommand string, args ...string) (any, error) {
+	if s.conn == nil {
+		conn, err := resp.Dial(ctx, s.target)
+		if err != nil {
+			return nil, fmt.Errorf("connect to change keyspace notifications: %w", err)
+		}
+
+		s.conn = conn
+	}
+
+	reply, err := s.conn.Cmd(ctx, append([]string{resp.CommandConfig, subcommand}, args...)...)
+	if err != nil {
+		return nil, configFailed(s.target.Addr, subcommand, err)
+	}
+
+	return reply, nil
+}
+
+func configFailed(addr, subcommand string, err error) error {
 	if _, refused := errors.AsType[*resp.ReplyError](err); !refused {
 		return fmt.Errorf(
 			"%s %s %s (%s): %w",
 			resp.CommandConfig,
 			subcommand,
 			resp.NotifyKeyspaceEvents,
-			w.target.Addr,
+			addr,
 			err,
 		)
 	}
 
 	return fmt.Errorf("%w: %s %s refused (%w); set %s to include %q on %s to start workers as jobs are pushed",
 		ErrWakeUnavailable, resp.CommandConfig, subcommand, err,
-		resp.NotifyKeyspaceEvents, resp.EventsKeyspace+classFlags, w.target.Addr)
+		resp.NotifyKeyspaceEvents, resp.EventsKeyspace+classFlags, addr)
 }
 
 func configValue(reply any) (string, error) {
