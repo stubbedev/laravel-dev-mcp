@@ -37,7 +37,14 @@ const (
 	PhaseGaveUp Phase = "gave_up"
 	// PhaseStopped is a part that was stopped.
 	PhaseStopped Phase = "stopped"
+	// PhaseIdle is a lazy part that does not run and waits for a connection
+	// on its port, which laraveld holds and which starts it.
+	PhaseIdle Phase = "idle"
 )
+
+// Up says whether a part in phase p serves: it runs, or it is idle, so its
+// port accepts connections.
+func (p Phase) Up() bool { return p == PhaseRunning || p == PhaseIdle }
 
 const (
 	stateFilePrefix = "state."
@@ -175,6 +182,21 @@ func (p Part) GiveUp(reason string) Part {
 // Stop is p once it was stopped.
 func (p Part) Stop() Part {
 	p.State, p.PID, p.NextStartAt = PhaseStopped, 0, time.Time{}
+
+	return p
+}
+
+// Idle is the lazy part p waiting for a connection, after a run that ended
+// with err, empty when it did not fail.
+func (p Part) Idle(err string) Part {
+	p.State, p.PID, p.NextStartAt, p.Error = PhaseIdle, 0, time.Time{}, err
+
+	return p
+}
+
+// Wake is the lazy part p once a connection started it.
+func (p Part) Wake() Part {
+	p.State = PhaseStarting
 
 	return p
 }
