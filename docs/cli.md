@@ -42,7 +42,7 @@ What every command exits with, and with `--json` the code of the error it report
 | 1 | `failed` | The operation failed. |
 | 1 | `conflict` | Another command holds the part or the port. |
 | 2 | `usage` | Unknown command or flag, or a missing command on a terminal. |
-| 2 | `invalid_config` | An invalid `laraveld.yaml`. |
+| 2 | `invalid_config` | An invalid `laraveld.yaml`, or an env file Laravel would refuse to boot with. |
 | 4 | `not_found` | No Laravel app, nothing running for `status`, `logs`, `restart` or `stop`, an unknown part or queue group. |
 | 5 | `timeout` | Did not finish in time, such as `status --wait`. |
 | 130 | `interrupted` | Interrupted, or a second SIGINT or SIGTERM killed what was left. |

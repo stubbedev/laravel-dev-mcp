@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/stubbedev/laraveld/internal/devconfig"
+	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/stack"
 )
 
@@ -150,8 +151,10 @@ func errorKinds() []errorKind {
 		{
 			code:    codeInvalidConfig,
 			exit:    exitUsage,
-			meaning: "An invalid `" + devconfig.FileName + "`.",
-			is:      isType[*devconfig.Error],
+			meaning: "An invalid `" + devconfig.FileName + "`, or an env file Laravel would refuse to boot with.",
+			is: func(err error) bool {
+				return isType[*devconfig.Error](err) || isError(err, laravel.ErrInvalidEnvFile)
+			},
 		},
 		{
 			code: codeNotFound,

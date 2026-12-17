@@ -26,8 +26,8 @@ func TestLoadAppFailsOnAnEnvFilePhpdotenvRejects(t *testing.T) {
 	}
 
 	got := runWith(t, testHost(t, false, nil, new(fakeServer).serve), "-C", root, configName)
-	if got.exit != exitFailure || !strings.Contains(got.stderr, want) {
-		t.Errorf("config: exit = %d, stderr = %q; want exit %d with %q", got.exit, got.stderr, exitFailure, want)
+	if got.exit != exitUsage || !strings.Contains(got.stderr, want) {
+		t.Errorf("config: exit = %d, stderr = %q; want exit %d with %q", got.exit, got.stderr, exitUsage, want)
 	}
 }
 
