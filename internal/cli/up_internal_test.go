@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -213,6 +214,36 @@ func TestUpGivesPortToServeOnlyAndWSItsOwn(t *testing.T) {
 			t.Errorf("%s: standalone ws port %d, %v; want $%s %d", planned.name, standalone.options.Port, err,
 				serve.PortVar, appPort)
 		}
+	}
+}
+
+func TestUpGivesPortToServeOnly(t *testing.T) {
+	t.Parallel()
+
+	const seen = "PORT=${" + serve.PortVar + "-unset}"
+
+	app := stackApp(t, plainLockJSON)
+	app.environ[devconfig.PHPEnv] = writeExecutable(t, filepath.Join(t.TempDir(), "php"),
+		"#!/bin/sh\n[ \"$2\" = serve ] || exit 64\necho \""+seen+"\" >> \"$"+fakeLogEnv+"\"\nexec sleep 300\n")
+
+	command, err := json.Marshal(devconfig.Command{"sh", "-c", "echo \"" + seen + "\"; exec sleep 300"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app.touch(t, devconfig.FileName, "processes:\n  "+partA+":\n    run: "+string(command)+"\n")
+
+	live := app.up(t, jsonArg)
+	awaitEvents(t, live, supervise.Started, serveName, partA)
+	awaitStderr(t, live, partA+strings.Repeat(" ", len(version.Name)-len(partA))+" | PORT=unset")
+	testwait.Untilf(t, func() bool {
+		raw, err := os.ReadFile(app.log)
+
+		return err == nil && strings.Contains(string(raw), "PORT="+app.environ[serve.PortVar])
+	}, "%s sees $%s", serveName, serve.PortVar)
+
+	if exit := live.stop(); exit != exitOK {
+		t.Fatalf("exit = %d, want %d; stderr: %s", exit, exitOK, live.stderr)
 	}
 }
 

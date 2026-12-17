@@ -16,6 +16,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/queue"
+	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/ws"
 )
 
@@ -81,6 +82,13 @@ func Plan(project *laravel.Project, cfg devconfig.Config, only, except []string)
 	}
 
 	return selectParts(parts, only, except)
+}
+
+// Inherits says whether p runs with the variable key of laraveld's
+// environment. serve.PortVar is the app's public port, so only the Serve part
+// inherits it: any other part reading it would bind serve's port.
+func (p Part) Inherits(key string) bool {
+	return p.Kind == Serve || key != serve.PortVar
 }
 
 // QueuePartName is the name of the part running group.

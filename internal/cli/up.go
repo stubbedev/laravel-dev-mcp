@@ -58,7 +58,8 @@ func newUpCmd(env *Env) *cobra.Command {
 		"--" + onlyFlag + " and --" + exceptFlag + " take part names; " + queueName + " selects every group. " +
 		"Every port is resolved before anything starts, and two parts on one port is an error. $" + serve.PortVar +
 		" is the app's public port and sets " + serveName + "'s port only; " + wsName + " listens on " + ws.PortEnv +
-		", else " + strconv.Itoa(ws.DefaultPort) + ". " +
+		", else " + strconv.Itoa(ws.DefaultPort) + ". Every part but " + serveName + " runs without $" + serve.PortVar +
+		", so a process that reads it cannot bind " + serveName + "'s port. " +
 		"A part that gives up stays down until the next change while the others run.\n" +
 		"Output is prefixed with the part's name; with --" + jsonFlag + ", lifecycle events are JSON lines on stdout and " +
 		"the parts' output goes to stderr.\nSIGINT or SIGTERM stops every part and exits 0; a second one " +
@@ -120,7 +121,7 @@ func planUnits(env *Env, app loadedApp, bundles [][]stack.Part) ([]plannedUnit, 
 	units := make([]plannedUnit, 0, len(bundles))
 
 	for _, parts := range bundles {
-		planned, err := planUnit(env, app, parts)
+		planned, err := planUnit(env.inheritedBy(parts[0]), app, parts)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", strings.Join(stack.Names(parts), ", "), err)
 		}
@@ -129,6 +130,26 @@ func planUnits(env *Env, app loadedApp, bundles [][]stack.Part) ([]plannedUnit, 
 	}
 
 	return units, nil
+}
+
+func (e *Env) inheritedBy(part stack.Part) *Env {
+	scoped := *e
+	scoped.process.getenv = func(key string) string {
+		if !part.Inherits(key) {
+			return ""
+		}
+
+		return e.process.getenv(key)
+	}
+	scoped.process.environ = func() []string {
+		return slices.DeleteFunc(slices.Clone(e.process.environ()), func(entry string) bool {
+			key, _, _ := strings.Cut(entry, "=")
+
+			return !part.Inherits(key)
+		})
+	}
+
+	return &scoped
 }
 
 func planUnit(env *Env, app loadedApp, parts []stack.Part) (plannedPart, error) {

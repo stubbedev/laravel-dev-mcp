@@ -334,7 +334,7 @@ laraveld -C ../shop stop
 
 Run every part of the app's local stack at once, each as its own command would: serve; queue:\<group\> per queue group unless the queue connection is sync; ws when the app has a websocket server; each of processes in laraveld.yaml; and vite, the package.json dev script with the package manager of the lockfile, unless processes.vite replaces it.
 
---only and --except take part names; queue selects every group. Every port is resolved before anything starts, and two parts on one port is an error. $PORT is the app's public port and sets serve's port only; ws listens on REVERB\_SERVER\_PORT, else 8080. A part that gives up stays down until the next change while the others run.
+--only and --except take part names; queue selects every group. Every port is resolved before anything starts, and two parts on one port is an error. $PORT is the app's public port and sets serve's port only; ws listens on REVERB\_SERVER\_PORT, else 8080. Every part but serve runs without $PORT, so a process that reads it cannot bind serve's port. A part that gives up stays down until the next change while the others run.
 Output is prefixed with the part's name; with --json, lifecycle events are JSON lines on stdout and the parts' output goes to stderr.
 SIGINT or SIGTERM stops every part and exits 0; a second one kills what is left and exits 130. A part runs in one command per app: up or the part's own command; a second one for it exits 1.
 

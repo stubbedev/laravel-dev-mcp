@@ -11,6 +11,7 @@ import (
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
+	"github.com/stubbedev/laraveld/internal/serve"
 )
 
 const (
@@ -147,6 +148,30 @@ func TestPlanDetails(t *testing.T) {
 			slices.Equal(a.Process.Run, b.Process.Run)
 	}) {
 		t.Fatalf("parts %+v, want %+v", parts, want)
+	}
+}
+
+func TestOnlyServeInheritsThePort(t *testing.T) {
+	t.Parallel()
+
+	files := laraveltest.Files{
+		laravel.ComposerLockFile: reverbLock, queueConfig: redisQueue, packageJSON: devPackage,
+	}
+	cfg := withProcess(withGroups(mailGroup), horizonName, "php", "artisan", horizonName)
+
+	parts, err := Plan(laraveltest.Project(t, files), cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, part := range parts {
+		if got := part.Inherits(serve.PortVar); got != (part.Kind == Serve) {
+			t.Errorf("%s inherits $%s: %t", part.Name, serve.PortVar, got)
+		}
+
+		if !part.Inherits("PATH") {
+			t.Errorf("%s does not inherit $PATH", part.Name)
+		}
 	}
 }
 
