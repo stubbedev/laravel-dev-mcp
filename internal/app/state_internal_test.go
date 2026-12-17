@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,10 +74,11 @@ const (
 	jobsQueueIndex   = "jobs_queue_index"
 	sqliteTempBTree  = "USE TEMP B-TREE"
 	sqliteSearch     = "SEARCH "
+	sqliteScan       = "SCAN "
 )
 
-func testDatabaseConfig() string {
-	return laravel.ConfigFilePaths("database").App
+func testConfigFile(name string) string {
+	return laravel.ConfigFilePaths(name).App
 }
 
 func createJobsTable(table string) []string {
@@ -141,6 +143,7 @@ func insertFailedJobs(t *testing.T, sqlDB *sql.DB, table string, uuids ...string
 
 type stateQueueResult struct {
 	Failed       int              `json:"failed"`
+	FailedCapped bool             `json:"failed_capped"`
 	FailedSample []map[string]any `json:"failed_sample"`
 	FailedError  string           `json:"failed_error"`
 	Sample       []map[string]any `json:"sample"`
@@ -183,21 +186,21 @@ func TestStateFailedJobsReadsQueueFailedTableAndConnection(t *testing.T) {
 	insertFailedJobs(t, sqlDB, testFailedTable, "a", "b", "c")
 
 	proj := laraveltest.Project(t, laraveltest.Files{
-		"config/queue.php": `<?php return [
+		testConfigFile("queue"): `<?php return [
     'connections' => ['sync' => ['driver' => 'sync']],
     'failed' => ['driver' => 'database-uuids', 'database' => '` + testFailedConn + `', 'table' => '` +
 			testFailedTable + `'],
 ];`,
-		testDatabaseConfig(): `<?php return ['default' => 'mysql', 'connections' => [
+		testConfigFile("database"): `<?php return ['default' => 'mysql', 'connections' => [
     '` + testFailedConn + `' => ['driver' => 'sqlite', 'database' => '` + path + `'],
 ]];`,
 	})
 
 	out := runStateQueue(t, proj, string(queue.DriverSync))
 
-	if out.FailedError != "" || out.Failed != 3 {
-		t.Fatalf("failed = %d, error %q; want 3 from %s on %s",
-			out.Failed, out.FailedError, testFailedTable, testFailedConn)
+	if out.FailedError != "" || out.Failed != 3 || out.FailedCapped {
+		t.Fatalf("failed = %d (capped %t), error %q; want 3 from %s on %s",
+			out.Failed, out.FailedCapped, out.FailedError, testFailedTable, testFailedConn)
 	}
 
 	if got, want := sampleColumn(out.FailedSample, "uuid"), []any{"c", "b", "a"}; !reflect.DeepEqual(got, want) {
@@ -215,13 +218,53 @@ func TestStateFailedJobsDefaultsToTheFrameworkConfig(t *testing.T) {
 
 	files := laraveltest.FrameworkConfig(t, "queue")
 	files[laravel.DotEnv] = "DB_CONNECTION=sqlite\n"
-	files[testDatabaseConfig()] = `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
-		path + `']]];`
+	files[testConfigFile("database")] = `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', ` +
+		`'database' => '` + path + `']]];`
 
 	out := runStateQueue(t, laraveltest.Project(t, files), string(queue.DriverSync))
 
 	if out.FailedError != "" || out.Failed != 1 {
 		t.Errorf("failed = %d, error %q; want 1 from the framework's queue.failed", out.Failed, out.FailedError)
+	}
+}
+
+func TestStateFailedJobsCountIsCapped(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		rows       int
+		wantCapped bool
+	}{
+		{rows: stateFailedCountLimit, wantCapped: false},
+		{rows: stateFailedCountLimit + 1, wantCapped: true},
+	}
+	for _, test := range tests {
+		t.Run(strconv.Itoa(test.rows), func(t *testing.T) {
+			t.Parallel()
+
+			path, sqlDB := sqliteDB(t, createFailedJobsTable(testFailedTable)...)
+
+			_, err := sqlDB.ExecContext(t.Context(), `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n `+
+				`WHERE i < ?) INSERT INTO "`+testFailedTable+`" ("uuid", "connection", "queue", "payload", "exception") `+
+				`SELECT i, 'database', 'default', '{}', '' FROM n`, test.rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			proj := laraveltest.Project(t, laraveltest.Files{
+				testConfigFile("queue"): `<?php return ['connections' => ['sync' => ['driver' => 'sync']],
+    'failed' => ['database' => 'sqlite', 'table' => '` + testFailedTable + `']];`,
+				testConfigFile("database"): `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', ` +
+					`'database' => '` + path + `']]];`,
+			})
+
+			out := runStateQueue(t, proj, string(queue.DriverSync))
+
+			if out.FailedError != "" || out.Failed != stateFailedCountLimit || out.FailedCapped != test.wantCapped {
+				t.Errorf("failed = %d (capped %t), error %q; want %d (capped %t)", out.Failed, out.FailedCapped,
+					out.FailedError, stateFailedCountLimit, test.wantCapped)
+			}
+		})
 	}
 }
 
@@ -309,10 +352,10 @@ func TestStateQueueSampleIsOrderedByQueueAndID(t *testing.T) {
 	}
 
 	proj := laraveltest.Project(t, laraveltest.Files{
-		"config/queue.php": `<?php return ['connections' => [
+		testConfigFile("queue"): `<?php return ['connections' => [
     'database' => ['driver' => 'database', 'connection' => 'sqlite', 'table' => '` + testJobsTable + `'],
 ], 'failed' => ['database' => 'sqlite', 'table' => '` + testFailedTable + `']];`,
-		testDatabaseConfig(): `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
+		testConfigFile("database"): `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
 			path + `']]];`,
 	})
 
@@ -345,7 +388,7 @@ func TestStateCacheDatabaseLooksTheKeyUpByEquality(t *testing.T) {
 		"config/cache.php": `<?php return ['default' => 'database', 'prefix' => '` + prefix + `', 'stores' => [
     'database' => ['driver' => 'database', 'connection' => 'sqlite', 'table' => '` + testCacheTable + `'],
 ]];`,
-		testDatabaseConfig(): `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
+		testConfigFile("database"): `<?php return ['connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => '` +
 			path + `']]];`,
 	})
 
@@ -385,12 +428,14 @@ func TestStateCacheDatabaseLooksTheKeyUpByEquality(t *testing.T) {
 	}
 }
 
-func TestSampleQueriesAreServedByAnIndex(t *testing.T) {
-	t.Parallel()
+type stateQueryPlanCase struct {
+	name   string
+	query  statement
+	search string
+}
 
-	_, sqlDB := sqliteDB(t, slices.Concat(
-		createJobsTable(testJobsTable), createFailedJobsTable(testFailedTable), createCacheTable(testCacheTable),
-	)...)
+func stateQueryPlanCases(t *testing.T) []stateQueryPlanCase {
+	t.Helper()
 
 	failedRead, err := failedJobsRead(map[string]any{keyTable: testFailedTable})
 	if err != nil {
@@ -399,38 +444,54 @@ func TestSampleQueriesAreServedByAnIndex(t *testing.T) {
 
 	store := cacheStore{name: testCacheTable, config: map[string]any{keyTable: testCacheTable}}
 
-	tests := []struct {
-		name   string
-		table  string
-		read   tableRead
-		search string
-	}{
+	count, err := countQuery(dbconn.SQLite, testFailedTable, failedRead.order, stateFailedCountLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return []stateQueryPlanCase{
 		{
-			name:  "jobs",
-			table: testJobsTable,
-			read: tableRead{
+			name: "jobs",
+			query: sqliteSampleQuery(t, testJobsTable, tableRead{
 				conn:   "",
 				table:  testJobsTable,
 				filter: &tableFilter{col: keyQueue, vals: []string{testOtherQueue, testDefaultQueue}},
 				order:  sortKey{col: jobIDColumn, dir: sortAscending},
 				limit:  stateQueueSampleSize,
-			},
+			}),
 			search: sqliteSearch + testJobsTable + " USING INDEX " + jobsQueueIndex,
 		},
-		{name: "failed jobs", table: testFailedTable, read: failedRead, search: ""},
-		{name: "cache sample", table: testCacheTable, read: databaseCacheRead(store, "", ""), search: ""},
+		{name: "failed jobs", query: sqliteSampleQuery(t, testFailedTable, failedRead), search: ""},
+		{
+			name:   "failed jobs count",
+			query:  statement{text: count, args: nil},
+			search: sqliteScan + testFailedTable,
+		},
+		{
+			name:   "cache sample",
+			query:  sqliteSampleQuery(t, testCacheTable, databaseCacheRead(store, "", "")),
+			search: "",
+		},
 		{
 			name:   "cache lookup",
-			table:  testCacheTable,
-			read:   databaseCacheRead(store, "app_", "key"),
+			query:  sqliteSampleQuery(t, testCacheTable, databaseCacheRead(store, "app_", "key")),
 			search: sqliteSearch + testCacheTable + " USING INDEX sqlite_autoindex_" + testCacheTable + "_1 (key=?)",
 		},
 	}
-	for _, test := range tests {
+}
+
+func TestStateQueriesReadInIndexOrder(t *testing.T) {
+	t.Parallel()
+
+	_, sqlDB := sqliteDB(t, slices.Concat(
+		createJobsTable(testJobsTable), createFailedJobsTable(testFailedTable), createCacheTable(testCacheTable),
+	)...)
+
+	for _, test := range stateQueryPlanCases(t) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			plan := sqlitePlan(t, sqlDB, test.table, test.read)
+			plan := sqlitePlan(t, sqlDB, test.query)
 
 			sorts := slices.ContainsFunc(plan, func(d string) bool { return strings.Contains(d, sqliteTempBTree) })
 			if sorts {
@@ -445,7 +506,12 @@ func TestSampleQueriesAreServedByAnIndex(t *testing.T) {
 	}
 }
 
-func sqlitePlan(t *testing.T, sqlDB *sql.DB, table string, read tableRead) []string {
+type statement struct {
+	text string
+	args []any
+}
+
+func sqliteSampleQuery(t *testing.T, table string, read tableRead) statement {
 	t.Helper()
 
 	query, args, err := sampleQuery(dbconn.SQLite, table, read)
@@ -453,7 +519,13 @@ func sqlitePlan(t *testing.T, sqlDB *sql.DB, table string, read tableRead) []str
 		t.Fatal(err)
 	}
 
-	rows, err := sqlDB.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	return statement{text: query, args: args}
+}
+
+func sqlitePlan(t *testing.T, sqlDB *sql.DB, query statement) []string {
+	t.Helper()
+
+	rows, err := sqlDB.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query.text, query.args...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -72,6 +72,11 @@ const (
 	failedJobsConfigKey = "queue.failed"
 	// stateKeyFailed is the result key for the failed jobs count.
 	stateKeyFailed = "failed"
+	// stateKeyFailedCapped is the result key telling that more failed jobs
+	// exist than the count reports.
+	stateKeyFailedCapped = "failed_capped"
+	// stateFailedCountLimit caps the failed jobs the count reads.
+	stateFailedCountLimit = 1000
 	// stateKeyFailedSample is the result key for the latest failed jobs.
 	stateKeyFailedSample = "failed_sample"
 	// stateKeyFailedError is the result key for unreadable failed jobs.
@@ -328,7 +333,8 @@ func stateQueue(ctx context.Context, proj *laravel.Project, args map[string]any)
 	return jsonResult(ctx, out), nil
 }
 
-// stateFailedJobs is the count and the latest of the failed jobs.
+// stateFailedJobs is the count, up to stateFailedCountLimit, and the latest of
+// the failed jobs.
 func stateFailedJobs(ctx context.Context, proj *laravel.Project) map[string]any {
 	read, err := failedJobsRead(proj.ConfigMap(failedJobsConfigKey))
 	if err != nil {
@@ -341,7 +347,7 @@ func stateFailedJobs(ctx context.Context, proj *laravel.Project) map[string]any 
 	}
 	defer func() { _ = sqlDB.Close() }()
 
-	total, err := countRows(ctx, sqlDB, table)
+	count, err := countRows(ctx, sqlDB, table, read.order, stateFailedCountLimit)
 	if err != nil {
 		return map[string]any{stateKeyFailedError: err.Error()}
 	}
@@ -352,7 +358,8 @@ func stateFailedJobs(ctx context.Context, proj *laravel.Project) map[string]any 
 	}
 
 	return map[string]any{
-		stateKeyFailed:       total,
+		stateKeyFailed:       count.rows,
+		stateKeyFailedCapped: count.capped,
 		stateKeyFailedSample: decodePayloads(rowsToMaps(res), stateQueueSampleSize),
 	}
 }
@@ -604,16 +611,41 @@ func openTable(ctx context.Context, proj *laravel.Project, read tableRead) (*dbc
 	return sqlDB, table, nil
 }
 
-// countRows is how many rows table holds.
-func countRows(ctx context.Context, sqlDB *dbconn.DB, table string) (int, error) {
-	var total int
+// rowCount is how many rows a table holds, counted up to a limit: capped
+// when it holds more than rows.
+type rowCount struct {
+	rows   int
+	capped bool
+}
 
-	err := sqlDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&total)
+// countRows is how many rows table, already opened on sqlDB, holds, counting
+// no further than limit rows in order.
+func countRows(ctx context.Context, sqlDB *dbconn.DB, table string, order sortKey, limit int) (rowCount, error) {
+	query, err := countQuery(sqlDB.Driver, table, order, limit)
 	if err != nil {
-		return 0, fmt.Errorf("count rows in %s: %w", table, err)
+		return rowCount{}, err
 	}
 
-	return total, nil
+	var total int
+
+	err = sqlDB.QueryRowContext(ctx, query).Scan(&total)
+	if err != nil {
+		return rowCount{}, fmt.Errorf("count rows in %s: %w", table, err)
+	}
+
+	return rowCount{rows: min(total, limit), capped: total > limit}, nil
+}
+
+// countQuery is the statement that counts table's rows up to one past limit,
+// reading them in order.
+func countQuery(driver dbconn.Driver, table string, order sortKey, limit int) (string, error) {
+	err := checkColumns(order.col)
+	if err != nil {
+		return "", err
+	}
+
+	return "SELECT COUNT(*) FROM (SELECT 1 FROM " + table + " ORDER BY " + orderTerm(driver, order) +
+		" LIMIT " + strconv.Itoa(limit+1) + ") AS counted", nil
 }
 
 // sampleRows reads read's rows of table, already opened on sqlDB.
@@ -627,18 +659,15 @@ func sampleRows(ctx context.Context, sqlDB *dbconn.DB, table string, read tableR
 }
 
 // sampleQuery is the statement and arguments that read read's rows of table.
-// Column names are validated against identRe, since they can't be bound as
-// parameters.
 func sampleQuery(driver dbconn.Driver, table string, read tableRead) (string, []any, error) {
 	cols := []string{read.order.col}
 	if read.filter != nil {
 		cols = append(cols, read.filter.col)
 	}
 
-	for _, col := range cols {
-		if !identRe.MatchString(col) {
-			return "", nil, fmt.Errorf("%w column name %q", errStateUnsafeName, col)
-		}
+	err := checkColumns(cols...)
+	if err != nil {
+		return "", nil, err
 	}
 
 	var (
@@ -651,7 +680,7 @@ func sampleQuery(driver dbconn.Driver, table string, read tableRead) (string, []
 		where = " WHERE " + col + " IN (" + dbconn.Placeholders(len(filter.vals)) + ")"
 
 		if filter.col != read.order.col {
-			orderBy = col + " " + string(read.order.dir) + ", "
+			orderBy = orderTerm(driver, sortKey{col: filter.col, dir: read.order.dir}) + ", "
 		}
 
 		for _, val := range filter.vals {
@@ -659,13 +688,30 @@ func sampleQuery(driver dbconn.Driver, table string, read tableRead) (string, []
 		}
 	}
 
-	orderBy += driver.QuoteIdent(read.order.col) + " " + string(read.order.dir)
+	orderBy += orderTerm(driver, read.order)
 
 	// Every column: these are Laravel's own tables, whose columns vary by version.
 	//nolint:unqueryvet // table is identRe-validated; the full row is what the state tool shows
 	query := "SELECT * FROM " + table + where + " ORDER BY " + orderBy + " LIMIT " + strconv.Itoa(read.limit)
 
 	return driver.Rebind(query), args, nil
+}
+
+// checkColumns refuses the column names identRe does not match, since they
+// can't be bound as parameters.
+func checkColumns(cols ...string) error {
+	for _, col := range cols {
+		if !identRe.MatchString(col) {
+			return fmt.Errorf("%w column name %q", errStateUnsafeName, col)
+		}
+	}
+
+	return nil
+}
+
+// orderTerm is the ORDER BY term that reads by key.
+func orderTerm(driver dbconn.Driver, key sortKey) string {
+	return driver.QuoteIdent(key.col) + " " + string(key.dir)
 }
 
 func rowsToMaps(res *queryResult) []map[string]any {
