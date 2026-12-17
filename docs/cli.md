@@ -442,10 +442,10 @@ Optional per-project settings of laraveld; every key has a default. Its JSON sch
 | `queue.groups.<name>.sleep` | string (`go-duration-seconds`) | `"1s"` | queue:work --sleep. |
 | `queue.groups.<name>.timeout` | string (`go-duration-seconds`) | `"1m"` | queue:work --timeout. |
 | `queue.groups.<name>.tries` | integer, at least 0 | `1` | queue:work --tries. |
+| `queue.groups.<name>.verbose` | boolean | `false` | queue:work -v, naming each job's id, connection and queue. |
 | `queue.wake` | boolean | `true` | Start the first worker on a Redis keyspace event. |
 | `queue.worker` | string or array of string (`laraveld-command`) |  | The command queue:work is run with; unset means php artisan. |
 | `serve` | object |  | The app's web server. |
-| `queue.groups.<name>.verbose` | boolean | `false` | queue:work -v, naming each job's id, connection and queue. |
 | `serve.on_change` | string: `auto`, `restart`, `reload`, `none` | `"auto"` | Reaction to a code change; auto follows the server. |
 | `serve.reload` | string or array of string (`laraveld-command`) |  | A command run on change instead of managing a server process. |
 | `serve.run` | string or array of string (`laraveld-command`) |  | A custom server command; {host} and {port} are replaced. |
