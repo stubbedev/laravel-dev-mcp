@@ -248,6 +248,10 @@ func (res *resolution) add(name string) error {
 	}
 
 	driver, cfg, err := connectionOf(res.project, name)
+	if len(res.via) > 0 && errors.Is(err, errNotConfigured) {
+		return fmt.Errorf("%w (Laravel would skip it silently when pushing a job)", err)
+	}
+
 	if err != nil {
 		return err
 	}

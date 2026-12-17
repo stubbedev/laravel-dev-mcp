@@ -334,7 +334,8 @@ func TestResolveRejectsAnUnconfiguredConnection(t *testing.T) {
 	t.Parallel()
 
 	_, err := Resolve(newProject(t, `['connections' => []]`, `[]`), testRedisConn)
-	if !errors.Is(err, errNotConfigured) || !strings.Contains(err.Error(), connectionsKey+testRedisConn) {
+	if !errors.Is(err, errNotConfigured) || !strings.Contains(err.Error(), connectionsKey+testRedisConn) ||
+		strings.Contains(err.Error(), "Laravel") {
 		t.Fatalf("Resolve(unconfigured) = %v, want errNotConfigured naming the missing key", err)
 	}
 }
@@ -599,7 +600,7 @@ func TestResolveFailoverErrors(t *testing.T) {
 			connections: `['redis', 'gone']`,
 			name:        testFailover,
 			want:        errNotConfigured,
-			says:        `"gone"`,
+			says:        `"gone" is not configured: queue.connections.gone.driver is not set (Laravel would skip it silently`,
 		},
 	}
 
