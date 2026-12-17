@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/procgroup/procstate"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/stack"
@@ -20,8 +21,6 @@ import (
 	"github.com/stubbedev/laraveld/internal/testfs"
 	"github.com/stubbedev/laraveld/version"
 )
-
-const pidOfNoProcess = 1 << 30
 
 func (a fakeApp) run(t *testing.T, args ...string) runResult {
 	t.Helper()
@@ -66,17 +65,17 @@ func TestWhatAKilledUpLeftIsNotRunningAndTheNextUpStarts(t *testing.T) {
 
 	left, err := json.Marshal(rundir.State{
 		Root:      app.root,
-		PID:       pidOfNoProcess,
+		PID:       procstate.UnusedPID,
 		Command:   upName,
 		StartedAt: time.Now().UTC(),
-		Parts:     []rundir.Part{rundir.Starting(partA).Start(pidOfNoProcess)},
+		Parts:     []rundir.Part{rundir.Starting(partA).Start(procstate.UnusedPID)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	testfs.Mkdir(t, dir)
-	testfs.Write(t, filepath.Join(dir, "state."+strconv.Itoa(pidOfNoProcess)+".json"), string(left))
+	testfs.Write(t, filepath.Join(dir, "state."+strconv.Itoa(procstate.UnusedPID)+".json"), string(left))
 
 	if got := app.run(t, statusName); got.exit != exitNotFound {
 		t.Fatalf("status exit = %d, want %d; stderr: %s", got.exit, exitNotFound, got.stderr)

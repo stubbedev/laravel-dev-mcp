@@ -686,7 +686,7 @@ func TestQueueRunsAFailoverConnectionsGroupsOnEachOfItsConnections(t *testing.T)
 
 	app := fakeApp{
 		root: failoverQueueApp(t, srv.Port(), 1), log: "",
-		environ: map[string]string{pathVar: os.Getenv(pathVar), rundir.StateHomeEnv: testfs.ShortTempDir(t)},
+		environ: map[string]string{pathVar: os.Getenv(pathVar), rundir.StateHomeEnv: t.TempDir()},
 	}
 	live := startRunWith(t, app.environ, "-C", app.root, jsonArg, queueName, adHocGroup, "--"+noWatchFlag, testGrace)
 

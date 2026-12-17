@@ -11,8 +11,6 @@ import (
 	"github.com/stubbedev/laraveld/internal/testwait"
 )
 
-const pidOfNoProcess = 1 << 30
-
 func requireLive(t *testing.T, pid int) {
 	t.Helper()
 
@@ -41,7 +39,7 @@ func TestLiveCountsAZombieAndAGroupOfZombiesAsExited(t *testing.T) {
 func TestLiveOfNoProcessIsFalse(t *testing.T) {
 	t.Parallel()
 
-	for _, pid := range []int{pidOfNoProcess, -pidOfNoProcess} {
+	for _, pid := range []int{procstate.UnusedPID, -procstate.UnusedPID} {
 		live, err := procstate.Live(pid)
 		if err != nil || live {
 			t.Errorf("Live(%d) = %v, %v; want false", pid, live, err)
@@ -65,7 +63,7 @@ func TestStartedIsStableForALiveProcessAndAbsentOnceItExits(t *testing.T) {
 	child := testwait.StartUnreaped(t, 0)
 	testwait.Gone(t, child)
 
-	for _, pid := range []int{child, pidOfNoProcess} {
+	for _, pid := range []int{child, procstate.UnusedPID} {
 		_, live, err = procstate.Started(pid)
 		if err != nil || live {
 			t.Errorf("Started(%d) = %v, %v; want not live", pid, live, err)

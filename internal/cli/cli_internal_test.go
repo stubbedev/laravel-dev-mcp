@@ -77,7 +77,7 @@ func testHost(
 			env = map[string]string{}
 		}
 
-		env[rundir.StateHomeEnv] = testfs.ShortTempDir(t)
+		env[rundir.StateHomeEnv] = t.TempDir()
 	}
 
 	return host{

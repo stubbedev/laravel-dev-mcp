@@ -15,7 +15,6 @@ import (
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/stack"
-	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
 const (
@@ -66,7 +65,7 @@ func TestDevStatusWithNothingRunningSaysHowToStart(t *testing.T) {
 
 	result, err := devStatusOf(
 		ctxWithFormat(t.Context(), formatJSON),
-		filepath.Join(testfs.ShortTempDir(t), "app"),
+		filepath.Join(t.TempDir(), "app"),
 		devTestRoot,
 	)
 	if err != nil {
@@ -84,7 +83,7 @@ func TestDevStatusWithNothingRunningSaysHowToStart(t *testing.T) {
 func TestDevStatusReportsEveryRunningPart(t *testing.T) {
 	t.Parallel()
 
-	dir := filepath.Join(testfs.ShortTempDir(t), "app")
+	dir := filepath.Join(t.TempDir(), "app")
 	serve := rundir.Starting(devTestPart)
 	serve.Host, serve.Port = "127.0.0.1", 8000
 	session := openDevSession(t, dir, serve)
@@ -117,7 +116,7 @@ func TestDevRestartWithNothingRunningIsAToolError(t *testing.T) {
 
 	result, err := devRestartOf(
 		t.Context(),
-		filepath.Join(testfs.ShortTempDir(t), "app"),
+		filepath.Join(t.TempDir(), "app"),
 		devTestRoot,
 		[]string{devTestPart},
 	)
@@ -129,7 +128,7 @@ func TestDevRestartWithNothingRunningIsAToolError(t *testing.T) {
 func TestDevLogShowsEachPartPrefixedOrOneAlone(t *testing.T) {
 	t.Parallel()
 
-	dir := filepath.Join(testfs.ShortTempDir(t), "app")
+	dir := filepath.Join(t.TempDir(), "app")
 	session := openDevSession(t, dir, rundir.Starting(devTestPart), rundir.Starting(devTestQueue))
 
 	for name, log := range session.Logs() {

@@ -14,7 +14,6 @@ import (
 	"github.com/stubbedev/laraveld/internal/devconfig"
 	"github.com/stubbedev/laraveld/internal/laravel"
 	"github.com/stubbedev/laraveld/internal/laravel/laraveltest"
-	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
 const fakePHPScript = "#!/bin/sh\nprintf '%s' \"$(basename \"$0\") $*\"\n"
@@ -35,7 +34,7 @@ func writeFakePHP(t *testing.T, name string) string {
 func testToolEnv(t *testing.T) toolEnv {
 	t.Helper()
 
-	return newToolEnv(Config{DocsURL: "", AuthToken: "", StateHome: testfs.ShortTempDir(t)})
+	return newToolEnv(Config{DocsURL: "", AuthToken: "", StateHome: t.TempDir()})
 }
 
 func toolCallIn(t *testing.T, root string, environ map[string]string) (context.Context, *mcp.CallToolRequest) {

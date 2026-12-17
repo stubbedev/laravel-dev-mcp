@@ -8,7 +8,6 @@ import (
 
 	"github.com/stubbedev/laraveld/internal/rundir"
 	"github.com/stubbedev/laraveld/internal/supervise"
-	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
 const (
@@ -58,7 +57,7 @@ func TestLogsFollowsAcrossARestartAndARotation(t *testing.T) {
 		log:  "",
 		environ: map[string]string{
 			pathVar:             os.Getenv(pathVar),
-			rundir.StateHomeEnv: testfs.ShortTempDir(t),
+			rundir.StateHomeEnv: t.TempDir(),
 		},
 	}
 	ran := filepath.Join(t.TempDir(), "ran")

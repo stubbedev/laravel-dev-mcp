@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stubbedev/laraveld/internal/procgroup/procstate"
 	"github.com/stubbedev/laraveld/internal/queue/scaling"
-	"github.com/stubbedev/laraveld/internal/testfs"
 )
 
 const (
@@ -25,8 +25,6 @@ const (
 	testQueue   = "queue:default"
 	testUpdates = 500
 	testTimeout = 5 * time.Second
-	// pidOfNoProcess is above every system's pid range.
-	pidOfNoProcess = 1 << 30
 )
 
 func testState(pid int, names ...string) State {
@@ -52,7 +50,7 @@ func openSession(t *testing.T, dir string, state State) *Session {
 func TestEveryStateFileReadIsComplete(t *testing.T) {
 	t.Parallel()
 
-	dir := filepath.Join(testfs.ShortTempDir(t), "app")
+	dir := filepath.Join(t.TempDir(), "app")
 	session := openSession(t, dir, testState(os.Getpid(), testServe, testQueue))
 
 	var reader sync.WaitGroup
@@ -126,8 +124,8 @@ func readWholeStates(t *testing.T, path string, done <-chan struct{}) {
 func TestWhatADeadCommandLeftIsNotRunningAndRemoved(t *testing.T) {
 	t.Parallel()
 
-	dir := filepath.Join(testfs.ShortTempDir(t), "app")
-	session := openSession(t, dir, testState(pidOfNoProcess, testServe))
+	dir := filepath.Join(t.TempDir(), "app")
+	session := openSession(t, dir, testState(procstate.UnusedPID, testServe))
 
 	for _, file := range session.locks.files {
 		err := file.Close()
@@ -162,8 +160,8 @@ func TestWhatADeadCommandLeftIsNotRunningAndRemoved(t *testing.T) {
 func TestALiveCommandWithADeadPIDButHeldLocksIsRunning(t *testing.T) {
 	t.Parallel()
 
-	dir := filepath.Join(testfs.ShortTempDir(t), "app")
-	session := openSession(t, dir, testState(pidOfNoProcess, testServe))
+	dir := filepath.Join(t.TempDir(), "app")
+	session := openSession(t, dir, testState(procstate.UnusedPID, testServe))
 
 	states, err := commands(dir)
 	if err != nil || len(states) != 1 {
@@ -179,7 +177,7 @@ func TestALiveCommandWithADeadPIDButHeldLocksIsRunning(t *testing.T) {
 func TestRestartRoutesNamesToTheirCommands(t *testing.T) {
 	t.Parallel()
 
-	dir := filepath.Join(testfs.ShortTempDir(t), "app")
+	dir := filepath.Join(t.TempDir(), "app")
 	asked := make(chan Request, 2)
 
 	serveSession := openSession(t, dir, testState(os.Getpid(), testServe))
@@ -222,7 +220,7 @@ func TestRestartRoutesNamesToTheirCommands(t *testing.T) {
 func TestAFailedRequestCarriesItsCode(t *testing.T) {
 	t.Parallel()
 
-	dir := filepath.Join(testfs.ShortTempDir(t), "app")
+	dir := filepath.Join(t.TempDir(), "app")
 	session := openSession(t, dir, testState(os.Getpid(), testServe))
 	session.Serve(t.Context(), func(context.Context, Request) Response {
 		return Failed(fmt.Errorf("restart x: %w", ErrUnknownPart))

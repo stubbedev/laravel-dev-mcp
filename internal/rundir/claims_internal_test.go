@@ -193,7 +193,7 @@ func TestClaimsInheritAndDropTheClaimOfADeadProcess(t *testing.T) {
 	home := t.TempDir()
 	setting := &memorySetting{mu: sync.Mutex{}, value: testOriginal, busy: false, overlap: false}
 
-	raise(t, claimsOfExited(t, home, pidOfNoProcess, 1), setting)
+	raise(t, claimsOfExited(t, home, procstate.UnusedPID, 1), setting)
 	wantInheritedFromTheDead(t, home, setting)
 }
 

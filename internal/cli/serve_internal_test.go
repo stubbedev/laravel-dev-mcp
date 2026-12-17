@@ -76,7 +76,7 @@ func newFakePHPApp(t *testing.T, composerLock string) fakeApp {
 			pathVar:             os.Getenv(pathVar),
 			devconfig.PHPEnv:    php,
 			fakeLogEnv:          log,
-			rundir.StateHomeEnv: testfs.ShortTempDir(t),
+			rundir.StateHomeEnv: t.TempDir(),
 		},
 	}
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/stubbedev/laraveld/internal/serve"
 	"github.com/stubbedev/laraveld/internal/stack"
 	"github.com/stubbedev/laraveld/internal/supervise"
-	"github.com/stubbedev/laraveld/internal/testfs"
 	"github.com/stubbedev/laraveld/internal/testnet"
 	"github.com/stubbedev/laraveld/internal/testwait"
 	"github.com/stubbedev/laraveld/internal/ws"
@@ -42,7 +41,7 @@ func stackApp(t *testing.T, composerLock string) fakeApp {
 	}
 
 	app.touch(t, devconfig.FileName, "processes:\n"+part(partA)+part(partB))
-	app.environ[rundir.StateHomeEnv] = testfs.ShortTempDir(t)
+	app.environ[rundir.StateHomeEnv] = t.TempDir()
 	app.environ[serve.PortVar] = strconv.Itoa(testnet.FreePort(t))
 
 	return app

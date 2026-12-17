@@ -8,33 +8,9 @@ import (
 )
 
 const (
-	dirPerm         = 0o750
-	filePerm        = 0o600
-	shortTempPrefix = "ld"
-	shortTempRoot   = "/tmp"
+	dirPerm  = 0o750
+	filePerm = 0o600
 )
-
-// ShortTempDir is a temporary directory removed when the test ends, with a
-// path short enough for a unix socket inside it, which t.TempDir's is not,
-// nor os.TempDir's on macOS.
-func ShortTempDir(t *testing.T) string {
-	t.Helper()
-
-	//nolint:usetesting // t.TempDir's path is too long for a unix socket, the point of this one
-	dir, err := os.MkdirTemp(shortTempRoot, shortTempPrefix)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() {
-		err := os.RemoveAll(dir)
-		if err != nil {
-			t.Error(err)
-		}
-	})
-
-	return dir
-}
 
 // Mkdir creates the directory p and its parents, failing the test on error.
 func Mkdir(t *testing.T, p string) {
