@@ -210,6 +210,7 @@ jobs:
 
             def install
               bin.install "laraveld"
+              generate_completions_from_executable(bin/"laraveld", "completion")
             end
 
             test do

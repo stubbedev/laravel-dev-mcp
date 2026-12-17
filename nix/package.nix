@@ -44,6 +44,15 @@
 
         doCheck = true;
 
+        nativeBuildInputs = [pkgs.installShellFiles];
+
+        postInstall = lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+          installShellCompletion --cmd ${pname} \
+            --bash <($out/bin/${pname} completion bash) \
+            --fish <($out/bin/${pname} completion fish) \
+            --zsh <($out/bin/${pname} completion zsh)
+        '';
+
         meta = {
           description = "Laravel dev CLI (serve with reload, autoscaled queues, websockets) and MCP server";
           homepage = "https://github.com/stubbedev/laraveld";
