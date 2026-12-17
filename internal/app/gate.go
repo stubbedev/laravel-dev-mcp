@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -26,56 +27,58 @@ type toolRegistry struct {
 	handlers   map[string]toolHandler
 }
 
-// loadTools parses tools.json once, building the input-schema validators for
-// every tool (validators are internal, so populating them costs no client
-// context).
+// loadTools parses the embedded tools.json once, building the input-schema
+// validators for every tool (validators are internal, so populating them costs
+// no client context).
 //
 //nolint:gochecknoglobals // the tool registry is process-wide, built once from the embedded tools.json
-var loadTools = sync.OnceValue(buildRegistry)
+var loadTools = sync.OnceValues(func() (*toolRegistry, error) { return parseTools([]byte(toolsJSON)) })
 
-func buildRegistry() *toolRegistry {
+func parseTools(data []byte) (*toolRegistry, error) {
+	var defs []toolDef
+
+	err := json.Unmarshal(data, &defs)
+	if err != nil {
+		return nil, fmt.Errorf("parse tool definitions: %w", err)
+	}
+
 	reg := &toolRegistry{
-		tools:      nil,
-		validators: map[string]*jsonschema.Resolved{},
+		tools:      defs,
+		validators: make(map[string]*jsonschema.Resolved, len(defs)),
 		handlers:   toolHandlers(),
 	}
 
-	var defs []toolDef
-
-	err := json.Unmarshal([]byte(toolsJSON), &defs)
-	if err != nil {
-		logf("tool schema parse error: %v", err)
-
-		return reg
-	}
-
 	for _, def := range defs {
-		var schema jsonschema.Schema
-
-		err := json.Unmarshal(def.InputSchema, &schema)
+		resolved, err := resolveInputSchema(def.InputSchema)
 		if err != nil {
-			logf("tool %s: schema parse error: %v", def.Name, err)
-
-			continue
-		}
-
-		resolved, err := schema.Resolve(nil)
-		if err != nil {
-			logf("tool %s: schema resolve error: %v", def.Name, err)
-
-			continue
+			return nil, fmt.Errorf("tool %s: %w", def.Name, err)
 		}
 
 		reg.validators[def.Name] = resolved
-		reg.tools = append(reg.tools, def)
 	}
 
-	return reg
+	return reg, nil
+}
+
+func resolveInputSchema(raw json.RawMessage) (*jsonschema.Resolved, error) {
+	var schema jsonschema.Schema
+
+	err := json.Unmarshal(raw, &schema)
+	if err != nil {
+		return nil, fmt.Errorf("parse input schema: %w", err)
+	}
+
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		return nil, fmt.Errorf("resolve input schema: %w", err)
+	}
+
+	return resolved, nil
 }
 
 // newServer builds one session's mcp.Server with the full Laravel tool set
-// exposed up front, every call served with env.
-func newServer(env toolEnv) *mcp.Server {
+// exposed up front.
+func (s toolServer) newServer() *mcp.Server {
 	// The SDK defaults are what we want for everything but the instructions.
 	opts := new(mcp.ServerOptions)
 	opts.Instructions = serverInstructions
@@ -91,8 +94,8 @@ func newServer(env toolEnv) *mcp.Server {
 		},
 		opts,
 	)
-	for _, def := range loadTools().tools {
-		srv.AddTool(toolFromDef(def), env.dispatchCall)
+	for _, def := range s.tools.tools {
+		srv.AddTool(toolFromDef(def), s.dispatchCall)
 	}
 
 	return srv

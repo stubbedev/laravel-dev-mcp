@@ -66,10 +66,10 @@ type HTTP struct {
 // single endpoint, with idle-session reaping and, when LARAVELD_TOKEN is set,
 // bearer auth. The handler exposes request headers to tool handlers
 // (header-pinned roots). Shuts down when ctx is cancelled.
-func (h HTTP) serve(ctx context.Context, env toolEnv) error {
+func (h HTTP) serve(ctx context.Context, tools toolServer) error {
 	// A fresh server per session: the SDK calls this factory only for new
 	// sessions.
-	getServer := func(*http.Request) *mcp.Server { return newServer(env) }
+	getServer := func(*http.Request) *mcp.Server { return tools.newServer() }
 
 	// The SDK defaults are what we want for everything but the session TTL.
 	streamOpts := new(mcp.StreamableHTTPOptions)
@@ -78,7 +78,7 @@ func (h HTTP) serve(ctx context.Context, env toolEnv) error {
 	handler := mcp.NewStreamableHTTPHandler(getServer, streamOpts)
 
 	mux := http.NewServeMux()
-	mux.Handle(h.Path, authMiddleware(env.cfg.AuthToken, handler))
+	mux.Handle(h.Path, authMiddleware(tools.env.cfg.AuthToken, handler))
 	mux.HandleFunc("/healthz", func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		writer.WriteHeader(http.StatusOK)

@@ -1,13 +1,17 @@
 package app
 
 import (
+	"strings"
 	"testing"
 )
 
 func TestParseToolsLoadsFullSet(t *testing.T) {
 	t.Parallel()
 
-	reg := loadTools()
+	reg, err := loadTools()
+	if err != nil {
+		t.Fatalf("load the embedded tools: %v", err)
+	}
 
 	if len(reg.tools) < 10 {
 		t.Fatalf("expected the full toolset loaded, got %d", len(reg.tools))
@@ -21,6 +25,35 @@ func TestParseToolsLoadsFullSet(t *testing.T) {
 		if reg.handlers[def.Name] == nil {
 			t.Fatalf("handler missing for %q", def.Name)
 		}
+	}
+}
+
+func TestParseToolsRejectsInvalidDefinitions(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct{ data, want string }{
+		"definitions": {data: `{"name":"broken"}`, want: "parse tool definitions"},
+		"unparsable schema": {
+			data: `[{"name":"broken","description":"","inputSchema":{"type":7}}]`,
+			want: "tool broken: parse input schema",
+		},
+		"unresolvable schema": {
+			data: `[{"name":"broken","description":"",` +
+				`"inputSchema":{"type":"object","properties":{"a":{"$ref":"#/missing"}}}}]`,
+			want: "tool broken: resolve input schema",
+		},
+	}
+
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			reg, err := parseTools([]byte(testCase.data))
+			if err == nil || !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("parseTools(%s) = %+v, %v; want an error containing %q",
+					testCase.data, reg, err, testCase.want)
+			}
+		})
 	}
 }
 

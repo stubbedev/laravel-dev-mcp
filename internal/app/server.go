@@ -9,22 +9,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/stubbedev/laraveld/version"
 )
-
-func logf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, version.Name+": "+format+"\n", args...)
-}
 
 // Transport is how RunMCP talks to its clients: Stdio or HTTP.
 type Transport interface {
-	serve(ctx context.Context, env toolEnv) error
+	serve(ctx context.Context, tools toolServer) error
+}
+
+// toolServer serves the tool calls of every session: the registry and the
+// environment every call shares.
+type toolServer struct {
+	env   toolEnv
+	tools *toolRegistry
 }
 
 // Stdio serves one MCP session over a pair of streams, normally the process's
@@ -35,10 +35,10 @@ type Stdio struct {
 	Out io.Writer
 }
 
-func (s Stdio) serve(ctx context.Context, env toolEnv) error {
+func (s Stdio) serve(ctx context.Context, tools toolServer) error {
 	transport := &mcp.IOTransport{Reader: s.In, Writer: unclosedWriter{s.Out}, MaxLineLength: 0}
 
-	err := newServer(env).Run(ctx, transport)
+	err := tools.newServer().Run(ctx, transport)
 	if err != nil && ctx.Err() == nil {
 		return fmt.Errorf("stdio MCP session: %w", err)
 	}
@@ -53,12 +53,17 @@ func (unclosedWriter) Close() error { return nil }
 // RunMCP serves the MCP tools over transport until ctx is done or, on stdio,
 // the client goes away. Both are a clean end and return nil.
 func RunMCP(ctx context.Context, transport Transport) error {
+	tools, err := loadTools()
+	if err != nil {
+		return fmt.Errorf("load the MCP tools: %w", err)
+	}
+
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
 
-	return transport.serve(ctx, newToolEnv(cfg))
+	return transport.serve(ctx, toolServer{env: newToolEnv(cfg), tools: tools})
 }
 
 // toolCallTimeout caps total wall-clock for one tool call (a php boot can be
@@ -68,7 +73,7 @@ const toolCallTimeout = 60 * time.Second
 var errUnknownTool = errors.New("unknown tool")
 
 // dispatchCall validates, formats, and routes one tools/call.
-func (env toolEnv) dispatchCall(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (s toolServer) dispatchCall(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, toolCallTimeout)
 	defer cancel()
 
@@ -80,16 +85,16 @@ func (env toolEnv) dispatchCall(ctx context.Context, req *mcp.CallToolRequest) (
 		}
 	}
 
-	if validator := loadTools().validators[req.Params.Name]; validator != nil {
+	if validator := s.tools.validators[req.Params.Name]; validator != nil {
 		err := validator.Validate(rawArgs)
 		if err != nil {
 			return toolErr("Invalid arguments: " + err.Error()), nil
 		}
 	}
 
-	ctx = ctxWithToolEnv(ctxWithFormat(ctx, pickFormat(rawArgs)), env)
+	ctx = ctxWithToolEnv(ctxWithFormat(ctx, pickFormat(rawArgs)), s.env)
 
-	result, err := runTool(ctx, req, req.Params.Name, rawArgs)
+	result, err := s.tools.run(ctx, req, rawArgs)
 	if err != nil {
 		if errors.Is(err, errUnknownTool) {
 			return nil, fmt.Errorf("%w: %s", errUnknownTool, req.Params.Name)
@@ -167,9 +172,9 @@ func toolHandlers() map[string]toolHandler {
 	}
 }
 
-// runTool dispatches one tools/call to its handler.
-func runTool(ctx context.Context, req *mcp.CallToolRequest, name string, args map[string]any) (toolResult, error) {
-	handler, ok := loadTools().handlers[name]
+// run dispatches one tools/call to its handler.
+func (reg *toolRegistry) run(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (toolResult, error) {
+	handler, ok := reg.handlers[req.Params.Name]
 	if !ok {
 		return toolResult{}, errUnknownTool
 	}
