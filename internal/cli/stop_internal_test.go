@@ -57,7 +57,8 @@ func TestStopEndsEveryStandaloneCommandOfTheApp(t *testing.T) {
 		t.Fatalf("status exit = %d after stop, want %d; stdout: %s", got.exit, exitNotFound, got.stdout)
 	}
 
-	if names, err := rundir.LogNames(app.runtimeDir(t)); err != nil || len(names) != 0 {
-		t.Fatalf("logs left after a clean stop: %q, %v", names, err)
+	logs, err := rundir.LogNames(app.runtimeDir(t))
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("logs left after a clean stop: %q, %v", logs, err)
 	}
 }
