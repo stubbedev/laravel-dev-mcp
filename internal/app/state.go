@@ -53,9 +53,6 @@ const (
 	stateKeyStore = "store"
 	// stateArgKey is the state tool's argument naming the cache key to read.
 	stateArgKey = "key"
-	// cacheStorePrefixKey is the cache store setting that overrides
-	// cache.prefix for that store.
-	cacheStorePrefixKey = "prefix"
 	// stateKeyFile is the result key naming a file-cache entry's path.
 	stateKeyFile = "file"
 	// stateCacheSampleKeys caps the key sample a cache overview lists.
@@ -161,7 +158,7 @@ func stateCache(ctx context.Context, proj *laravel.Project, args map[string]any)
 // store: the store's own prefix when it sets one, even an empty one, else
 // cache.prefix, as CacheManager::getPrefix resolves it.
 func cachePrefix(proj *laravel.Project, store cacheStore) string {
-	if own := store.config[cacheStorePrefixKey]; own != nil {
+	if own := store.config[laravel.PrefixKey]; own != nil {
 		return laravel.ScalarString(own)
 	}
 

@@ -342,6 +342,10 @@ func phpArraySet(target any, path []string, val any) any {
 // configKeySep separates the segments of a dotted config key.
 const configKeySep = "."
 
+// PrefixKey is the setting of a cache store or a database connection that
+// sets the prefix of its keys or of its tables.
+const PrefixKey = "prefix"
+
 // configFile is one file LoadConfiguration::getConfigurationFiles loads: its
 // key, the directory path below config/ and the base name joined by dots, and
 // its path relative to the app root.

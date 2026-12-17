@@ -71,7 +71,6 @@ const (
 	keyDatabase = "database"
 	keyUsername = "username"
 	keyPassword = "password"
-	keyPrefix   = "prefix"
 )
 
 // DB is an open handle on one of the app's databases. The caller owns it and
@@ -119,7 +118,12 @@ func Open(ctx context.Context, proj *laravel.Project, connection string) (*DB, e
 		return nil, err
 	}
 
-	return &DB{DB: sqlDB, Driver: driver, Schema: schema, Prefix: laravel.ScalarString(settings[keyPrefix])}, nil
+	return &DB{
+		DB:     sqlDB,
+		Driver: driver,
+		Schema: schema,
+		Prefix: laravel.ScalarString(settings[laravel.PrefixKey]),
+	}, nil
 }
 
 // OpenPinged opens a connection like Open and verifies it is reachable. On any
