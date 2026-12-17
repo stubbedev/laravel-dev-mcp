@@ -57,24 +57,26 @@ type Queue struct {
 //
 //nolint:lll // struct tags cannot be wrapped
 type Group struct {
-	Queues        []string `json:"queues,omitzero"   jsonschema:"Queues in priority order; unset means the connection's default." laraveld:"any"`
-	Min           int      `json:"min"               jsonschema:"Workers kept while idle."                                        laraveld:"any"         minimum:"0"`
-	Max           int      `json:"max"               jsonschema:"Upper bound on workers."                                         laraveld:"autoscaling" minimum:"1"`
-	JobsPerWorker int      `json:"jobs_per_worker"   jsonschema:"Pending jobs that justify one worker."                           laraveld:"autoscaling" minimum:"1"`
-	Poll          Duration `json:"poll"              jsonschema:"How often the backlog is read."                                  laraveld:"autoscaling"`
-	Cooldown      int      `json:"cooldown"          jsonschema:"Consecutive polls below the current size before scaling down."   laraveld:"autoscaling" minimum:"1"`
-	Memory        int      `json:"memory"            jsonschema:"queue:work --memory, in megabytes."                              laraveld:"any"         minimum:"1"`
-	Timeout       Seconds  `json:"timeout"           jsonschema:"queue:work --timeout."                                           laraveld:"any"`
-	Tries         int      `json:"tries"             jsonschema:"queue:work --tries."                                             laraveld:"any"         minimum:"0"`
-	Sleep         Seconds  `json:"sleep"             jsonschema:"queue:work --sleep."                                             laraveld:"any"`
-	MaxTime       *Seconds `json:"max_time,omitzero" jsonschema:"queue:work --max-time; unset: none, or 60s for database queues." laraveld:"any"`
-	Verbose       bool     `json:"verbose"           jsonschema:"queue:work -v, naming each job's id, connection and queue."      laraveld:"any"`
+	Queues        []string `json:"queues,omitzero"      jsonschema:"Queues in priority order; unset means the connection's default."                    laraveld:"any"`
+	QueuesFrom    string   `json:"queues_from,omitzero" jsonschema:"Read queues from <file>#<JSON pointer> instead, the file relative to the app root." laraveld:"any"`
+	Min           int      `json:"min"                  jsonschema:"Workers kept while idle."                                                           laraveld:"any"         minimum:"0"`
+	Max           int      `json:"max"                  jsonschema:"Upper bound on workers."                                                            laraveld:"autoscaling" minimum:"1"`
+	JobsPerWorker int      `json:"jobs_per_worker"      jsonschema:"Pending jobs that justify one worker."                                              laraveld:"autoscaling" minimum:"1"`
+	Poll          Duration `json:"poll"                 jsonschema:"How often the backlog is read."                                                     laraveld:"autoscaling"`
+	Cooldown      int      `json:"cooldown"             jsonschema:"Consecutive polls below the current size before scaling down."                      laraveld:"autoscaling" minimum:"1"`
+	Memory        int      `json:"memory"               jsonschema:"queue:work --memory, in megabytes."                                                 laraveld:"any"         minimum:"1"`
+	Timeout       Seconds  `json:"timeout"              jsonschema:"queue:work --timeout."                                                              laraveld:"any"`
+	Tries         int      `json:"tries"                jsonschema:"queue:work --tries."                                                                laraveld:"any"         minimum:"0"`
+	Sleep         Seconds  `json:"sleep"                jsonschema:"queue:work --sleep."                                                                laraveld:"any"`
+	MaxTime       *Seconds `json:"max_time,omitzero"    jsonschema:"queue:work --max-time; unset: none, or 60s for database queues."                    laraveld:"any"`
+	Verbose       bool     `json:"verbose"              jsonschema:"queue:work -v, naming each job's id, connection and queue."                         laraveld:"any"`
 }
 
 // DefaultGroup is the configuration of a queue group that sets no keys.
 func DefaultGroup() Group {
 	return Group{
 		Queues:        nil,
+		QueuesFrom:    "",
 		Min:           0,
 		Max:           defaultGroupMax,
 		JobsPerWorker: defaultJobsPerWorker,
@@ -131,10 +133,19 @@ func (g *Group) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+func checkQueueName(name string) error {
+	if name == "" || strings.Contains(name, QueueSeparator) {
+		return fmt.Errorf("queue name %q: %w", name, errQueueName)
+	}
+
+	return nil
+}
+
 // Validate reports the first setting of g that laraveld.yaml does not allow,
 // with its JSON pointer relative to the group: what the schema rejects, then
-// a queue name queue:work --queue cannot take, min above max and a poll of
-// 0s, which the schema cannot express.
+// a queue name queue:work --queue cannot take, a queues_from that is not
+// <file>#<JSON pointer>, min above max and a poll of 0s, which the schema
+// cannot express.
 func (g Group) Validate() error {
 	schema, err := compiled()
 	if err != nil {
@@ -154,8 +165,16 @@ func (g Group) Validate() error {
 	}
 
 	for _, name := range g.Queues {
-		if name == "" || strings.Contains(name, QueueSeparator) {
-			return unread.fail(PointerQueues, fmt.Errorf("queue name %q: %w", name, errQueueName))
+		err = checkQueueName(name)
+		if err != nil {
+			return unread.fail(PointerQueues, err)
+		}
+	}
+
+	if g.QueuesFrom != "" {
+		_, err = parseQueuesSource(g.QueuesFrom)
+		if err != nil {
+			return unread.fail(PointerQueuesFrom, err)
 		}
 	}
 

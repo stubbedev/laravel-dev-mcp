@@ -267,7 +267,12 @@ func (f *queueFlags) planAdHoc(cmd *cobra.Command, env *Env, app loadedApp) (que
 		return queuePlan{}, err
 	}
 
-	named := []namedGroup{{name: adHocGroup, cfg: f.group}}
+	group, err := f.group.WithQueuesFrom(queue.AppFileReader(app.project))
+	if err != nil {
+		return queuePlan{}, flagError(cmd, err, f.adHocPointers())
+	}
+
+	named := []namedGroup{{name: adHocGroup, cfg: group}}
 
 	plan, err := planQueue(env, app, cfg, f.request(cfg, named))
 	if err != nil {

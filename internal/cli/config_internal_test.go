@@ -141,6 +141,24 @@ func TestConfigShowsTheQueueGroupsOfHorizon(t *testing.T) {
 	}
 }
 
+func TestConfigShowsTheQueuesOfQueuesFrom(t *testing.T) {
+	t.Parallel()
+
+	root := appWithConfig(t, "queue:\n  groups:\n    big:\n      queues_from: "+testQueuesFrom+"\n")
+
+	missing := configOf(t, root)
+	if !strings.Contains(missing.Queue.Error, "/queue/groups/big/queues_from: read "+testPackageJSON) {
+		t.Errorf("queue error %q, want the unreadable queues_from named", missing.Queue.Error)
+	}
+
+	testfs.Write(t, filepath.Join(root, testPackageJSON), `{"queues": {"big": ["high", "low"]}}`)
+
+	group := configOf(t, root).Queue.Groups["big"]
+	if !slices.Equal(group.Queues, []string{"high", "low"}) || group.QueuesFrom != testQueuesFrom {
+		t.Errorf("big = %+v, want high, low from %s", group, testQueuesFrom)
+	}
+}
+
 func TestConfigReportsDetectionErrors(t *testing.T) {
 	t.Parallel()
 

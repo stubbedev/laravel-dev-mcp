@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -272,5 +273,32 @@ func TestDetectGroupsKeepsTheErrorForConfig(t *testing.T) {
 	cfg, from, err = DetectGroups(horizonProject(t, "local", horizonStubPHP, nil), noQueueConfig()).Config()
 	if err != nil || from != HorizonConfigFile() || !reflect.DeepEqual(cfg.Groups[horizonSupervisor], stubGroup(3)) {
 		t.Errorf("Config() = %+v, %q, %v; want %s from %s", cfg, from, err, horizonSupervisor, HorizonConfigFile())
+	}
+}
+
+func TestDetectGroupsReadsQueuesFrom(t *testing.T) {
+	t.Parallel()
+
+	project := laraveltest.Project(t, laraveltest.Files{"package.json": `{"queues": {"big": ["high", "low"]}}`})
+
+	big := devconfig.DefaultGroup()
+	big.QueuesFrom = "package.json#/queues/big"
+
+	cfg := noQueueConfig()
+	cfg.Groups = map[string]devconfig.Group{"big": big}
+
+	detected, _, err := DetectGroups(project, cfg).Config()
+	if err != nil || !slices.Equal(detected.Groups["big"].Queues, []string{"high", "low"}) {
+		t.Fatalf("Config() = %+v, %v; want big on high, low", detected, err)
+	}
+
+	big.QueuesFrom = "package.json#/queues/small"
+	cfg.Groups = map[string]devconfig.Group{"big": big}
+
+	_, _, err = DetectGroups(project, cfg).Config()
+
+	want := "/queue/groups/big/queues_from: package.json: /queues/small: no value"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Config() error = %v, want the missing pointer named", err)
 	}
 }

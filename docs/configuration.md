@@ -43,6 +43,10 @@ The first line is the yaml-language-server modeline: editors that use
 yaml-language-server, such as VS Code with Red Hat's YAML extension, validate
 and complete the file against the schema.
 
+A queue group can take its queues from a JSON file of the app instead, such as
+`queues_from: package.json#/queues/big`; see
+[queue](queue.md#queue).
+
 `open` names the part whose URL `laraveld up` opens in the browser once it is
 up, as `up --open-part` does; `up --no-open` skips it, and a part that does not
 run in this `up` is skipped with a status line. See [up](commands.md#up).

@@ -43,6 +43,9 @@ const (
 	testWorkerName  = "worker"
 	testRedisConfig = "redis"
 	testBurst       = 3
+	testPackageJSON = "package.json"
+	testQueuesFrom  = testPackageJSON + "#/queues/big"
+	queuesFromFlag  = "queues-from"
 )
 
 type queueEvent struct {
@@ -193,6 +196,15 @@ func TestQueueSaysWhyItHasNothingToRun(t *testing.T) {
 func fixedQueueApp(t *testing.T) string {
 	t.Helper()
 
+	return fixedQueueAppWith(t, "    "+adHocGroup+":\n      min: 2\n      max: 3\n      poll: 1s\n"+
+		"    "+mailGroup+":\n      queues: [mail]\n")
+}
+
+// fixedQueueAppWith is an app whose queue connection runs fixed workers, with
+// groups as the queue.groups of its laraveld.yaml.
+func fixedQueueAppWith(t *testing.T, groups string) string {
+	t.Helper()
+
 	root := watchedApp(t)
 
 	testfs.Mkdir(t, filepath.Join(root, "config"))
@@ -204,9 +216,7 @@ func fixedQueueApp(t *testing.T) string {
 		t.Fatal(err)
 	}
 
-	testfs.Write(t, filepath.Join(root, devconfig.FileName), "queue:\n  worker: "+string(worker)+"\n  groups:\n"+
-		"    "+adHocGroup+":\n      min: 2\n      max: 3\n      poll: 1s\n"+
-		"    "+mailGroup+":\n      queues: [mail]\n")
+	testfs.Write(t, filepath.Join(root, devconfig.FileName), "queue:\n  worker: "+string(worker)+"\n  groups:\n"+groups)
 
 	return root
 }
@@ -270,6 +280,47 @@ func TestQueueRestartsFixedWorkersOnACodeChange(t *testing.T) {
 	}
 }
 
+func TestQueueStartsWorkersOnTheQueuesOfQueuesFrom(t *testing.T) {
+	t.Parallel()
+
+	root := fixedQueueAppWith(t, "    big:\n      queues_from: "+testQueuesFrom+"\n")
+	testfs.Write(t, filepath.Join(root, testPackageJSON), `{"queues": {"big": ["high", "low"]}}`)
+
+	for _, args := range [][]string{{"big"}, {"--" + queuesFromFlag, testQueuesFrom}} {
+		live := startRun(t, slices.Concat([]string{"-C", root, jsonArg, queueName, testGrace}, args)...)
+
+		live.untilStatus(func(e queueEvent) bool { return *e.Workers == 1 })
+		awaitStderr(t, live, " queue:work rabbit --queue=high,low ")
+
+		if exit := live.stop(); exit != exitOK {
+			t.Fatalf("%v: exit = %d, want %d; stderr: %s", args, exit, exitOK, live.stderr)
+		}
+	}
+}
+
+func TestQueueReportsAQueuesFromItCannotRead(t *testing.T) {
+	t.Parallel()
+
+	root := fixedQueueAppWith(t, "    big:\n      queues_from: "+testQueuesFrom+"\n")
+
+	got := runFake(t, "-C", root, queueName)
+	if got.exit != exitUsage || !strings.Contains(got.stderr, "/queue/groups/big/queues_from: read "+testPackageJSON) {
+		t.Errorf("exit = %d, stderr = %q; want %d naming the group's queues_from", got.exit, got.stderr, exitUsage)
+	}
+
+	got = runFake(
+		t,
+		"-C",
+		fixedQueueAppWith(t, "    "+mailGroup+":\n      queues: [mail]\n"),
+		queueName,
+		"--"+queuesFromFlag,
+		testQueuesFrom,
+	)
+	if got.exit != exitUsage || !strings.Contains(got.stderr, "--"+queuesFromFlag+": read "+testPackageJSON) {
+		t.Errorf("exit = %d, stderr = %q; want %d naming --%s", got.exit, got.stderr, exitUsage, queuesFromFlag)
+	}
+}
+
 func TestQueueUnknownGroupIsNotFound(t *testing.T) {
 	t.Parallel()
 
@@ -311,9 +362,9 @@ func TestQueueAdHocFlagsSetEveryGroupSetting(t *testing.T) {
 	flags.register(set)
 
 	err := set.Parse([]string{
-		"--queues", "a,b", "--min", "1", "--max", "4", "--jobs-per-worker", "2", "--poll", "1s",
-		"--cooldown", "4", "--memory", "512", "--timeout", "1h", "--tries", "3", "--sleep", "2s", "--max-time", "2m",
-		"--verbose",
+		"--queues", "a,b", "--queues-from", testQueuesFrom, "--min", "1", "--max", "4", "--jobs-per-worker", "2",
+		"--poll", "1s", "--cooldown", "4", "--memory", "512", "--timeout", "1h", "--tries", "3", "--sleep", "2s",
+		"--max-time", "2m", "--verbose",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -322,6 +373,7 @@ func TestQueueAdHocFlagsSetEveryGroupSetting(t *testing.T) {
 	maxTime := devconfig.Seconds(2 * time.Minute)
 	want := devconfig.Group{
 		Queues:        []string{"a", "b"},
+		QueuesFrom:    testQueuesFrom,
 		Min:           1,
 		Max:           4,
 		JobsPerWorker: 2,
@@ -358,6 +410,7 @@ func TestQueueAdHocErrorsNameTheFlag(t *testing.T) {
 		{flag: "max-time", value: "-1s", groups: nil},
 		{flag: "poll", value: "0s", groups: nil},
 		{flag: queuesFlag, value: "a,,b", groups: nil},
+		{flag: queuesFromFlag, value: testPackageJSON, groups: nil},
 		{flag: minFlag, value: "2", groups: nil},
 		{flag: "tries", value: "2", groups: []string{adHocGroup}},
 	}

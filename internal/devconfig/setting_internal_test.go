@@ -45,6 +45,7 @@ func TestGroupSettingsSetTheGroup(t *testing.T) {
 
 	texts := map[string]string{
 		"queues":          "a,b",
+		"queues_from":     bigQueues,
 		"min":             "1",
 		"max":             "4",
 		"jobs_per_worker": "2",
@@ -73,6 +74,7 @@ func TestGroupSettingsSetTheGroup(t *testing.T) {
 	maxTime := Seconds(2 * time.Minute)
 	want := Group{
 		Queues:        []string{"a", "b"},
+		QueuesFrom:    bigQueues,
 		Min:           1,
 		Max:           4,
 		JobsPerWorker: 2,

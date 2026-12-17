@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -61,20 +62,38 @@ type DetectedGroups struct {
 	err  error
 }
 
-// DetectGroups is cfg with the groups of the app's Horizon supervisors when
-// cfg sets none, as withHorizonGroups derives them. A Horizon config it cannot
-// map is not an error here but in Config, so only what runs the queue fails.
+// DetectGroups is cfg with the queues of each group that sets queues_from read
+// from the app, and with the groups of the app's Horizon supervisors when cfg
+// sets none, as withHorizonGroups derives them. A queue list or Horizon config
+// it cannot read is not an error here but in Config, so only what runs the
+// queue fails.
 func DetectGroups(project *laravel.Project, cfg devconfig.Queue) DetectedGroups {
-	resolved, from, err := withHorizonGroups(project, cfg)
+	listed, err := cfg.WithQueuesFrom(AppFileReader(project))
 	if err != nil {
-		return DetectedGroups{
-			cfg:  devconfig.Queue{Connection: "", Worker: nil, Wake: false, Groups: nil},
-			from: "",
-			err:  fmt.Errorf("detect the queue groups: %w", err),
-		}
+		return failedGroups(fmt.Errorf("read the queue lists: %w", err))
+	}
+
+	resolved, from, err := withHorizonGroups(project, listed)
+	if err != nil {
+		return failedGroups(fmt.Errorf("detect the queue groups: %w", err))
 	}
 
 	return DetectedGroups{cfg: resolved, from: from, err: nil}
+}
+
+// AppFileReader reads the files of project named relative to its root.
+func AppFileReader(project *laravel.Project) devconfig.ReadAppFile {
+	return func(name string) ([]byte, error) {
+		return os.ReadFile(project.Path(name))
+	}
+}
+
+func failedGroups(err error) DetectedGroups {
+	return DetectedGroups{
+		cfg:  devconfig.Queue{Connection: "", Worker: nil, Wake: false, Groups: nil},
+		from: "",
+		err:  err,
+	}
 }
 
 // Config is the queue configuration to run and detectedFrom, the Horizon

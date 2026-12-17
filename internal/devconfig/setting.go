@@ -15,6 +15,7 @@ const (
 	listType        = "strings"
 	durationType    = "duration"
 	boolType        = "bool"
+	stringType      = "string"
 )
 
 // SettingValue is a setting read from and written as text, as a
@@ -117,6 +118,8 @@ func settingValue(field any) SettingValue {
 		return newSettingValue(target, parseInt, strconv.Itoa, intType)
 	case *bool:
 		return newSettingValue(target, parseBool, strconv.FormatBool, boolType)
+	case *string:
+		return newSettingValue(target, parseString, formatString, stringType)
 	case *[]string:
 		return newSettingValue(target, parseQueues, formatQueues, listType)
 	case *Duration:
@@ -155,6 +158,10 @@ func parseBool(text string) (bool, error) {
 
 	return parsed, nil
 }
+
+func parseString(text string) (string, error) { return text, nil }
+
+func formatString(text string) string { return text }
 
 func parseQueues(text string) ([]string, error) { return strings.Split(text, QueueSeparator), nil }
 

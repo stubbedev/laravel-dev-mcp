@@ -67,6 +67,34 @@ laraveld queue --verbose
 A group with `verbose: true` starts its workers with `queue:work -v`, so each
 job line names its id, connection and queue, and memory when it finishes.
 
+**A group can read its queues from a JSON file.** `queues_from:
+<file>#<pointer>` takes the group's queues from the array of strings at the
+JSON pointer (RFC 6901: `~1` for `/`, `~0` for `~` in a key) of a file
+relative to the app root, so an app that keeps its queue lists elsewhere has
+one source of truth:
+
+```json
+{"queues": {"big": ["high", "default", "export"], "small": ["mail"]}}
+```
+
+```yaml
+queue:
+  groups:
+    big:
+      queues_from: package.json#/queues/big
+      max: 4
+    small:
+      queues_from: package.json#/queues/small
+```
+
+The file is read each time the configuration is, so everything that reads the
+queue groups (`queue`, `up`, doctor's backlog check, the MCP tools) gets the
+resolved queues, and `laraveld config` shows them as `queues` next to
+`queues_from`. A missing file, invalid JSON, a pointer to nothing, a value
+that is not a non-empty array of strings or a name with a comma is an error
+naming the group's `queues_from`, as is setting `queues` too. `--queues-from`
+does the same for an ad-hoc group.
+
 **Horizon's supervisors become queue groups.** When `laravel/horizon` is in
 `composer.lock` and `laraveld.yaml` defines no `queue.groups`, every
 supervisor of `config/horizon.php`, merged over
